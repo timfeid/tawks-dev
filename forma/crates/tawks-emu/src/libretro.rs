@@ -22,6 +22,7 @@ const RETRO_ENVIRONMENT_GET_CAN_DUPE: c_uint = 3;
 const RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: c_uint = 9;
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: c_uint = 10;
 const RETRO_ENVIRONMENT_GET_VARIABLE: c_uint = 15;
+const RETRO_ENVIRONMENT_SET_VARIABLES: c_uint = 16;
 const RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: c_uint = 17;
 const RETRO_ENVIRONMENT_GET_LIBRETRO_PATH: c_uint = 19;
 const RETRO_ENVIRONMENT_GET_LOG_INTERFACE: c_uint = 27;
@@ -29,6 +30,58 @@ const RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY: c_uint = 30;
 const RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: c_uint = 31;
 const RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: c_uint = 32;
 const RETRO_ENVIRONMENT_SET_GEOMETRY: c_uint = 37;
+const RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: c_uint = 52;
+const RETRO_ENVIRONMENT_SET_CORE_OPTIONS: c_uint = 53;
+const RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL: c_uint = 54;
+const RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2: c_uint = 67;
+const RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL: c_uint = 68;
+
+const RETRO_NUM_CORE_OPTION_VALUES_MAX: usize = 128;
+
+#[repr(C)]
+struct RetroCoreOptionValue {
+    value: *const c_char,
+    label: *const c_char,
+}
+
+#[repr(C)]
+struct RetroCoreOptionDefinition {
+    key: *const c_char,
+    desc: *const c_char,
+    info: *const c_char,
+    values: [RetroCoreOptionValue; RETRO_NUM_CORE_OPTION_VALUES_MAX],
+    default_value: *const c_char,
+}
+
+#[repr(C)]
+struct RetroCoreOptionsIntl {
+    us: *const RetroCoreOptionDefinition,
+    local: *const RetroCoreOptionDefinition,
+}
+
+#[repr(C)]
+struct RetroCoreOptionV2Definition {
+    key: *const c_char,
+    desc: *const c_char,
+    desc_categorized: *const c_char,
+    info: *const c_char,
+    info_categorized: *const c_char,
+    category_key: *const c_char,
+    values: [RetroCoreOptionValue; RETRO_NUM_CORE_OPTION_VALUES_MAX],
+    default_value: *const c_char,
+}
+
+#[repr(C)]
+struct RetroCoreOptionsV2 {
+    categories: *const c_void,
+    definitions: *const RetroCoreOptionV2Definition,
+}
+
+#[repr(C)]
+struct RetroCoreOptionsV2Intl {
+    us: *const RetroCoreOptionsV2,
+    local: *const RetroCoreOptionsV2,
+}
 
 #[repr(C)]
 struct RetroLogCallback {
@@ -59,6 +112,22 @@ fn core_option_override(key: &str) -> Option<&'static [u8]> {
         "mupen64plus-angrylion-vioverlay" => Some(b"Filtered\0"),
         "mupen64plus-angrylion-sync" => Some(b"Low\0"),
         "mupen64plus-angrylion-multithread" => Some(b"all threads\0"),
+        // N64 Expansion Pak (8MB RDRAM enabled) + Controller Paks (32KB Memory Paks on P1..P4)
+        // so games like Army Men, DK64, Majora's Mask, Perfect Dark, Mario Kart save & boot cleanly!
+        "mupen64plus-ForceDisableExtraMem" => Some(b"False\0"),
+        "mupen64plus-pak1" => Some(b"memory\0"),
+        "mupen64plus-pak2" => Some(b"memory\0"),
+        "mupen64plus-pak3" => Some(b"memory\0"),
+        "mupen64plus-pak4" => Some(b"memory\0"),
+        // N64 analog stick sensitivity/deadzone & C-button mappings (mupen64plus_next leaves
+        // astick_sensitivity at 0 in .bss if GET_VARIABLE fails, killing the control stick!).
+        "mupen64plus-astick-deadzone" => Some(b"15\0"),
+        "mupen64plus-astick-sensitivity" => Some(b"100\0"),
+        "mupen64plus-r-cbutton" => Some(b"C1\0"),
+        "mupen64plus-l-cbutton" => Some(b"C2\0"),
+        "mupen64plus-d-cbutton" => Some(b"C3\0"),
+        "mupen64plus-u-cbutton" => Some(b"C4\0"),
+        "mupen64plus-alt-map" => Some(b"False\0"),
         _ => None,
     }
 }
@@ -70,6 +139,7 @@ const RETRO_PIXEL_FORMAT_RGB565: c_uint = 2;
 const RETRO_DEVICE_JOYPAD: c_uint = 1;
 const RETRO_DEVICE_ANALOG: c_uint = 5;
 const RETRO_DEVICE_INDEX_ANALOG_LEFT: c_uint = 0;
+const RETRO_DEVICE_INDEX_ANALOG_RIGHT: c_uint = 1;
 const RETRO_DEVICE_ID_ANALOG_X: c_uint = 0;
 const RETRO_DEVICE_ID_ANALOG_Y: c_uint = 1;
 const RETRO_MEMORY_SAVE_RAM: c_uint = 0;
@@ -114,6 +184,14 @@ struct CallbackState {
     fb_rgba: Vec<u8>,
     audio_pcm: Vec<i16>,
     pads: [PadState; 4],
+    /// Smooth local analog stick axes per port: `[lx, ly, rx, ry]` in `-32767..=32767`.
+    analog_axes: [[i16; 4]; 4],
+    /// Whether physical D-pad (or keyboard direction) is held on each port so N64 doesn't
+    /// mirror analog stick deflections onto N64 D-pad simultaneously.
+    dpad_held: [bool; 4],
+    is_n64: bool,
+    /// Declared core option defaults registered via `SET_VARIABLES` / `SET_CORE_OPTIONS(_V2)`.
+    core_defaults: HashMap<String, CString>,
     render_enabled: bool,
     sys_dir_c: CString,
     save_dir_c: CString,
@@ -130,12 +208,25 @@ impl Default for CallbackState {
             fb_rgba: vec![0u8; 256 * 224 * 4],
             audio_pcm: Vec::new(),
             pads: [PadState::default(); 4],
+            analog_axes: [[0; 4]; 4],
+            dpad_held: [false; 4],
+            is_n64: false,
+            core_defaults: HashMap::new(),
             render_enabled: true,
             sys_dir_c: CString::new(".").unwrap(),
             save_dir_c: CString::new(".").unwrap(),
             core_path_c: CString::new(".").unwrap(),
         }
     }
+}
+
+/// Feeds smooth physical controller analog sticks (`[lx, ly, rx, ry]` in `-32767..=32767`)
+/// and D-pad state for up to 4 ports into the active libretro core.
+pub fn set_local_analog_axes(axes: [[i16; 4]; 4], dpad_held: [bool; 4]) {
+    with_cb_state(|st| {
+        st.analog_axes = axes;
+        st.dpad_held = dpad_held;
+    });
 }
 
 static CB_STATE: OnceLock<Mutex<CallbackState>> = OnceLock::new();
@@ -197,6 +288,111 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
                 }
                 true
             }
+            RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION => {
+                if !data.is_null() {
+                    unsafe { *(data as *mut c_uint) = 2 };
+                }
+                true
+            }
+            RETRO_ENVIRONMENT_SET_VARIABLES => {
+                if !data.is_null() {
+                    let mut ptr = data as *const RetroVariable;
+                    unsafe {
+                        while !(*ptr).key.is_null() {
+                            if let (Ok(k), Ok(v)) = (
+                                std::ffi::CStr::from_ptr((*ptr).key).to_str(),
+                                if (*ptr).value.is_null() {
+                                    Err(())
+                                } else {
+                                    std::ffi::CStr::from_ptr((*ptr).value).to_str().map_err(|_| ())
+                                },
+                            ) {
+                                // Format: "Description; default|opt2|opt3"
+                                if let Some((_, rest)) = v.split_once("; ") {
+                                    let def = rest.split('|').next().unwrap_or(rest).trim();
+                                    if let Ok(c) = CString::new(def) {
+                                        st.core_defaults.insert(k.to_string(), c);
+                                    }
+                                }
+                            }
+                            ptr = ptr.add(1);
+                        }
+                    }
+                    return true;
+                }
+                false
+            }
+            RETRO_ENVIRONMENT_SET_CORE_OPTIONS | RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL => {
+                if !data.is_null() {
+                    let defs = if cmd == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL {
+                        unsafe { (*(data as *const RetroCoreOptionsIntl)).us }
+                    } else {
+                        data as *const RetroCoreOptionDefinition
+                    };
+                    if !defs.is_null() {
+                        let mut ptr = defs;
+                        unsafe {
+                            while !(*ptr).key.is_null() {
+                                if let Ok(k) = std::ffi::CStr::from_ptr((*ptr).key).to_str() {
+                                    let val_ptr = if !(*ptr).default_value.is_null() {
+                                        (*ptr).default_value
+                                    } else {
+                                        (*ptr).values[0].value
+                                    };
+                                    if !val_ptr.is_null() {
+                                        if let Ok(def) = std::ffi::CStr::from_ptr(val_ptr).to_str() {
+                                            if let Ok(c) = CString::new(def) {
+                                                st.core_defaults.insert(k.to_string(), c);
+                                            }
+                                        }
+                                    }
+                                }
+                                ptr = ptr.add(1);
+                            }
+                        }
+                        return true;
+                    }
+                }
+                false
+            }
+            RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2 | RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL => {
+                if !data.is_null() {
+                    let opts = if cmd == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL {
+                        unsafe { (*(data as *const RetroCoreOptionsV2Intl)).us }
+                    } else {
+                        data as *const RetroCoreOptionsV2
+                    };
+                    if !opts.is_null() {
+                        let defs = unsafe { (*opts).definitions };
+                        if !defs.is_null() {
+                            let mut ptr = defs;
+                            unsafe {
+                                while !(*ptr).key.is_null() {
+                                    if let Ok(k) = std::ffi::CStr::from_ptr((*ptr).key).to_str() {
+                                        let val_ptr = if !(*ptr).default_value.is_null() {
+                                            (*ptr).default_value
+                                        } else {
+                                            (*ptr).values[0].value
+                                        };
+                                        if !val_ptr.is_null() {
+                                            if let Ok(def) =
+                                                std::ffi::CStr::from_ptr(val_ptr).to_str()
+                                            {
+                                                if let Ok(c) = CString::new(def) {
+                                                    st.core_defaults.insert(k.to_string(), c);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ptr = ptr.add(1);
+                                }
+                            }
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
             RETRO_ENVIRONMENT_GET_VARIABLE => {
                 if !data.is_null() {
                     let var = unsafe { &mut *(data as *mut RetroVariable) };
@@ -208,7 +404,10 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
                                 }
                                 var.value = val.as_ptr() as *const c_char;
                                 return true;
-                            } else if std::env::var_os("TAWKS_EMU_DEBUG").is_some() && (k.contains("rdp") || k.contains("rsp") || k.contains("angrylion") || k.contains("video")) {
+                            } else if let Some(def) = st.core_defaults.get(k) {
+                                var.value = def.as_ptr();
+                                return true;
+                            } else if std::env::var_os("TAWKS_EMU_DEBUG").is_some() {
                                 eprintln!("[libretro-var] UNSET {k}");
                             }
                         }
@@ -366,37 +565,67 @@ unsafe extern "C" fn cb_input_state(
     }
     if device == RETRO_DEVICE_JOYPAD && id < 16 {
         return with_cb_state(|st| {
-            if (st.pads[port as usize].0 & (1u16 << id)) != 0 {
+            let p_idx = port as usize;
+            // On N64, when the player is steering with the physical analog stick and NOT pressing
+            // the D-pad, suppress digital D-pad bits (4..=7) so analog stick movement doesn't also
+            // fire N64 D-pad bindings (taunts, camera/menu double-step, etc.).
+            if st.is_n64 && (4..=7).contains(&id) {
+                let ax = st.analog_axes[p_idx];
+                if (ax[0] != 0 || ax[1] != 0) && !st.dpad_held[p_idx] {
+                    return 0;
+                }
+            }
+            if (st.pads[p_idx].0 & (1u16 << id)) != 0 {
                 1
             } else {
                 0
             }
         });
     }
-    // Map digital D-pad / WASD / Arrow keys onto the Left Analog Stick as well so N64 & PS1
-    // analog games (Mario Kart 64, Super Mario 64, Wave Race 64) steer out of the box!
-    if device == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_LEFT {
+    // Analog sticks: prefer smooth physical controller axes (`lx, ly, rx, ry`) when active,
+    // falling back to digital D-pad / WASD / Arrow keys on the Left Stick so keyboard & netplay
+    // steer N64 & PS1 analog games out of the box!
+    if device == RETRO_DEVICE_ANALOG {
         return with_cb_state(|st| {
-            let p = st.pads[port as usize];
-            match id {
-                RETRO_DEVICE_ID_ANALOG_X => {
-                    let l = (p.0 & PadState::LEFT) != 0;
-                    let r = (p.0 & PadState::RIGHT) != 0;
-                    match (l, r) {
-                        (true, false) => -32767,
-                        (false, true) => 32767,
+            let p_idx = port as usize;
+            let ax = st.analog_axes[p_idx];
+            match index {
+                RETRO_DEVICE_INDEX_ANALOG_LEFT => {
+                    if ax[0] != 0 || ax[1] != 0 {
+                        return match id {
+                            RETRO_DEVICE_ID_ANALOG_X => ax[0],
+                            RETRO_DEVICE_ID_ANALOG_Y => ax[1],
+                            _ => 0,
+                        };
+                    }
+                    let p = st.pads[p_idx];
+                    match id {
+                        RETRO_DEVICE_ID_ANALOG_X => {
+                            let l = (p.0 & PadState::LEFT) != 0;
+                            let r = (p.0 & PadState::RIGHT) != 0;
+                            match (l, r) {
+                                (true, false) => -32767,
+                                (false, true) => 32767,
+                                _ => 0,
+                            }
+                        }
+                        RETRO_DEVICE_ID_ANALOG_Y => {
+                            let u = (p.0 & PadState::UP) != 0;
+                            let d = (p.0 & PadState::DOWN) != 0;
+                            match (u, d) {
+                                (true, false) => -32767,
+                                (false, true) => 32767,
+                                _ => 0,
+                            }
+                        }
                         _ => 0,
                     }
                 }
-                RETRO_DEVICE_ID_ANALOG_Y => {
-                    let u = (p.0 & PadState::UP) != 0;
-                    let d = (p.0 & PadState::DOWN) != 0;
-                    match (u, d) {
-                        (true, false) => -32767,
-                        (false, true) => 32767,
-                        _ => 0,
-                    }
-                }
+                RETRO_DEVICE_INDEX_ANALOG_RIGHT => match id {
+                    RETRO_DEVICE_ID_ANALOG_X => ax[2],
+                    RETRO_DEVICE_ID_ANALOG_Y => ax[3],
+                    _ => 0,
+                },
                 _ => 0,
             }
         });
@@ -646,6 +875,10 @@ impl LibretroCore {
                 .unwrap_or_else(|_| CString::new(".").unwrap());
             st.audio_pcm.clear();
             st.aspect_ratio = 0.0;
+            st.is_n64 = core_id.to_ascii_lowercase().contains("mupen64");
+            st.core_defaults.clear();
+            st.analog_axes = [[0; 4]; 4];
+            st.dpad_held = [false; 4];
         });
 
         let lib = load_core_library(core_path)?;

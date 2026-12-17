@@ -1109,6 +1109,8 @@ fn poll_local_pads(kb_as_p2: bool) -> ([PadState; 4], usize) {
         kb1.set(PadState::Y, is_physical_key_held("KeyV"));
         kb1.set(PadState::L, is_physical_key_held("KeyQ"));
         kb1.set(PadState::R, is_physical_key_held("KeyE"));
+        kb1.set(PadState::L2, is_physical_key_held("KeyF") || is_physical_key_held("ControlLeft"));
+        kb1.set(PadState::R2, is_physical_key_held("KeyR"));
         kb1.set(PadState::START, is_physical_key_held("Enter"));
         kb1.set(PadState::SELECT, is_physical_key_held("Backspace"));
 
@@ -1136,6 +1138,15 @@ fn poll_local_pads(kb_as_p2: bool) -> ([PadState; 4], usize) {
     let pads = game_controls::connected_pads();
     let hw_count = pads.len().min(4);
     let window_focused = forma_core::is_window_focused();
+    let mut analog_axes = [[0i16; 4]; 4];
+    let mut dpad_held = [false; 4];
+    let axis_i16 = |v: f32| -> i16 {
+        if v.abs() < 0.12 {
+            0
+        } else {
+            (v.clamp(-1.0, 1.0) * 32767.0).round() as i16
+        }
+    };
     if window_focused {
         // When `kb_as_p2` is enabled with 1+ gamepads, map Gamepad #0 -> slot 0, Keyboard -> slot 1,
         // and any additional gamepads (#1, #2) -> slots 2, 3 so nobody collides on slot 1.
@@ -1151,6 +1162,17 @@ fn poll_local_pads(kb_as_p2: bool) -> ([PadState; 4], usize) {
                 idx
             };
             let dst = &mut out[dst_slot];
+            let has_dpad = gp.buttons[12] > 0.5
+                || gp.buttons[13] > 0.5
+                || gp.buttons[14] > 0.5
+                || gp.buttons[15] > 0.5;
+            dpad_held[dst_slot] = has_dpad;
+            analog_axes[dst_slot] = [
+                axis_i16(gp.axes[0]),
+                axis_i16(gp.axes[1]),
+                axis_i16(gp.axes[2]),
+                axis_i16(gp.axes[3]),
+            ];
             if gp.axes[1] < -0.35 || gp.buttons[12] > 0.5 {
                 dst.set(PadState::UP, true);
             }
@@ -1163,23 +1185,36 @@ fn poll_local_pads(kb_as_p2: bool) -> ([PadState; 4], usize) {
             if gp.axes[0] > 0.35 || gp.buttons[15] > 0.5 {
                 dst.set(PadState::RIGHT, true);
             }
+            // Standard RetroPad physical layout (Xbox / PlayStation -> libretro RetroPad):
+            //   South (Xbox A / PS Cross)    -> RetroPad B (N64 A, SNES B, PS1 Cross)
+            //   East  (Xbox B / PS Circle)   -> RetroPad A (SNES A, PS1 Circle)
+            //   West  (Xbox X / PS Square)   -> RetroPad Y (N64 B, SNES Y, PS1 Square)
+            //   North (Xbox Y / PS Triangle) -> RetroPad X (SNES X, PS1 Triangle)
+            //   LT / L2                      -> RetroPad L2 (N64 Z-Trigger)
+            //   RT / R2                      -> RetroPad R2 (N64 C-buttons shift)
             if gp.buttons[0] > 0.5 {
-                dst.set(PadState::A, true);
-            }
-            if gp.buttons[1] > 0.5 {
                 dst.set(PadState::B, true);
             }
+            if gp.buttons[1] > 0.5 {
+                dst.set(PadState::A, true);
+            }
             if gp.buttons[2] > 0.5 {
-                dst.set(PadState::X, true);
+                dst.set(PadState::Y, true);
             }
             if gp.buttons[3] > 0.5 {
-                dst.set(PadState::Y, true);
+                dst.set(PadState::X, true);
             }
             if gp.buttons[4] > 0.5 {
                 dst.set(PadState::L, true);
             }
             if gp.buttons[5] > 0.5 {
                 dst.set(PadState::R, true);
+            }
+            if gp.buttons[6] > 0.5 {
+                dst.set(PadState::L2, true);
+            }
+            if gp.buttons[7] > 0.5 {
+                dst.set(PadState::R2, true);
             }
             if gp.buttons[8] > 0.5 {
                 dst.set(PadState::SELECT, true);
@@ -1189,6 +1224,7 @@ fn poll_local_pads(kb_as_p2: bool) -> ([PadState; 4], usize) {
             }
         }
     }
+    tawks_emu::libretro::set_local_analog_axes(analog_axes, dpad_held);
 
     let mut local_count = hw_count.max(1);
     if kb_as_p2 {

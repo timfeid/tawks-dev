@@ -405,11 +405,18 @@ pub fn ensure_gamepad_poller() {
                         axis(gilrs::Axis::RightStickX),
                         -axis(gilrs::Axis::RightStickY),
                     ];
-                    // Map triggers if reported as axes on some Linux drivers
-                    let lt_val = btn(gilrs::Button::LeftTrigger2)
-                        .max(((axis(gilrs::Axis::LeftZ) + 1.0) * 0.5).clamp(0.0, 1.0));
-                    let rt_val = btn(gilrs::Button::RightTrigger2)
-                        .max(((axis(gilrs::Axis::RightZ) + 1.0) * 0.5).clamp(0.0, 1.0));
+                    // Map triggers if reported as axes on some Linux drivers (only when the axis actually exists;
+                    // otherwise a missing axis would read 0.0 and map to 0.5!).
+                    let lt_axis = pad
+                        .axis_data(gilrs::Axis::LeftZ)
+                        .map(|d| ((d.value() + 1.0) * 0.5).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
+                    let rt_axis = pad
+                        .axis_data(gilrs::Axis::RightZ)
+                        .map(|d| ((d.value() + 1.0) * 0.5).clamp(0.0, 1.0))
+                        .unwrap_or(0.0);
+                    let lt_val = btn(gilrs::Button::LeftTrigger2).max(lt_axis);
+                    let rt_val = btn(gilrs::Button::RightTrigger2).max(rt_axis);
                     // Also read hat D-Pad axes (`ABS_HAT0X` / `ABS_HAT0Y`) used by Xbox/Linux xpad
                     let dpad_x = axis(gilrs::Axis::DPadX);
                     let dpad_y = axis(gilrs::Axis::DPadY);
