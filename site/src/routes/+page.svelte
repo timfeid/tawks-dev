@@ -21,10 +21,10 @@
       <span class="font-semibold">Docs</span>
       <span class="text-sm text-muted-foreground">From your first bot to lobby games, Tawkathon bouts and Forma.</span>
     </a>
-    <a href="/docs/forma" class="flex flex-col gap-2 rounded-xl border bg-card p-5 transition-colors hover:border-primary/60">
+    <a href="/forma/overview" class="flex flex-col gap-2 rounded-xl border bg-card p-5 transition-colors hover:border-primary/60">
       <Code2 class="size-5 text-primary" />
       <span class="font-semibold">Forma</span>
-      <span class="text-sm text-muted-foreground">Native Rust GPU UI framework and open-source Tawks desktop client.</span>
+      <span class="text-sm text-muted-foreground">Native Rust GPU UI framework, .forma language reference, and open-source desktop client.</span>
     </a>
     <a href="/playground" class="flex flex-col gap-2 rounded-xl border bg-card p-5 transition-colors hover:border-primary/60">
       <Code2 class="size-5 text-primary" />

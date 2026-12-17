@@ -9,7 +9,7 @@ const highlighter = await createHighlighter({
   langs: ['rust', 'ts', 'js', 'json', 'sh', 'toml', 'html'],
 });
 
-function highlight(code: string, lang: string): string {
+export function highlight(code: string, lang: string): string {
   const known = highlighter.getLoadedLanguages().includes(lang);
   return highlighter.codeToHtml(code, { lang: known ? lang : 'text', theme: THEME });
 }

@@ -85,7 +85,7 @@ A workflow definition is a tree of **nodes**. Each node has a condition that dec
 
 When a user opens a workflow, tawks creates an **instance** for them: the definition plus that user's state, called **responses**, and some context such as the viewing user. The app renders whatever the instance's current node describes. When the user clicks a button, the action either changes the instance directly in tawks or calls a **server action**: a named handler your bot registered. Your handler returns a result, for example new responses, a different node, a scheduled job, or an error message, and tawks pushes the updated page to everyone who can see it.
 
-Because the page is data, the same workflow works in the browser, in the [Forma native desktop client](10-forma-client.md) (built on the [Forma UI framework](09-forma.md)) and on phones, and it updates live without a reload.
+Because the page is data, the same workflow works in the browser, in the [Forma native desktop client](/forma/desktop-client) (built on the [Forma UI framework](/forma/overview)) and on phones, and it updates live without a reload.
 
 [Workflows](04-workflows.md) covers definitions, nodes, conditions and templates in depth, and [Display reference](05-displays.md) lists every display type.
 

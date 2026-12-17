@@ -7,6 +7,7 @@
   let { children } = $props();
   const links = [
     { href: '/docs/overview', label: 'Docs', match: '/docs' },
+    { href: '/forma/overview', label: 'Forma', match: '/forma' },
     { href: '/playground', label: 'Playground', match: '/playground' },
     { href: '/play', label: 'Play', match: '/play' },
     { href: '/api', label: 'API', match: '/api' },
