@@ -162,6 +162,27 @@ pub fn set_pointer_capture_translate_y(target_class: Option<&str>, dy: f32) {
     with_ui(|ui| ui.set_pointer_capture_translate_y(target_class, dy));
 }
 
+/// Elevate or clear the active pointer-captured drag node (and any sibling shifts).
+pub fn set_pointer_capture_drag_active(target_class: Option<&str>, active: bool) {
+    with_ui(|ui| ui.set_pointer_capture_drag_active(target_class, active));
+}
+
+/// Smoothly shift non-dragged siblings matching `class` by `±shift_px` to open a drop gap.
+pub fn set_drag_sibling_shifts(
+    class: &str,
+    scope_class: Option<&str>,
+    orig_idx: usize,
+    target_idx: usize,
+    shift_px: f32,
+) {
+    with_ui(|ui| ui.set_drag_sibling_shifts(class, scope_class, orig_idx, target_idx, shift_px));
+}
+
+/// Clear all active drag sibling shifts immediately.
+pub fn clear_drag_sibling_shifts() {
+    with_ui(|ui| ui.clear_drag_sibling_shifts());
+}
+
 /// Returns `(top, bottom)` in viewport logical pixels for the active pointer-captured node
 /// (or its nearest ancestor with `target_class`).
 pub fn pointer_capture_rect(target_class: Option<&str>) -> Option<(f32, f32)> {

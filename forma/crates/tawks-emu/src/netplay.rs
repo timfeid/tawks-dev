@@ -31,6 +31,7 @@ const PKT_SPECTATOR_FRAME: u8 = 8;
 const PKT_SWAP_PORTS: u8 = 9;
 const PKT_CLAIM_P2: u8 = 10;
 const PKT_SNAPSHOT_NACK: u8 = 11;
+const PKT_INPUT_MULTI: u8 = 12;
 
 const CHUNK_PAYLOAD_BYTES: usize = 1200;
 const MAX_SNAPSHOT_CHUNKS_PER_TICK: usize = 16;
@@ -69,6 +70,7 @@ pub struct NetplayStats {
     pub last_snapshot_zstd_bytes: usize,
     pub peer_connected: bool,
     pub local_port: usize,
+    pub local_ports: Vec<usize>,
     pub spectator_frames_rx: u64,
     pub rtt_ms: Option<f32>,
     pub state_hash_hex: String,
@@ -230,6 +232,13 @@ pub struct RollbackSession<C: EmuCore> {
     remote_inputs: HashMap<u64, PadState>,
     predicted_remote: HashMap<u64, PadState>,
     last_known_remote: PadState,
+    // Multi-controller per-instance histories (up to 4 simultaneous ports P1..P4)
+    local_multi_inputs: HashMap<u64, [PadState; 4]>,
+    remote_multi_inputs: HashMap<u64, [PadState; 4]>,
+    predicted_remote_multi: HashMap<u64, [PadState; 4]>,
+    last_known_remote_multi: [PadState; 4],
+    remote_port_mask: u8,
+    active_local_ports: Vec<usize>,
     // Ringbuffer of serialized savestates BEFORE stepping `frame`
     state_ring: HashMap<u64, Vec<u8>>,
     // Hot-join snapshot chunk reassembly & paced sending
@@ -263,6 +272,12 @@ impl<C: EmuCore> RollbackSession<C> {
             remote_inputs: HashMap::new(),
             predicted_remote: HashMap::new(),
             last_known_remote: PadState::default(),
+            local_multi_inputs: HashMap::new(),
+            remote_multi_inputs: HashMap::new(),
+            predicted_remote_multi: HashMap::new(),
+            last_known_remote_multi: [PadState::default(); 4],
+            remote_port_mask: 0,
+            active_local_ports: vec![0],
             state_ring: HashMap::new(),
             next_snap_id: 1,
             hot_join_wait_ticks: 0,
@@ -559,6 +574,61 @@ impl<C: EmuCore> RollbackSession<C> {
             pkt.extend_from_slice(&pad.0.to_le_bytes());
         }
         self.send_raw(&pkt);
+
+        if self.active_local_ports.len() > 1 {
+            let mut port_mask = 0u8;
+            for &p in &self.active_local_ports {
+                if p < 4 {
+                    port_mask |= 1u8 << p;
+                }
+            }
+            let n_ports = port_mask.count_ones() as usize;
+            let mut mpkt = Vec::with_capacity(11 + count * n_ports * 2);
+            mpkt.push(PKT_INPUT_MULTI);
+            mpkt.extend_from_slice(&latest_frame.to_le_bytes());
+            mpkt.push(port_mask);
+            mpkt.push(count as u8);
+            for i in 0..count {
+                let f = latest_frame - i as u64;
+                let frame_pads = self
+                    .local_multi_inputs
+                    .get(&f)
+                    .copied()
+                    .unwrap_or_default();
+                for p in 0..4 {
+                    if (port_mask & (1u8 << p)) != 0 {
+                        mpkt.extend_from_slice(&frame_pads[p].0.to_le_bytes());
+                    }
+                }
+            }
+            self.send_raw(&mpkt);
+        }
+    }
+
+    fn compute_local_ports(&self, local_count: usize) -> Vec<usize> {
+        let want = local_count.clamp(1, 4);
+        if self.role == NetRole::Solo {
+            return (0..want).collect();
+        }
+        let mut out = vec![self.local_port.min(3)];
+        let remote_claimed = if self.stats.peer_connected {
+            (1u8 << self.remote_port.min(3)) | self.remote_port_mask
+        } else {
+            0
+        };
+        for p in 0..4 {
+            if out.len() >= want {
+                break;
+            }
+            if !out.contains(&p) && (remote_claimed & (1u8 << p)) == 0 {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    pub fn local_ports(&self) -> &[usize] {
+        &self.active_local_ports
     }
 
     fn send_checksum(&mut self, frame: u64, hash: [u8; 8]) {
@@ -725,10 +795,15 @@ impl<C: EmuCore> RollbackSession<C> {
                             self.last_remote_frame = Some(asm.frame);
                             self.stats.peer_connected = true;
                             self.last_known_remote = PadState::default();
+                            self.last_known_remote_multi = [PadState::default(); 4];
+                            self.remote_port_mask = 0;
                             self.state_ring.clear();
                             self.local_inputs.clear();
                             self.remote_inputs.clear();
                             self.predicted_remote.clear();
+                            self.local_multi_inputs.clear();
+                            self.remote_multi_inputs.clear();
+                            self.predicted_remote_multi.clear();
                             self.state_hashes.clear();
                             // Re-render current frame image so framebuffer matches restored state
                             let mut pads = [PadState::default(); 4];
@@ -764,6 +839,73 @@ impl<C: EmuCore> RollbackSession<C> {
                         if is_new && f < self.frame {
                             if let Some(&pred) = self.predicted_remote.get(&f) {
                                 if pred != pad {
+                                    earliest_mispredict = Some(
+                                        earliest_mispredict.map_or(f, |cur| cur.min(f)),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                PKT_INPUT_MULTI if self.role != NetRole::Solo && !self.awaiting_hot_join => {
+                    if pkt.len() < 11 {
+                        continue;
+                    }
+                    let latest = u64::from_le_bytes(pkt[1..9].try_into().unwrap());
+                    let port_mask = pkt[9] & 0x0f;
+                    let count = pkt[10] as usize;
+                    let n_ports = port_mask.count_ones() as usize;
+                    if n_ports == 0 {
+                        continue;
+                    }
+                    self.stats.peer_connected = true;
+                    self.remote_port_mask = port_mask;
+                    let remote_now = latest.saturating_sub(self.input_delay as u64);
+                    self.last_remote_frame = Some(
+                        self.last_remote_frame
+                            .map_or(remote_now, |prev| prev.max(remote_now)),
+                    );
+                    let stride = n_ports * 2;
+                    for i in 0..count {
+                        let base = 11 + i * stride;
+                        if base + stride > pkt.len() || latest < i as u64 {
+                            break;
+                        }
+                        let f = latest - i as u64;
+                        let mut frame_pads = self
+                            .remote_multi_inputs
+                            .get(&f)
+                            .copied()
+                            .unwrap_or_default();
+                        let had_prev = self.remote_multi_inputs.contains_key(&f);
+                        let mut off = base;
+                        for p in 0..4 {
+                            if (port_mask & (1u8 << p)) != 0 {
+                                let pad = PadState(u16::from_le_bytes([pkt[off], pkt[off + 1]]));
+                                frame_pads[p] = pad;
+                                if f >= self.frame.saturating_sub(1) {
+                                    self.last_known_remote_multi[p] = pad;
+                                }
+                                if p == self.remote_port {
+                                    self.remote_inputs.insert(f, pad);
+                                    if f >= self.frame.saturating_sub(1) {
+                                        self.last_known_remote = pad;
+                                    }
+                                }
+                                off += 2;
+                            }
+                        }
+                        self.remote_multi_inputs.insert(f, frame_pads);
+                        if !had_prev && f < self.frame {
+                            if let Some(&pred) = self.predicted_remote_multi.get(&f) {
+                                let mut mismatch = false;
+                                for p in 0..4 {
+                                    if (port_mask & (1u8 << p)) != 0 && pred[p] != frame_pads[p] {
+                                        mismatch = true;
+                                        break;
+                                    }
+                                }
+                                if mismatch {
                                     earliest_mispredict = Some(
                                         earliest_mispredict.map_or(f, |cur| cur.min(f)),
                                     );
@@ -812,15 +954,39 @@ impl<C: EmuCore> RollbackSession<C> {
             // Re-save intermediate ring states with corrected inputs
             self.state_ring.insert(f, self.core.serialize());
             let mut pads = [PadState::default(); 4];
-            pads[self.local_port] = self.local_inputs.get(&f).copied().unwrap_or_default();
-            let remote = match self.remote_inputs.get(&f).copied() {
-                Some(r) => r,
-                None => {
-                    self.predicted_remote.insert(f, self.last_known_remote);
-                    self.last_known_remote
+            let local_frame = self.local_multi_inputs.get(&f).copied();
+            if let Some(lf) = local_frame {
+                for &p in &self.active_local_ports {
+                    if p < 4 {
+                        pads[p] = lf[p];
+                    }
                 }
-            };
-            pads[self.remote_port] = remote;
+            } else {
+                pads[self.local_port] = self.local_inputs.get(&f).copied().unwrap_or_default();
+            }
+            if self.remote_port_mask != 0 {
+                let r_frame = match self.remote_multi_inputs.get(&f).copied() {
+                    Some(rf) => rf,
+                    None => {
+                        self.predicted_remote_multi.insert(f, self.last_known_remote_multi);
+                        self.last_known_remote_multi
+                    }
+                };
+                for p in 0..4 {
+                    if (self.remote_port_mask & (1u8 << p)) != 0 {
+                        pads[p] = r_frame[p];
+                    }
+                }
+            } else {
+                let remote = match self.remote_inputs.get(&f).copied() {
+                    Some(r) => r,
+                    None => {
+                        self.predicted_remote.insert(f, self.last_known_remote);
+                        self.last_known_remote
+                    }
+                };
+                pads[self.remote_port] = remote;
+            }
             // Fast silent re-simulation (`render = false`) except on final catch-up frame
             let is_last = f + 1 == target;
             self.core.step(&pads, is_last);
@@ -836,9 +1002,18 @@ impl<C: EmuCore> RollbackSession<C> {
         }
     }
 
-    /// Advances the emulator by 1 frame (60 Hz), handling solo play, online input transmission,
-    /// GGPO rollback re-simulation, and periodic desync checks.
+    /// Advances the emulator by 1 frame (60 Hz) with up to 2 local controllers.
     pub fn tick(&mut self, local_pad: PadState, second_local_pad: PadState) {
+        let count = if self.role == NetRole::Solo { 2 } else { 1 };
+        self.tick_pads(
+            [local_pad, second_local_pad, PadState::default(), PadState::default()],
+            count,
+        );
+    }
+
+    /// Advances the emulator by 1 frame (60 Hz) with up to 4 simultaneous local controllers from
+    /// the same instance — works in both local couch co-op (`Solo`) and Online GGPO Rollback!
+    pub fn tick_pads(&mut self, local_pads: [PadState; 4], local_count: usize) {
         // Poll incoming network packets first
         let mispredict_frame = self.poll_network();
 
@@ -899,9 +1074,19 @@ impl<C: EmuCore> RollbackSession<C> {
             }
         }
 
-        // Schedule local input at `frame + input_delay`
+        // Resolve active local ports (1..=4 controllers on this instance)
+        self.active_local_ports = self.compute_local_ports(local_count);
+
+        // Schedule local inputs at `frame + input_delay`
         let target_frame = self.frame + self.input_delay as u64;
-        self.local_inputs.insert(target_frame, local_pad);
+        self.local_inputs.insert(target_frame, local_pads[0]);
+        let mut scheduled_multi = [PadState::default(); 4];
+        for (slot_i, &port) in self.active_local_ports.iter().enumerate() {
+            if port < 4 && slot_i < 4 {
+                scheduled_multi[port] = local_pads[slot_i];
+            }
+        }
+        self.local_multi_inputs.insert(target_frame, scheduled_multi);
 
         if self.role != NetRole::Solo {
             self.send_redundant_inputs(target_frame);
@@ -919,24 +1104,54 @@ impl<C: EmuCore> RollbackSession<C> {
                 self.local_inputs.remove(&prune);
                 self.remote_inputs.remove(&prune);
                 self.predicted_remote.remove(&prune);
+                self.local_multi_inputs.remove(&prune);
+                self.remote_multi_inputs.remove(&prune);
+                self.predicted_remote_multi.remove(&prune);
             }
         }
 
         let mut pads = [PadState::default(); 4];
         match self.role {
             NetRole::Solo => {
-                pads[0] = local_pad;
-                pads[1] = second_local_pad;
+                pads = local_pads;
             }
             NetRole::HostOnline | NetRole::ClientOnline => {
-                pads[self.local_port] = self.local_inputs.get(&self.frame).copied().unwrap_or(local_pad);
-                pads[self.remote_port] = match self.remote_inputs.get(&self.frame).copied() {
-                    Some(r) => r,
-                    None => {
-                        self.predicted_remote.insert(self.frame, self.last_known_remote);
-                        self.last_known_remote
+                if let Some(lf) = self.local_multi_inputs.get(&self.frame).copied() {
+                    for &p in &self.active_local_ports {
+                        if p < 4 {
+                            pads[p] = lf[p];
+                        }
                     }
-                };
+                } else {
+                    for (slot_i, &p) in self.active_local_ports.iter().enumerate() {
+                        if p < 4 && slot_i < 4 {
+                            pads[p] = local_pads[slot_i];
+                        }
+                    }
+                }
+                if self.remote_port_mask != 0 {
+                    let r_frame = match self.remote_multi_inputs.get(&self.frame).copied() {
+                        Some(rf) => rf,
+                        None => {
+                            self.predicted_remote_multi
+                                .insert(self.frame, self.last_known_remote_multi);
+                            self.last_known_remote_multi
+                        }
+                    };
+                    for p in 0..4 {
+                        if (self.remote_port_mask & (1u8 << p)) != 0 {
+                            pads[p] = r_frame[p];
+                        }
+                    }
+                } else if self.stats.peer_connected || !self.active_local_ports.contains(&self.remote_port) {
+                    pads[self.remote_port] = match self.remote_inputs.get(&self.frame).copied() {
+                        Some(r) => r,
+                        None => {
+                            self.predicted_remote.insert(self.frame, self.last_known_remote);
+                            self.last_known_remote
+                        }
+                    };
+                }
             }
             NetRole::SpectatorOnline => return,
         }
@@ -949,6 +1164,7 @@ impl<C: EmuCore> RollbackSession<C> {
         self.frame += 1;
         self.stats.frame = self.frame;
         self.stats.local_port = self.local_port;
+        self.stats.local_ports = self.active_local_ports.clone();
 
         // Periodic desync checksum exchange every 60 frames (1s)
         if self.role != NetRole::Solo && self.stats.peer_connected && self.frame % SYNC_CHECK_INTERVAL == 0 {
@@ -1154,5 +1370,41 @@ mod tests {
         a.poll_and_rollback();
         b.poll_and_rollback();
         assert_eq!(a.core.serialize(), b.core.serialize());
+    }
+
+    #[test]
+    fn multi_controller_from_same_instance_works_solo_and_online() {
+        let mut p1 = PadState::default();
+        p1.set(PadState::UP, true);
+        let mut p2 = PadState::default();
+        p2.set(PadState::DOWN, true);
+        let mut p3 = PadState::default();
+        p3.set(PadState::LEFT, true);
+        let mut p4 = PadState::default();
+        p4.set(PadState::RIGHT, true);
+
+        // 1. Solo mode: all 4 controllers from the same instance drive P1..P4 simultaneously
+        let mut solo = RollbackSession::new_solo(HyperPuckCore::new());
+        solo.tick_pads([p1, p2, p3, p4], 4);
+        assert_eq!(solo.last_step_pads(), [p1, p2, p3, p4]);
+        assert_eq!(solo.stats.local_ports, vec![0, 1, 2, 3]);
+
+        // 2. Online mode: Host has 2 controllers (P1 + P3), Client has 2 controllers (P2 + P4)
+        let (tr1, tr2) = ChannelNetTransport::pair("host2p", "client2p");
+        let mut host = RollbackSession::new_solo(HyperPuckCore::new());
+        let mut client = RollbackSession::new_solo(HyperPuckCore::new());
+        host.enable_online_with_transport(Box::new(tr1), 0);
+        client.join_online_with_transport(Box::new(tr2), 0);
+        for _ in 0..24 {
+            host.tick_pads([p1, p3, PadState::default(), PadState::default()], 2);
+            client.tick_pads([p2, p4, PadState::default(), PadState::default()], 2);
+        }
+        host.poll_and_rollback();
+        client.poll_and_rollback();
+        assert_eq!(host.stats.local_ports, vec![0, 2]);
+        assert_eq!(client.stats.local_ports, vec![1, 3]);
+        assert_eq!(host.last_step_pads(), [p1, p2, p3, p4]);
+        assert_eq!(client.last_step_pads(), [p1, p2, p3, p4]);
+        assert_eq!(host.core.serialize(), client.core.serialize());
     }
 }

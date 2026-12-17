@@ -733,6 +733,8 @@ pub fn read_remote_play_pad(slot: usize, swapped: bool) -> (RemotePadState, Stri
         _ => match (slot, swapped) {
             (0, false) | (1, true) => Dev::Pad(&pads[0]),
             (1, false) | (0, true) => Dev::Pad(&pads[1]),
+            (n, _) if n < pads.len() => Dev::Pad(&pads[n]),
+            (n, _) if n == pads.len() && n < 4 => Dev::Keyboard,
             _ => Dev::None,
         },
     };

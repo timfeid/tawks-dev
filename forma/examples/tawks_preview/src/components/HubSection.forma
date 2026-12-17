@@ -22,13 +22,13 @@ props {
     bind active_channel: String,
     bind settings_open: bool,
     bind settings_tab: String,
+    bind browsing_hub: String,
+    bind browse_loading: bool,
+    bind browse_groups: Vec<BrowseChannelGroup>,
 }
 
 state {
-    open: bool = crate::sidebar_layout::hub_is_open(&hub_id, cfg!(test) || crate::stack::is_guest_session() || active_hub == hub_id || last_hub == hub_id),
-    browsing: bool = false,
-    browse_loading: bool = false,
-    browse_groups: Vec<BrowseChannelGroup> = Vec::new(),
+    open: bool = crate::sidebar_layout::hub_is_open(&hub_id, cfg!(test) || crate::stack::is_guest_session() || active_hub == hub_id || last_hub == hub_id || browsing_hub == hub_id),
     hub_ctx_open: bool = false,
     ctx_ch: String = String::new(),
     ch_drag_active: bool = false,
@@ -41,39 +41,20 @@ state {
 
 effect {
     let _rev = layout_rev;
-    let in_view = active_hub == hub_id || last_hub == hub_id;
+    let is_browsing = browsing_hub == hub_id;
+    let in_view = active_hub == hub_id || last_hub == hub_id || is_browsing;
     let desired = crate::sidebar_layout::hub_is_open(&hub_id, cfg!(test) || crate::stack::is_guest_session() || in_view);
-    if open.try_get() != Some(desired) && !browsing.get_untracked() {
+    if open.try_get() != Some(desired) && !is_browsing {
         open = desired;
     }
-}
-
-effect {
-    if browsing {
-        let hid = hub_id.clone();
-        let initial = crate::fallback_browse_groups_from_hub(&hubs.get_untracked(), &hid);
-        if browse_groups.get_untracked().is_empty() && !initial.is_empty() {
-            browse_groups = initial;
-        }
-        browse_loading = true;
-        forma_core::spawn_bg(move || {
-            let fetched = crate::browse_hub_groups_live(&hid);
-            forma_core::post_ui_task(move || {
-                browse_loading = false;
-                if !fetched.is_empty() {
-                    browse_groups = fetched.clone();
-                    hubs.update(|list| {
-                        crate::sync_hub_groups_from_browse(list, &hid, &fetched);
-                    });
-                }
-            });
-        });
+    if is_browsing && open.try_get() != Some(true) {
+        open = true;
     }
 }
 
 view {
     Col .section {
-        Row .header_row [held: arranging_hubs && held_hub == hub_id] {
+        Row .header_row [wiggle: arranging_hubs && held_hub != hub_id] [held: arranging_hubs && held_hub == hub_id] {
             Row(on_pointer: |kind, _lx, _ly| {
                 let (_, py) = forma_core::pointer_pos();
                 let hid = hub_id.clone();
@@ -88,10 +69,11 @@ view {
                         hub_drag_orig_idx = idx;
                         hub_drop_idx = idx;
                         arranging_hubs = false;
-                        forma_core::set_pointer_capture_translate_y(Some("HubSection::header_row"), 0.0);
+                        forma_core::set_pointer_capture_drag_active(Some("HubSection::header_row"), false);
                         crate::sidebar_layout::schedule_hold(gen, move || {
                             if hub_drag_gen.try_get() == Some(gen) {
                                 arranging_hubs = true;
+                                forma_core::set_pointer_capture_drag_active(Some("HubSection::header_row"), true);
                             }
                         });
                     }
@@ -101,6 +83,7 @@ view {
                             if !arranging_hubs.get_untracked() && (py - sy).abs() >= crate::sidebar_layout::DRAG_THRESHOLD_PX {
                                 crate::sidebar_layout::cancel_hold(hub_drag_gen.get_untracked());
                                 arranging_hubs = true;
+                                forma_core::set_pointer_capture_drag_active(Some("HubSection::header_row"), true);
                             }
                             if arranging_hubs.get_untracked() {
                                 let n = hubs.get_untracked().len();
@@ -109,7 +92,14 @@ view {
                                 let dy = crate::sidebar_layout::drag_translate_y(cap_rect, sy, py);
                                 forma_core::set_pointer_capture_translate_y(Some("HubSection::header_row"), dy);
                                 let rects = forma_core::slot_rects_for_class("HubSection::header_row", None);
-                                hub_drop_idx = crate::sidebar_layout::target_index_for_drag(&rects, orig, sy, py, 48.0, n);
+                                let next_target = crate::sidebar_layout::target_index_for_drag(&rects, orig, sy, py, 56.0, n);
+                                hub_drop_idx = next_target;
+                                let step_h = if rects.len() >= 2 {
+                                    (rects[1].0 - rects[0].0).clamp(40.0, 80.0)
+                                } else {
+                                    56.0
+                                };
+                                forma_core::set_drag_sibling_shifts("HubSection::header_row", None, orig, next_target, step_h);
                             }
                         }
                     }
@@ -119,7 +109,7 @@ view {
                         let target = hub_drop_idx.get_untracked();
                         crate::sidebar_layout::cancel_hold(hub_drag_gen.get_untracked());
                         hub_drag_gen = crate::sidebar_layout::next_drag_gen();
-                        forma_core::set_pointer_capture_translate_y(Some("HubSection::header_row"), 0.0);
+                        forma_core::set_pointer_capture_drag_active(Some("HubSection::header_row"), false);
                         if was_arranging {
                             arranging_hubs = false;
                         }
@@ -133,8 +123,8 @@ view {
                         } else {
                             let next = !open.get_untracked();
                             open = next;
-                            if !next {
-                                browsing = false;
+                            if !next && browsing_hub.get_untracked() == hid {
+                                browsing_hub = String::new();
                             }
                             crate::sidebar_layout::set_hub_open(&hid, next);
                         }
@@ -157,15 +147,17 @@ view {
                 Text(hub_id) .title
             }
             if show_actions && !arranging_hubs {
-                Row .header_actions [subtle: active_hub != hub_id && !browsing] {
+                Row .header_actions [subtle: active_hub != hub_id && browsing_hub != hub_id] {
                     Row(on_press: || {
-                        let next = !browsing.get_untracked();
-                        if next {
+                        let currently = browsing_hub.get_untracked() == hub_id;
+                        if currently {
+                            browsing_hub = String::new();
+                        } else {
                             open = true;
                             crate::sidebar_layout::set_hub_open(&hub_id, true);
+                            browsing_hub = hub_id.clone();
                         }
-                        browsing = next;
-                    }) .action_btn [active: browsing] {
+                    }) .action_btn [active: browsing_hub == hub_id] {
                         Icon("compass") .action_icon
                     }
                     Row(on_press: || {
@@ -201,7 +193,7 @@ view {
                     hub_ctx_open = false;
                     open = true;
                     crate::sidebar_layout::set_hub_open(&hub_id, true);
-                    browsing = true;
+                    browsing_hub = hub_id.clone();
                 }) .ctx_item {
                     Icon("compass") .ctx_ico
                     Text("Browse channels") .ctx_lbl
@@ -209,8 +201,8 @@ view {
                 Row(on_press: || {
                     let next = !open.get_untracked();
                     open = next;
-                    if !next {
-                        browsing = false;
+                    if !next && browsing_hub.get_untracked() == hub_id {
+                        browsing_hub = String::new();
                     }
                     crate::sidebar_layout::set_hub_open(&hub_id, next);
                     hub_ctx_open = false;
@@ -251,7 +243,7 @@ view {
 
         if open && !arranging_hubs {
             Col .groups_wrap {
-                if browsing {
+                if browsing_hub == hub_id {
                     if browse_loading && browse_groups.is_empty() {
                         Text("Loading channels...") .empty_browse_txt
                     } else {
@@ -313,7 +305,7 @@ view {
                             }
                         }
                     }
-                    Row(on_press: || browsing = false) .done_btn {
+                    Row(on_press: || browsing_hub = String::new()) .done_btn {
                         Text("Done") .done_txt
                     }
                 } else {
@@ -321,7 +313,7 @@ view {
                         Row(on_press: || {
                             open = true;
                             crate::sidebar_layout::set_hub_open(&hub_id, true);
-                            browsing = true;
+                            browsing_hub = hub_id.clone();
                         }) .empty_browse_btn {
                             Text("No channels followed yet. Browse channels") .empty_browse_txt
                         }
@@ -335,8 +327,7 @@ view {
                                     }
                                 }
                         for ch in grp.channels.clone() {
-                            Col .row_wrap {
-                                Col .drop_line [active: ch_drag_active && ch_drag_name != ch.name && ch_drag_target_idx < ch_drag_orig_idx && crate::sidebar_layout::channel_flat_index(&groups, &ch.name) == ch_drag_target_idx]
+                            Stack .row_wrap {
                                 Row(on_pointer: |kind, _lx, _ly| {
                                     let (_, py) = forma_core::pointer_pos();
                                     let cname = ch.name.clone();
@@ -352,10 +343,11 @@ view {
                                             ch_drag_orig_idx = idx;
                                             ch_drag_target_idx = idx;
                                             ch_drag_active = false;
-                                            forma_core::set_pointer_capture_translate_y(None, 0.0);
+                                            forma_core::set_pointer_capture_drag_active(None, false);
                                             crate::sidebar_layout::schedule_hold(gen, move || {
                                                 if ch_drag_gen.try_get() == Some(gen) {
                                                     ch_drag_active = true;
+                                                    forma_core::set_pointer_capture_drag_active(None, true);
                                                 }
                                             });
                                         }
@@ -365,6 +357,7 @@ view {
                                                 if !ch_drag_active.get_untracked() && (py - sy).abs() >= crate::sidebar_layout::DRAG_THRESHOLD_PX {
                                                     crate::sidebar_layout::cancel_hold(ch_drag_gen.get_untracked());
                                                     ch_drag_active = true;
+                                                    forma_core::set_pointer_capture_drag_active(None, true);
                                                 }
                                                 if ch_drag_active.get_untracked() {
                                                     let total = crate::sidebar_layout::channel_flat_count(&groups);
@@ -383,7 +376,7 @@ view {
                                             let target = ch_drag_target_idx.get_untracked();
                                             crate::sidebar_layout::cancel_hold(ch_drag_gen.get_untracked());
                                             ch_drag_gen = crate::sidebar_layout::next_drag_gen();
-                                            forma_core::set_pointer_capture_translate_y(None, 0.0);
+                                            forma_core::set_pointer_capture_drag_active(None, false);
                                             if was_drag {
                                                 ch_drag_active = false;
                                             }
@@ -410,14 +403,23 @@ view {
                                     }
                                 }, on_context_menu: || {
                                     ctx_ch = ch.name.clone();
-                                }) .row [active: active_hub == hub_id && active_channel == ch.name] [held: ch_drag_active && ch_drag_name == ch.name] {
+                                }) .row [active: active_hub == hub_id && active_channel == ch.name] [wiggle: ch_drag_active && ch_drag_name != ch.name] [held: ch_drag_active && ch_drag_name == ch.name] {
                                     Col .bar [active: active_hub == hub_id && active_channel == ch.name]
                                     Row .row_inner {
                                         Icon(ch.icon) .ch_icon [active: active_hub == hub_id && active_channel == ch.name]
                                         Text(ch.name.clone()) .label [active: active_hub == hub_id && active_channel == ch.name]
                                     }
                                 }
-                                Col .drop_line [active: ch_drag_active && ch_drag_name != ch.name && ch_drag_target_idx > ch_drag_orig_idx && crate::sidebar_layout::channel_flat_index(&groups, &ch.name) == ch_drag_target_idx]
+                                if ch_drag_active && ch_drag_name != ch.name && ch_drag_target_idx < ch_drag_orig_idx && crate::sidebar_layout::channel_flat_index(&groups, &ch.name) == ch_drag_target_idx {
+                                    Col .drop_overlay_top {
+                                        Col .drop_line [active: true]
+                                    }
+                                }
+                                if ch_drag_active && ch_drag_name != ch.name && ch_drag_target_idx > ch_drag_orig_idx && crate::sidebar_layout::channel_flat_index(&groups, &ch.name) == ch_drag_target_idx {
+                                    Col .drop_overlay_bot {
+                                        Col .drop_line [active: true]
+                                    }
+                                }
                                 if ctx_ch == ch.name {
                                     Popover(side: "cursor", on_dismiss: || ctx_ch = String::new()) .ctx_menu {
                                         Row(on_press: || {
@@ -560,10 +562,11 @@ style {
         radius: 6
         align: center
         justify: between
-        animate: 140ms
+        animate: 150ms
 
         :hover { bg: @tawks.hover }
-        [held] { bg: #18181f; border: 1 #39ff1466; opacity: 1.0 }
+        [wiggle] { loop: wiggle; opacity: 0.90 }
+        [held] { bg: #222228; border: 1 #ffffff1f; glow: 14 #000000; scale: 1.02; opacity: 1.0 }
     }
 
     .header_left {
@@ -701,14 +704,26 @@ style {
         color: #71717a
     }
 
-    .row_wrap { w: fill; gap: 0 }
+    .row_wrap { w: fill }
+    .drop_overlay_top {
+        w: fill
+        h: fill
+        pad: (0, 6, 0, 12)
+        justify: start
+    }
+    .drop_overlay_bot {
+        w: fill
+        h: fill
+        pad: (0, 6, 0, 12)
+        justify: end
+    }
     .drop_line {
         w: fill
-        h: 0
+        h: 2
         radius: 999
         bg: transparent
 
-        [active] { h: 2; bg: @tawks.primary }
+        [active] { bg: #ffffffcc; glow: 5 #ffffff55 }
     }
     .row {
         w: fill
@@ -718,11 +733,12 @@ style {
         radius: 6
         align: center
         bg: transparent
-        animate: 140ms
+        animate: 150ms
 
         :hover { bg: #ffffff0a }
         [active] { bg: #ffffff14 }
-        [held] { bg: #18181f; border: 1 #39ff1466; opacity: 1.0 }
+        [wiggle] { loop: wiggle; opacity: 0.88 }
+        [held] { bg: #222228; border: 1 #ffffff1f; glow: 14 #000000; scale: 1.02; opacity: 1.0 }
     }
     .peek_row {
         w: fill

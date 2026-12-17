@@ -465,6 +465,9 @@ pub fn cancel_hold(gen: u64) {
 /// while still ignoring tiny 1–4px pointer jitter on regular clicks).
 pub const DRAG_THRESHOLD_PX: f32 = 5.0;
 
+/// Instant DM rail mouse drag threshold matching `list-drag.svelte.ts` (`MOUSE_PX = 4`).
+pub const DM_DRAG_THRESHOLD_PX: f32 = 4.0;
+
 /// Helper: compute target index from viewport Y delta and slot step height (fallback when layout rects are absent).
 pub fn target_index_from_drag(orig_idx: usize, start_y: f32, cur_y: f32, step_px: f32, len: usize) -> usize {
     if len == 0 {

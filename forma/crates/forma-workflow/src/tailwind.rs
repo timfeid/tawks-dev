@@ -459,6 +459,21 @@ fn apply_util(raw: &str, acc: &mut PatchAcc) {
             acc.any_set = true;
             return;
         }
+        "animate-bounce-1" => {
+            p.loop_anim = Some(LoopAnim::Bounce(135));
+            acc.any_set = true;
+            return;
+        }
+        "animate-bounce-2" => {
+            p.loop_anim = Some(LoopAnim::Bounce(270));
+            acc.any_set = true;
+            return;
+        }
+        "animate-wiggle" => {
+            p.loop_anim = Some(LoopAnim::Wiggle);
+            acc.any_set = true;
+            return;
+        }
         "rotate-0" => {
             p.rotation = Some(0.0);
             acc.any_set = true;

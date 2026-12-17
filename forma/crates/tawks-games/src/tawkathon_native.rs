@@ -1893,10 +1893,67 @@ fn ensure_native_tawkathon_styles() {
     });
 }
 
-/// Mount the web-parity Tawkathon desktop installer / updater / launcher card.
+fn native_game_title_and_desc(wf: &WorkflowResource) -> (String, &'static str) {
+    if let Some(slug) = wf
+        .workflow_id
+        .strip_prefix("wf-classic-")
+        .and_then(|s| s.strip_suffix("-bot"))
+    {
+        let pretty = match slug {
+            "ghosts" => "Ghost Busting",
+            "tank" => "Tank Clash",
+            "crumble" => "Crumble Run",
+            "balloon" => "Balloon Brawl",
+            "hotpotato" => "Hot Potato Panic",
+            "bumper" => "Bumper Balls",
+            "dodgeball" => "Dodgeball",
+            "race" => "Rocker Rally",
+            "shooter" => "Paint Blasters",
+            "coins" => "Coin Scramble",
+            "tug" => "Tug of War",
+            "soccer" => "Soccer",
+            "hockey" => "Hockey",
+            "basketball" => "Basketball",
+            "football" => "Football",
+            "volleyball" => "Volleyball",
+            "tennis" => "Tennis",
+            "jetski" => "Jet Ski",
+            "kart" => "Kart Race",
+            "powder" => "Powder Run",
+            "flux_skip" => "Flux Skip",
+            "rime" => "Rime Slide",
+            "fuse" => "Fuse",
+            "lastfloor" => "Last Floor",
+            "teeter" => "Teeter",
+            "glass" => "Glass Bridge",
+            "echo" => "Echo",
+            "lineup" => "Lineup",
+            "stencil" => "Stencil",
+            "mugshot" => "Mugshot",
+            "blueprints" => "Blueprints",
+            "diner" => "Diner Dash",
+            "bridgecrew" => "Bridge Crew",
+            "gallery" => "Ghost Gallery",
+            "retake" => "Site Retake",
+            "sumo" => "Sumo",
+            other => other,
+        };
+        return (
+            pretty.to_string(),
+            "Native Bevy 3D minigame · Opens in its own high-FPS game window.",
+        );
+    }
+    (
+        "Tawkathon".to_string(),
+        "A board game with a bout after every round. It opens in its own game window.",
+    )
+}
+
+/// Mount the web-parity Tawkathon / native Bevy minigame desktop installer / updater / launcher card.
 pub fn mount_native_tawkathon(parent: NodeId, wf: &WorkflowResource) {
     ensure_native_tawkathon_styles();
 
+    let (game_title, idle_desc) = native_game_title_and_desc(wf);
     let wf_owned = Arc::new(wf.clone());
     let match_id = wf
         .inputs
@@ -1935,10 +1992,8 @@ pub fn mount_native_tawkathon(parent: NodeId, wf: &WorkflowResource) {
     let card = el_col();
     let icon_badge = el_col();
     let icon = el_icon("gamepad-2");
-    let title = el_text("Tawkathon");
-    let desc = el_text(
-        "A board game with a bout after every round. It opens in its own game window.",
-    );
+    let title = el_text(game_title.clone());
+    let desc = el_text(idle_desc);
     let meta = el_text("Checking installation…");
     let prog_box = el_col();
     let prog_hdr = el_row();
@@ -2075,7 +2130,7 @@ pub fn mount_native_tawkathon(parent: NodeId, wf: &WorkflowResource) {
         let desc_text = if playing_here {
             "Your lobby is open in the game window. Close the game to return here."
         } else {
-            "A board game with a bout after every round. It opens in its own game window."
+            idle_desc
         };
 
         let meta_text = match (
@@ -2092,25 +2147,29 @@ pub fn mount_native_tawkathon(parent: NodeId, wf: &WorkflowResource) {
             (None, None, _) => "Not installed".into(),
         };
 
-        let primary_label = match busy {
-            BusyPhase::Checking => "Checking for updates…",
+        let open_lbl = format!("Play {game_title}");
+        let running_lbl = format!("{game_title} is running");
+        let primary_label: String = match busy {
+            BusyPhase::Checking => "Checking for updates…".into(),
             BusyPhase::Installing => {
                 if installed {
-                    "Updating Tawkathon…"
+                    "Updating Tawkathon…".into()
                 } else {
-                    "Installing Tawkathon…"
+                    "Installing Tawkathon…".into()
                 }
             }
-            BusyPhase::Launching => "Opening Tawkathon…",
+            BusyPhase::Launching => format!("Opening {game_title}…"),
             BusyPhase::Idle => {
                 if st.running {
-                    "Tawkathon is running"
+                    running_lbl
                 } else if !installed {
-                    "Install Tawkathon"
+                    "Install Tawkathon".into()
                 } else if st.update_available {
-                    "Update Tawkathon"
+                    "Update Tawkathon".into()
+                } else if game_title == "Tawkathon" {
+                    "Open Tawkathon".into()
                 } else {
-                    "Open Tawkathon"
+                    open_lbl
                 }
             }
         };

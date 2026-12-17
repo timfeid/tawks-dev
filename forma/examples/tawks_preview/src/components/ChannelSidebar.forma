@@ -5,7 +5,7 @@ use crate::lobby_rtc::LobbyStateSnapshot;
 use crate::shell_data::NotificationItem;
 use crate::voice::{PersonVolumeCard, PersonVolumeCardProps};
 use crate::workflows::{NotificationInboxBox, NotificationInboxBoxProps};
-use crate::{HubDef, HubSection, HubSectionProps, LobbySettingsPopover, LobbySettingsPopoverProps};
+use crate::{BrowseChannelGroup, HubDef, HubSection, HubSectionProps, LobbySettingsPopover, LobbySettingsPopoverProps};
 
 props {
     bind hubs: Vec<HubDef>,
@@ -44,6 +44,33 @@ state {
     vol_rev: u64 = 0,
     last_hub: String = "tawks".into(),
     layout_rev: u64 = 0,
+    browsing_hub: String = String::new(),
+    browse_loading: bool = false,
+    browse_groups: Vec<BrowseChannelGroup> = Vec::new(),
+}
+
+effect {
+    let hid = browsing_hub.clone();
+    if hid.is_empty() {
+        browse_loading = false;
+        return;
+    }
+    let initial = crate::fallback_browse_groups_from_hub(&hubs.get_untracked(), &hid);
+    browse_groups = initial;
+    browse_loading = true;
+    let target_hid = hid.clone();
+    forma_core::spawn_bg(move || {
+        let fetched = crate::browse_hub_groups_live(&target_hid);
+        forma_core::post_ui_task(move || {
+            if browsing_hub.try_get().as_deref() != Some(target_hid.as_str()) {
+                return;
+            }
+            browse_loading = false;
+            if !fetched.is_empty() {
+                browse_groups = fetched;
+            }
+        });
+    });
 }
 
 effect {
@@ -408,8 +435,12 @@ view {
                 }
 
                 for hub in hubs {
-                    Col .hub_slot {
-                        Col .drop_line [active: arranging_hubs && held_hub != hub.id && hub_drop_idx < hub_drag_orig_idx && hubs.iter().position(|h| h.id == hub.id) == Some(hub_drop_idx)]
+                    Stack .hub_slot {
+                        if arranging_hubs && held_hub != hub.id && hub_drop_idx != hub_drag_orig_idx && hubs.iter().position(|h| h.id == hub.id) == Some(hub_drop_idx) {
+                            Col .drop_overlay {
+                                Col .drop_line [active: true]
+                            }
+                        }
                         HubSection(
                             hub_id: hub.id.clone(),
                             hub_icon: hub.icon.clone(),
@@ -429,8 +460,10 @@ view {
                             bind active_channel: active_channel,
                             bind settings_open: settings_open,
                             bind settings_tab: settings_tab,
+                            bind browsing_hub: browsing_hub,
+                            bind browse_loading: browse_loading,
+                            bind browse_groups: browse_groups,
                         )
-                        Col .drop_line [active: arranging_hubs && held_hub != hub.id && hub_drop_idx > hub_drag_orig_idx && hubs.iter().position(|h| h.id == hub.id) == Some(hub_drop_idx)]
                     }
                 }
 
@@ -736,14 +769,21 @@ style {
 
     .scroll { w: fill; h: fill; pad: (0, 8, 16, 8); align: stretch }
     .list { w: fill; gap: 0 }
-    .hub_slot { w: fill; gap: 0 }
+    .hub_slot { w: fill }
+    .drop_overlay {
+        w: fill
+        h: fill
+        pad: (0, 6)
+        align: center
+        justify: center
+    }
     .drop_line {
         w: fill
         h: 2
         radius: 999
         bg: transparent
 
-        [active] { bg: @tawks.primary }
+        [active] { bg: @tawks.primary; glow: 6 @tawks.primary }
     }
     .lobbies_box { w: fill; pad: (6, 0, 6, 0); gap: 4 }
     .lobbies_head { w: fill; h: 40; gap: 0; align: center }

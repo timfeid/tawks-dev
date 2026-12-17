@@ -183,6 +183,7 @@ pub struct UiTree {
     pub focused_node: Option<NodeId>,
     pub pointer_capture: Option<NodeId>,
     pub drag_translate_node: Option<NodeId>,
+    pub drag_shift_nodes: Vec<NodeId>,
     pub last_pointer: (f32, f32),
     pub last_context_menu_pos: Option<(f32, f32)>,
     pub dragging_scroll: Option<(NodeId, f32, f32)>,
@@ -216,6 +217,7 @@ impl UiTree {
             focused_node: None,
             pointer_capture: None,
             drag_translate_node: None,
+            drag_shift_nodes: Vec::new(),
             last_pointer: (0.0, 0.0),
             last_context_menu_pos: None,
             dragging_scroll: None,
@@ -508,6 +510,7 @@ impl UiTree {
         if self.drag_translate_node == Some(id) {
             self.drag_translate_node = None;
         }
+        self.drag_shift_nodes.retain(|&nid| nid != id);
         self.scroll_activity.remove(&id);
         self.overlays.retain(|&o| o != id);
         if let Some(node) = self.nodes.remove(id) {
@@ -1926,15 +1929,64 @@ impl UiTree {
         self.pointer_capture.is_some()
     }
 
+    pub fn clear_drag_sibling_shifts(&mut self) {
+        let shifted = std::mem::take(&mut self.drag_shift_nodes);
+        for id in shifted {
+            if let Some(n) = self.nodes.get_mut(id) {
+                if n.translate_y != 0.0 {
+                    n.translate_y = 0.0;
+                    self.paint_dirty = true;
+                }
+            }
+        }
+    }
+
     pub fn clear_drag_translate(&mut self) {
+        self.clear_drag_sibling_shifts();
         if let Some(id) = self.drag_translate_node.take() {
             if let Some(n) = self.nodes.get_mut(id) {
                 if n.translate_y != 0.0 {
                     n.translate_y = 0.0;
-                    self.dirty = true;
+                    self.paint_dirty = true;
                 }
             }
         }
+    }
+
+    /// Elevate the active pointer-captured node (or nearest ancestor matching `target_class`)
+    /// so it paints above siblings immediately when drag mode engages (even before `dy != 0`),
+    /// or clear drag elevation + sibling shifts when `active == false`.
+    pub fn set_pointer_capture_drag_active(&mut self, target_class: Option<&str>, active: bool) {
+        if !active {
+            self.clear_drag_translate();
+            return;
+        }
+        let Some(cap) = self.pointer_capture else {
+            return;
+        };
+        let target = self.resolve_drag_target(cap, target_class);
+        if self.drag_translate_node != Some(target) {
+            self.clear_drag_translate();
+            self.drag_translate_node = Some(target);
+            self.paint_dirty = true;
+        }
+    }
+
+    fn resolve_drag_target(&self, cap: NodeId, target_class: Option<&str>) -> NodeId {
+        if let Some(cls) = target_class {
+            let mut cur = Some(cap);
+            while let Some(id) = cur {
+                if let Some(n) = self.nodes.get(id) {
+                    if n.classes.iter().any(|&c| c == cls) {
+                        return id;
+                    }
+                    cur = n.parent;
+                } else {
+                    break;
+                }
+            }
+        }
+        cap
     }
 
     /// Translate the active pointer-captured node (or its nearest ancestor matching `target_class`)
@@ -1944,13 +1996,36 @@ impl UiTree {
             self.clear_drag_translate();
             return;
         };
-        let target = if let Some(cls) = target_class {
+        let target = self.resolve_drag_target(cap, target_class);
+        if self.drag_translate_node != Some(target) {
+            self.clear_drag_translate();
+        }
+        if let Some(n) = self.nodes.get_mut(target) {
+            if (n.translate_y - dy).abs() > 0.01 {
+                n.translate_y = dy;
+                self.paint_dirty = true;
+            }
+            self.drag_translate_node = Some(target);
+        }
+    }
+
+    /// Smoothly shift non-dragged sibling slots matching `class` (optionally scoped to `scope_class`)
+    /// up or down by `shift_px` to open a physical landing gap at `target_idx` (matching Tauri's `shift(id)`).
+    pub fn set_drag_sibling_shifts(
+        &mut self,
+        class: &str,
+        scope_class: Option<&str>,
+        orig_idx: usize,
+        target_idx: usize,
+        shift_px: f32,
+    ) {
+        let start = if let (Some(sc), Some(cap)) = (scope_class, self.pointer_capture) {
             let mut cur = Some(cap);
-            let mut found = cap;
+            let mut found = self.root;
             while let Some(id) = cur {
                 if let Some(n) = self.nodes.get(id) {
-                    if n.classes.iter().any(|&c| c == cls) {
-                        found = id;
+                    if n.classes.iter().any(|&c| c == sc) {
+                        found = Some(id);
                         break;
                     }
                     cur = n.parent;
@@ -1960,21 +2035,56 @@ impl UiTree {
             }
             found
         } else {
-            cap
+            self.root
         };
-        if self.drag_translate_node != Some(target) {
-            self.clear_drag_translate();
+        let mut ids = Vec::new();
+        if let Some(root) = start {
+            self.collect_slot_ids(root, class, &mut ids);
         }
-        if let Some(n) = self.nodes.get_mut(target) {
-            if (n.translate_y - dy).abs() > 0.01 {
-                n.translate_y = dy;
-                self.dirty = true;
+        // Reset any previously shifted nodes no longer in this set
+        let prev = std::mem::take(&mut self.drag_shift_nodes);
+        for old_id in prev {
+            if !ids.contains(&old_id) && self.drag_translate_node != Some(old_id) {
+                if let Some(n) = self.nodes.get_mut(old_id) {
+                    if n.translate_y != 0.0 {
+                        n.translate_y = 0.0;
+                        self.paint_dirty = true;
+                    }
+                }
             }
-            if dy.abs() > 0.01 {
-                self.drag_translate_node = Some(target);
+        }
+        for (i, &nid) in ids.iter().enumerate() {
+            if i == orig_idx || self.drag_translate_node == Some(nid) {
+                continue;
+            }
+            let shift = if orig_idx < i && i <= target_idx {
+                -shift_px
+            } else if target_idx <= i && i < orig_idx {
+                shift_px
             } else {
-                self.drag_translate_node = None;
+                0.0
+            };
+            if let Some(n) = self.nodes.get_mut(nid) {
+                if (n.translate_y - shift).abs() > 0.01 {
+                    n.translate_y = shift;
+                    self.paint_dirty = true;
+                }
             }
+            if shift.abs() > 0.01 {
+                self.drag_shift_nodes.push(nid);
+            }
+        }
+    }
+
+    fn collect_slot_ids(&self, id: NodeId, class: &str, out: &mut Vec<NodeId>) {
+        let Some(n) = self.nodes.get(id) else {
+            return;
+        };
+        if n.classes.iter().any(|&c| c == class) && n.rect.h > 0.5 {
+            out.push(id);
+        }
+        for &c in &n.children {
+            self.collect_slot_ids(c, class, out);
         }
     }
 

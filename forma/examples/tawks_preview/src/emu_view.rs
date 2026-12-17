@@ -1093,78 +1093,110 @@ fn ensure_emu_styles() {
     });
 }
 
-fn poll_local_pads() -> (PadState, PadState) {
-    let mut p1 = PadState::default();
-    let mut p2 = PadState::default();
+fn poll_local_pads(kb_as_p2: bool) -> ([PadState; 4], usize) {
+    let mut out = [PadState::default(); 4];
+    let mut kb_p2_touched = false;
 
     if !is_text_input_focused() {
-        p1.set(PadState::UP, is_physical_key_held("KeyW") || is_physical_key_held("ArrowUp"));
-        p1.set(PadState::DOWN, is_physical_key_held("KeyS") || is_physical_key_held("ArrowDown"));
-        p1.set(PadState::LEFT, is_physical_key_held("KeyA") || is_physical_key_held("ArrowLeft"));
-        p1.set(PadState::RIGHT, is_physical_key_held("KeyD") || is_physical_key_held("ArrowRight"));
-        p1.set(PadState::A, is_physical_key_held("KeyZ") || is_physical_key_held("Space"));
-        p1.set(PadState::B, is_physical_key_held("KeyX") || is_physical_key_held("ShiftLeft"));
-        p1.set(PadState::X, is_physical_key_held("KeyC"));
-        p1.set(PadState::Y, is_physical_key_held("KeyV"));
-        p1.set(PadState::L, is_physical_key_held("KeyQ"));
-        p1.set(PadState::R, is_physical_key_held("KeyE"));
-        p1.set(PadState::START, is_physical_key_held("Enter"));
-        p1.set(PadState::SELECT, is_physical_key_held("Backspace"));
+        let mut kb1 = PadState::default();
+        kb1.set(PadState::UP, is_physical_key_held("KeyW") || is_physical_key_held("ArrowUp"));
+        kb1.set(PadState::DOWN, is_physical_key_held("KeyS") || is_physical_key_held("ArrowDown"));
+        kb1.set(PadState::LEFT, is_physical_key_held("KeyA") || is_physical_key_held("ArrowLeft"));
+        kb1.set(PadState::RIGHT, is_physical_key_held("KeyD") || is_physical_key_held("ArrowRight"));
+        kb1.set(PadState::A, is_physical_key_held("KeyZ") || is_physical_key_held("Space"));
+        kb1.set(PadState::B, is_physical_key_held("KeyX") || is_physical_key_held("ShiftLeft"));
+        kb1.set(PadState::X, is_physical_key_held("KeyC"));
+        kb1.set(PadState::Y, is_physical_key_held("KeyV"));
+        kb1.set(PadState::L, is_physical_key_held("KeyQ"));
+        kb1.set(PadState::R, is_physical_key_held("KeyE"));
+        kb1.set(PadState::START, is_physical_key_held("Enter"));
+        kb1.set(PadState::SELECT, is_physical_key_held("Backspace"));
 
-        p2.set(PadState::UP, is_physical_key_held("KeyI"));
-        p2.set(PadState::DOWN, is_physical_key_held("KeyK"));
-        p2.set(PadState::LEFT, is_physical_key_held("KeyJ"));
-        p2.set(PadState::RIGHT, is_physical_key_held("KeyL"));
-        p2.set(PadState::A, is_physical_key_held("KeyU"));
-        p2.set(PadState::B, is_physical_key_held("KeyO"));
+        let mut kb2 = PadState::default();
+        kb2.set(PadState::UP, is_physical_key_held("KeyI"));
+        kb2.set(PadState::DOWN, is_physical_key_held("KeyK"));
+        kb2.set(PadState::LEFT, is_physical_key_held("KeyJ"));
+        kb2.set(PadState::RIGHT, is_physical_key_held("KeyL"));
+        kb2.set(PadState::A, is_physical_key_held("KeyU"));
+        kb2.set(PadState::B, is_physical_key_held("KeyO"));
+        kb2.set(PadState::START, is_physical_key_held("KeyY"));
+        kb2.set(PadState::SELECT, is_physical_key_held("KeyH"));
+        if kb2.0 != 0 {
+            kb_p2_touched = true;
+        }
+
+        if kb_as_p2 {
+            out[1].0 |= kb1.0 | kb2.0;
+        } else {
+            out[0].0 |= kb1.0;
+            out[1].0 |= kb2.0;
+        }
     }
 
     let pads = game_controls::connected_pads();
+    let hw_count = pads.len().min(4);
     let window_focused = forma_core::is_window_focused();
     if window_focused {
-        for (idx, dst) in [(0usize, &mut p1), (1usize, &mut p2)] {
-            if let Some(gp) = pads.get(idx) {
-                if gp.axes[1] < -0.35 || gp.buttons[12] > 0.5 {
-                    dst.set(PadState::UP, true);
+        // When `kb_as_p2` is enabled with 1+ gamepads, map Gamepad #0 -> slot 0, Keyboard -> slot 1,
+        // and any additional gamepads (#1, #2) -> slots 2, 3 so nobody collides on slot 1.
+        for (idx, gp) in pads.iter().take(4).enumerate() {
+            let dst_slot = if kb_as_p2 {
+                match idx {
+                    0 => 0,
+                    1 => 2,
+                    2 => 3,
+                    _ => continue,
                 }
-                if gp.axes[1] > 0.35 || gp.buttons[13] > 0.5 {
-                    dst.set(PadState::DOWN, true);
-                }
-                if gp.axes[0] < -0.35 || gp.buttons[14] > 0.5 {
-                    dst.set(PadState::LEFT, true);
-                }
-                if gp.axes[0] > 0.35 || gp.buttons[15] > 0.5 {
-                    dst.set(PadState::RIGHT, true);
-                }
-                if gp.buttons[0] > 0.5 {
-                    dst.set(PadState::A, true);
-                }
-                if gp.buttons[1] > 0.5 {
-                    dst.set(PadState::B, true);
-                }
-                if gp.buttons[2] > 0.5 {
-                    dst.set(PadState::X, true);
-                }
-                if gp.buttons[3] > 0.5 {
-                    dst.set(PadState::Y, true);
-                }
-                if gp.buttons[4] > 0.5 {
-                    dst.set(PadState::L, true);
-                }
-                if gp.buttons[5] > 0.5 {
-                    dst.set(PadState::R, true);
-                }
-                if gp.buttons[8] > 0.5 {
-                    dst.set(PadState::SELECT, true);
-                }
-                if gp.buttons[9] > 0.5 {
-                    dst.set(PadState::START, true);
-                }
+            } else {
+                idx
+            };
+            let dst = &mut out[dst_slot];
+            if gp.axes[1] < -0.35 || gp.buttons[12] > 0.5 {
+                dst.set(PadState::UP, true);
+            }
+            if gp.axes[1] > 0.35 || gp.buttons[13] > 0.5 {
+                dst.set(PadState::DOWN, true);
+            }
+            if gp.axes[0] < -0.35 || gp.buttons[14] > 0.5 {
+                dst.set(PadState::LEFT, true);
+            }
+            if gp.axes[0] > 0.35 || gp.buttons[15] > 0.5 {
+                dst.set(PadState::RIGHT, true);
+            }
+            if gp.buttons[0] > 0.5 {
+                dst.set(PadState::A, true);
+            }
+            if gp.buttons[1] > 0.5 {
+                dst.set(PadState::B, true);
+            }
+            if gp.buttons[2] > 0.5 {
+                dst.set(PadState::X, true);
+            }
+            if gp.buttons[3] > 0.5 {
+                dst.set(PadState::Y, true);
+            }
+            if gp.buttons[4] > 0.5 {
+                dst.set(PadState::L, true);
+            }
+            if gp.buttons[5] > 0.5 {
+                dst.set(PadState::R, true);
+            }
+            if gp.buttons[8] > 0.5 {
+                dst.set(PadState::SELECT, true);
+            }
+            if gp.buttons[9] > 0.5 {
+                dst.set(PadState::START, true);
             }
         }
     }
 
-    (p1, p2)
+    let mut local_count = hw_count.max(1);
+    if kb_as_p2 {
+        local_count = (hw_count + 1).clamp(2, 4);
+    } else if kb_p2_touched {
+        local_count = local_count.max(2);
+    }
+    (out, local_count)
 }
 
 fn spawn_emu_audio_stream(
@@ -1395,8 +1427,10 @@ impl EmuPane {
         let active_rooms_sig = create_signal(Vec::<RemoteOnlineRoom>::new());
         let replays_sig = create_signal(Vec::<RemoteReplayEntry>::new());
         let join_addr_sig = create_signal(String::new());
-        let pads_shared: Arc<Mutex<(PadState, PadState)>> =
-            Arc::new(Mutex::new((PadState::default(), PadState::default())));
+        let pads_shared: Arc<Mutex<([PadState; 4], usize)>> =
+            Arc::new(Mutex::new(([PadState::default(); 4], 1)));
+        let kb_as_p2_flag = Arc::new(AtomicBool::new(false));
+        let kb_as_p2_sig = create_signal(false);
 
         let fetch_remote = {
             let api = api_base.clone();
@@ -1539,6 +1573,7 @@ impl EmuPane {
         let bar_port_badge = el_text("P1");
         let bar_pad_lbl = el_text("Keyboard");
         let bar_right = el_row();
+        let kb_p2_btn = el_button("KB -> P2");
         let controls_btn = el_button("Controls");
         let stats_btn = el_button("Stats");
 
@@ -1650,6 +1685,7 @@ impl EmuPane {
             ui.add_class(bar_port_badge, "emu::badge_dim");
             ui.add_class(bar_pad_lbl, "emu::muted");
             ui.add_class(bar_right, "emu::inline_row");
+            ui.add_class(kb_p2_btn, "emu::ghost_btn");
             ui.add_class(controls_btn, "emu::ghost_btn");
             ui.add_class(stats_btn, "emu::ghost_btn");
 
@@ -1673,6 +1709,7 @@ impl EmuPane {
             ui.append_child(bar_left, bar_game_title);
             ui.append_child(bar_left, bar_port_badge);
             ui.append_child(bar_left, bar_pad_lbl);
+            ui.append_child(bar_right, kb_p2_btn);
             ui.append_child(bar_right, controls_btn);
             ui.append_child(bar_right, stats_btn);
             ui.append_child(bar_top, bar_left);
@@ -1839,6 +1876,12 @@ impl EmuPane {
             ui.set_on_press(tab_saves_btn, move || side_tab_sig.set(2));
             ui.set_on_press(stats_btn, move || {
                 stats_open_sig.set(!stats_open_sig.get_untracked());
+            });
+            let kb_p2_toggle = kb_as_p2_flag.clone();
+            ui.set_on_press(kb_p2_btn, move || {
+                let next = !kb_as_p2_sig.get_untracked();
+                kb_p2_toggle.store(next, Ordering::Relaxed);
+                kb_as_p2_sig.set(next);
             });
             ui.set_on_press(controls_btn, move || {
                 controls_open_sig.set(!controls_open_sig.get_untracked());
@@ -2199,7 +2242,24 @@ impl EmuPane {
                 ui.toggle_class(bar_dot, "emu::dot_live", s.is_online && s.stats.peer_connected);
                 ui.toggle_class(bar_dot, "emu::dot_dim", !(s.is_online && s.stats.peer_connected));
                 ui.set_text(bar_game_title, s.rom_title.clone());
-                ui.set_text(bar_port_badge, format!("P{}", s.stats.local_port + 1));
+                let kb_p2_on = kb_as_p2_sig.get();
+                ui.toggle_class(kb_p2_btn, "emu::btn_primary", kb_p2_on);
+                ui.toggle_class(kb_p2_btn, "emu::ghost_btn", !kb_p2_on);
+                ui.set_text(
+                    kb_p2_btn,
+                    if kb_p2_on { "KB: P2".into() } else { "KB -> P2".into() },
+                );
+                let port_badge_txt = if s.stats.local_ports.len() > 1 {
+                    s.stats
+                        .local_ports
+                        .iter()
+                        .map(|p| format!("P{}", p + 1))
+                        .collect::<Vec<_>>()
+                        .join("+")
+                } else {
+                    format!("P{}", s.stats.local_port + 1)
+                };
+                ui.set_text(bar_port_badge, port_badge_txt);
 
                 ui.set_text(
                     mute_btn,
@@ -2270,13 +2330,22 @@ impl EmuPane {
 
                 let pads_now = game_controls::connected_pads();
                 let pad_label = if pads_now.is_empty() {
-                    "Keyboard".to_string()
+                    if kb_p2_on {
+                        "Keyboard (P2)".to_string()
+                    } else {
+                        "Keyboard".to_string()
+                    }
                 } else {
-                    pads_now
+                    let mut parts: Vec<String> = pads_now
                         .iter()
-                        .map(|p| p.name.clone())
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                        .take(4)
+                        .enumerate()
+                        .map(|(i, p)| format!("Pad {}: {}", i + 1, p.name))
+                        .collect();
+                    if kb_p2_on {
+                        parts.push("KB -> P2".into());
+                    }
+                    parts.join(" • ")
                 };
                 ui.set_text(bar_pad_lbl, pad_label);
 
@@ -2778,6 +2847,7 @@ impl EmuPane {
         let alive_bg = alive.clone();
         let muted_bg = muted.clone();
         let pads_bg = pads_shared.clone();
+        let kb_p2_bg = kb_as_p2_flag.clone();
         let api_bg = api_base.clone();
         let lobby_room_bg = lobby_room_id.clone();
         let refresh_after_replay = fetch_remote.clone();
@@ -3429,8 +3499,11 @@ impl EmuPane {
                     if let Some((pl, _)) = replay_player.as_mut() {
                         pl.tick(&mut session.core);
                     } else {
-                        let (p1, p2) = pads_bg.lock().map(|g| *g).unwrap_or_default();
-                        session.tick(p1, p2);
+                        let (local_pads, local_count) = pads_bg
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or(([PadState::default(); 4], 1));
+                        session.tick_pads(local_pads, local_count);
                         if let Some(rec) = recorder.as_mut() {
                             rec.push_frame(&session.last_step_pads());
                         }
@@ -3554,7 +3627,7 @@ impl EmuPane {
                     // Poll keyboard/gamepad & push emulator framebuffer directly from the emu thread!
                     // This eliminates 60Hz `post_ui_task` UI-thread hops, cuts input latency by 1 frame,
                     // and lets `forma-render` take its 0.2ms zero-UI-rebuild GPU fast path!
-                    let polled = poll_local_pads();
+                    let polled = poll_local_pads(kb_p2_bg.load(Ordering::Relaxed));
                     if let Ok(mut g) = pads_ui.lock() {
                         *g = polled;
                     }

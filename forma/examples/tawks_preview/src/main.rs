@@ -1952,6 +1952,28 @@ pub fn sync_hub_groups_from_browse(
         }
     }
     h.groups = next_groups;
+    if hub_slug.eq_ignore_ascii_case("tawks") && std::env::var_os("FORMA_PARITY_PORT").is_none() {
+        let has_sd = h
+            .groups
+            .iter()
+            .any(|g| g.channels.iter().any(|c| c.name == "Play Snowdrift"));
+        if !has_sd {
+            let sd = ChannelDef {
+                name: "Play Snowdrift".into(),
+                icon: "snowflake".into(),
+            };
+            if let Some(games) = h.groups.iter_mut().find(|g| g.title.eq_ignore_ascii_case("GAMES")) {
+                games.channels.insert(0, sd);
+            } else {
+                let divider_top = !h.groups.is_empty();
+                h.groups.push(ChannelGroup {
+                    title: "GAMES".into(),
+                    divider_top,
+                    channels: vec![sd],
+                });
+            }
+        }
+    }
 }
 
 /// Lists every listed channel in `hub_slug` alongside whether the signed-in user follows it,
@@ -3308,40 +3330,159 @@ pub fn seed_userlist_for(active_hub: &str, active_channel: &str) -> Vec<UserGrou
         let info = lookup_dm_banner(active_hub, active_channel);
         if info.is_dm && !info.members.is_empty() {
             let me = seed_current_user();
-            let entries: Vec<UserEntry> = info
-                .members
-                .iter()
-                .map(|m| {
-                    let is_me = m.id == me.id;
-                    UserEntry {
-                        id: m.id.clone(),
-                        username: m.name.clone(),
-                        display_name: m.name.clone(),
-                        avatar_url: m.avatar_url.clone(),
-                        rank_badge: if is_me { me.rank.to_string() } else { "1".into() },
-                        xp_label: if is_me { format_commas(me.xp) } else { String::new() },
-                        sub_label: format!("Online · {}", m.role),
-                        status_label: "Online".into(),
-                        role_tier_label: m.role.clone(),
-                        is_online: true,
-                        is_bot: false,
-                        is_gold: false,
-                        is_me,
-                        name_color: String::new(),
+
+            // 1. Gather known user metadata (rank, xp, name color, bot flag, fallback status)
+            //    from cached hub presence or a fresh `tawks` presence fetch.
+            let mut by_id: HashMap<String, UserEntry> = HashMap::new();
+            let mut by_name: HashMap<String, UserEntry> = HashMap::new();
+            let cached_hubs: Vec<Vec<UserGroup>> = LIVE_USERLIST_CACHE
+                .get_or_init(|| Mutex::new(HashMap::new()))
+                .lock()
+                .ok()
+                .map(|c| c.values().cloned().collect())
+                .unwrap_or_default();
+            if cached_hubs.is_empty() {
+                for g in seed_userlist("tawks") {
+                    for u in g.users {
+                        by_name.insert(u.username.to_lowercase(), u.clone());
+                        by_id.insert(u.id.clone(), u);
                     }
-                })
-                .collect();
-            let title = if info.is_group {
-                "GROUP MEMBERS".into()
+                }
             } else {
-                "CONVERSATION".into()
-            };
-            return vec![UserGroup {
-                title,
-                count_label: entries.len().to_string(),
-                show_count: true,
-                users: entries,
-            }];
+                for groups in cached_hubs {
+                    for g in groups {
+                        for u in g.users {
+                            by_name.entry(u.username.to_lowercase()).or_insert_with(|| u.clone());
+                            by_id.entry(u.id.clone()).or_insert(u);
+                        }
+                    }
+                }
+            }
+
+            // 2. Query authoritative `friend_group_presence` when viewing a friend group on live API
+            //    (matches `group-presence.svelte.ts` + `group-member-list.svelte` 1:1).
+            let mut group_status_by_id: HashMap<String, String> = HashMap::new();
+            if info.is_group && !info.group_id.is_empty() && !cfg!(test) {
+                if let Some(arr) = stack::fetch_friend_group_presence(&info.group_id)
+                    .and_then(|v| v.as_array().cloned())
+                {
+                    for row in arr {
+                        let uid = row.get("user_id").and_then(|v| v.as_str()).unwrap_or("");
+                        let blocked = row.get("blocked").and_then(|v| v.as_bool()).unwrap_or(false);
+                        if !uid.is_empty() && !blocked {
+                            let st = row
+                                .get("status")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("Offline");
+                            group_status_by_id.insert(uid.to_string(), st.to_string());
+                        }
+                    }
+                }
+            }
+
+            let mut online_users: Vec<UserEntry> = Vec::new();
+            let mut offline_users: Vec<UserEntry> = Vec::new();
+
+            for m in &info.members {
+                let is_me = !me.id.is_empty() && m.id == me.id;
+                let known = by_id
+                    .get(&m.id)
+                    .or_else(|| by_name.get(&m.name.to_lowercase()));
+
+                let (is_online, status_lbl) = if is_me {
+                    (true, "Online")
+                } else if let Some(st) = group_status_by_id.get(&m.id) {
+                    let lbl = match st.as_str() {
+                        "Idle" | "idle" => "Idle",
+                        "Dnd" | "dnd" => "Do not disturb",
+                        "Offline" | "offline" => "Offline",
+                        _ => "Online",
+                    };
+                    (lbl != "Offline", lbl)
+                } else if let Some(u) = known {
+                    let lbl = match u.status_label.as_str() {
+                        "Idle" => "Idle",
+                        "Do not disturb" => "Do not disturb",
+                        "Online" => "Online",
+                        _ => "Offline",
+                    };
+                    (u.is_online && lbl != "Offline", lbl)
+                } else {
+                    // Never assume someone is online when presence is absent (matches `group-presence.svelte.ts:57`)
+                    (false, "Offline")
+                };
+
+                let avatar_url = if !m.avatar_url.is_empty() {
+                    m.avatar_url.clone()
+                } else {
+                    known.map(|u| u.avatar_url.clone()).unwrap_or_default()
+                };
+                let rank_badge = if is_me {
+                    me.rank.to_string()
+                } else if let Some(u) = known {
+                    u.rank_badge.clone()
+                } else {
+                    "1".into()
+                };
+                let xp_label = if is_me {
+                    format_commas(me.xp)
+                } else if let Some(u) = known {
+                    u.xp_label.clone()
+                } else {
+                    "0".into()
+                };
+                let is_bot = known.map(|u| u.is_bot).unwrap_or(false);
+                let is_gold = known.map(|u| u.is_gold).unwrap_or(false);
+                let name_color = known.map(|u| u.name_color.clone()).unwrap_or_default();
+                let role_tier_label = if let Some(u) = known {
+                    u.role_tier_label.clone()
+                } else {
+                    m.role.clone()
+                };
+
+                let entry = UserEntry {
+                    id: m.id.clone(),
+                    username: known.map(|u| u.username.clone()).unwrap_or_else(|| m.name.clone()),
+                    display_name: m.name.clone(),
+                    avatar_url,
+                    rank_badge,
+                    xp_label,
+                    sub_label: format!("{status_lbl} · {}", m.role),
+                    status_label: status_lbl.into(),
+                    role_tier_label,
+                    is_online,
+                    is_bot,
+                    is_gold,
+                    is_me,
+                    name_color,
+                };
+                if is_online {
+                    online_users.push(entry);
+                } else {
+                    offline_users.push(entry);
+                }
+            }
+
+            let mut groups = Vec::new();
+            if !online_users.is_empty() {
+                groups.push(UserGroup {
+                    title: "ONLINE".into(),
+                    count_label: online_users.len().to_string(),
+                    show_count: true,
+                    users: online_users,
+                });
+            }
+            if !offline_users.is_empty() {
+                groups.push(UserGroup {
+                    title: "OFFLINE".into(),
+                    count_label: offline_users.len().to_string(),
+                    show_count: true,
+                    users: offline_users,
+                });
+            }
+            if !groups.is_empty() {
+                return groups;
+            }
         }
     }
     seed_userlist(active_hub)

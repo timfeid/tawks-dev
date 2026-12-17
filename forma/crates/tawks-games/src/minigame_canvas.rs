@@ -1143,9 +1143,7 @@ pub fn mount_party_canvas(
     // Tawkathon itself plays in the standalone native `tawkathon-native` desktop app,
     // never on an inline canvas. Only Coven, Landlord, and classic minigames mount inline.
     let is_table_game = matches!(wf.workflow_id.as_str(), "wf-coven-bot" | "wf-landlord-bot");
-    let is_classic =
-        wf.workflow_id.starts_with("wf-classic-") && wf.workflow_id.ends_with("-bot");
-    if !is_classic && !is_table_game {
+    if !is_table_game {
         crate::tawkathon_native::mount_native_tawkathon(parent, wf);
         return;
     }
@@ -1175,10 +1173,8 @@ pub fn mount_party_canvas(
     let title_txt = el_text("Tawkathon Classic");
     let sub_txt = el_text("Connecting to party server...");
     let actions_row = el_row();
-    let ctrl_btn = el_button("Controls & Controller");
     let hud_bottom = el_col();
 
-    let controls_open = create_signal(false);
     let hud_rev = create_signal(0u64);
     let shared_state = Arc::new(Mutex::new(PartyState {
         status: "connecting".into(),
@@ -1198,13 +1194,10 @@ pub fn mount_party_canvas(
         ui.add_class(title_txt, "mg::hud_title");
         ui.add_class(sub_txt, "mg::hud_sub");
         ui.add_class(actions_row, "mg::bar_row");
-        ui.add_class(ctrl_btn, "mg::btn");
         ui.add_class(hud_bottom, "mg::bar_row");
-        ui.set_on_press(ctrl_btn, move || controls_open.set(true));
 
         ui.append_child(info_card, title_txt);
         ui.append_child(info_card, sub_txt);
-        ui.append_child(actions_row, ctrl_btn);
         ui.append_child(hud_top, info_card);
         ui.append_child(hud_top, actions_row);
         ui.append_child(hud_layer, hud_top);
@@ -1213,15 +1206,6 @@ pub fn mount_party_canvas(
         ui.append_child(stack, hud_layer);
         ui.append_child(root, stack);
         ui.append_child(parent, root);
-    });
-
-    let modal_host = el_col();
-    with_ui(|ui| ui.append_child(parent, modal_host));
-    create_effect(move || {
-        with_ui(|ui| ui.clear_children(modal_host));
-        if controls_open.get() {
-            game_controls::mount_controls_modal(modal_host, Rc::new(move || controls_open.set(false)));
-        }
     });
 
     let st_hud = shared_state.clone();

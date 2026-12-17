@@ -73,6 +73,7 @@ struct RpUiState {
     max_seats: u32,
     seats: Vec<RpSeat>,
     my_seat: Option<u32>,
+    extra_seats: Vec<u32>,
     second_on: bool,
     second_seat: Option<u32>,
     swapped: bool,
@@ -920,7 +921,9 @@ pub fn mount_remote_play_canvas(
             ui.add_class(seats_row, "rp::row");
             for s in 1..=snap.max_seats.clamp(1, 4) {
                 let occ = snap.seats.iter().find(|x| x.seat == s);
-                let is_mine = snap.my_seat == Some(s) || snap.second_seat == Some(s);
+                let is_mine = snap.my_seat == Some(s)
+                    || snap.second_seat == Some(s)
+                    || snap.extra_seats.contains(&s);
                 let lbl = if let Some(o) = occ {
                     format!("P{s}: {}", o.name)
                 } else {
@@ -939,8 +942,16 @@ pub fn mount_remote_play_canvas(
                 ui.append_child(seats_row, sbtn);
             }
             if snap.my_seat.is_some() {
-                let p2_btn = ui.mk_button(if snap.second_on { "Drop P2" } else { "+2nd player" });
+                let total_local = 1 + snap.extra_seats.len();
+                let max_local = snap.max_seats.clamp(1, 4) as usize;
+                let p_lbl = if total_local >= max_local {
+                    format!("Pads: {total_local} (Reset)")
+                } else {
+                    format!("+ Pad (P{})", total_local + 1)
+                };
+                let p2_btn = ui.mk_button(p_lbl);
                 ui.add_class(p2_btn, "rp::chip");
+                ui.set_variant(p2_btn, "active", total_local > 1);
                 let cq = cmd_ui.clone();
                 ui.set_on_press(p2_btn, move || {
                     if let Ok(mut q) = cq.lock() {
@@ -1137,9 +1148,22 @@ pub fn mount_remote_play_canvas(
                             }
                             RpCommand::ToggleSecondPlayer => {
                                 if let Ok(mut g) = st_bg.lock() {
-                                    g.second_on = !g.second_on;
-                                    if !g.second_on {
+                                    let max_s = g.max_seats.clamp(1, 4);
+                                    if 1 + g.extra_seats.len() >= max_s as usize {
+                                        g.extra_seats.clear();
+                                        g.second_on = false;
                                         g.second_seat = None;
+                                    } else {
+                                        let next_free = (1..=max_s).find(|s| {
+                                            g.my_seat != Some(*s)
+                                                && !g.extra_seats.contains(s)
+                                                && !g.seats.iter().any(|o| o.seat == *s)
+                                        });
+                                        if let Some(seat_num) = next_free {
+                                            g.extra_seats.push(seat_num);
+                                            g.second_on = true;
+                                            g.second_seat = g.extra_seats.first().copied();
+                                        }
                                     }
                                 }
                                 post_ui_task(move || ui_rev.update(|v| *v = v.wrapping_add(1)));
@@ -1447,10 +1471,14 @@ pub fn mount_remote_play_canvas(
                         }
                     }
 
-                    // Stream 60 Hz hardware controller + remapped keyboard input over WebRTC `"pad"` DataChannel!
+                    // Stream 60 Hz hardware controller(s) + remapped keyboard input over WebRTC `"pad"` DataChannel!
+                    // Supports up to 4 simultaneous local controllers from the same instance.
                     if last_input.elapsed() >= Duration::from_millis(16) {
                         last_input = Instant::now();
-                        let swapped = st_bg.lock().map(|g| g.swapped).unwrap_or(false);
+                        let (swapped, extra_seats) = st_bg
+                            .lock()
+                            .map(|g| (g.swapped, g.extra_seats.clone()))
+                            .unwrap_or((false, Vec::new()));
                         let (pad_state, _) = game_controls::read_remote_play_pad(0, swapped);
                         if let Ok(g) = pad_dc.lock() {
                             if let Some(dc) = g.as_ref() {
@@ -1464,6 +1492,20 @@ pub fn mount_remote_play_canvas(
                                     })
                                     .to_string();
                                     let _ = dc.send(msg.as_bytes(), false);
+                                    for (idx, seat_num) in extra_seats.iter().enumerate() {
+                                        let slot = idx + 1;
+                                        let (extra_pad, _) = game_controls::read_remote_play_pad(slot, swapped);
+                                        let emsg = json!({
+                                            "type": "input",
+                                            "seat": seat_num,
+                                            "pad_index": slot,
+                                            "axes": extra_pad.axes,
+                                            "buttons": extra_pad.buttons,
+                                            "seq": seq,
+                                        })
+                                        .to_string();
+                                        let _ = dc.send(emsg.as_bytes(), false);
+                                    }
                                     if seq % 30 == 0 {
                                         if let Ok(mut st) = st_bg.lock() {
                                             st.inputs_sent = seq;

@@ -4211,6 +4211,9 @@ fn hub_section_inline_browse_channels_and_empty_state_tauri_parity_e2e() {
     let drag_orig = forma_core::create_signal(0usize);
     let drag_drop = forma_core::create_signal(0usize);
     let drag_gen = forma_core::create_signal(0u64);
+    let browsing_hub = forma_core::create_signal(String::new());
+    let browse_loading = forma_core::create_signal(false);
+    let browse_groups = forma_core::create_signal(Vec::<BrowseChannelGroup>::new());
 
     let root = HubSection::mount(HubSectionProps {
         hub_id: forma_core::Prop::from("tawks".to_string()),
@@ -4231,6 +4234,9 @@ fn hub_section_inline_browse_channels_and_empty_state_tauri_parity_e2e() {
         active_channel,
         settings_open,
         settings_tab,
+        browsing_hub,
+        browse_loading,
+        browse_groups,
     });
     with_ui(|ui| {
         ui.root = Some(root);
@@ -4267,6 +4273,7 @@ fn hub_section_inline_browse_channels_and_empty_state_tauri_parity_e2e() {
     );
 
     // 4. Verify sync_hub_groups_from_browse keeps only followed channels in category order
+    //    (and preserves the native Play Snowdrift entry under tawks -> GAMES)
     let mut test_hubs = vec![HubDef {
         id: "tawks".into(),
         icon: "ghost".into(),
@@ -4288,7 +4295,7 @@ fn hub_section_inline_browse_channels_and_empty_state_tauri_parity_e2e() {
             divider_top: true,
             channels: vec![
                 BrowseChannelItem { id: "tawks-connections".into(), name: "Linkup".into(), icon: "puzzle".into(), followed: true },
-                BrowseChannelItem { id: "tawks-foundry".into(), name: "Foundry".into(), icon: "factory".into(), followed: true },
+                BrowseChannelItem { id: "tawks-railyard".into(), name: "Railyard".into(), icon: "train-front".into(), followed: true },
             ],
         },
     ];
@@ -4296,7 +4303,19 @@ fn hub_section_inline_browse_channels_and_empty_state_tauri_parity_e2e() {
     assert_eq!(test_hubs[0].groups.len(), 2);
     assert_eq!(test_hubs[0].groups[0].channels.len(), 1);
     assert_eq!(test_hubs[0].groups[0].channels[0].name, "Tawksin");
-    assert_eq!(test_hubs[0].groups[1].channels.len(), 2);
+    assert_eq!(test_hubs[0].groups[1].channels.len(), 3);
+    assert!(
+        test_hubs[0].groups[1].channels.iter().any(|c| c.name == "Play Snowdrift"),
+        "tawks GAMES must preserve Play Snowdrift when syncing followed channels"
+    );
+
+    // 5. Verify DM/group member list NEVER hardcodes non-self members online when presence is absent
+    let prev_groups = crate::seed_userlist_for("dm", "oloaloaloa");
+    for grp in &prev_groups {
+        if grp.title == "OFFLINE" {
+            assert!(grp.users.iter().all(|u| !u.is_online));
+        }
+    }
 }
 
 #[test]

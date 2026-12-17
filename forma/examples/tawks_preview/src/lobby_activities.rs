@@ -656,36 +656,50 @@ pub fn parse_made_arcade(val: &Value) -> Vec<ArcadeGameEntry> {
         .collect()
 }
 
+const NATIVE_BEVY_CLASSICS: &[(&str, &str, &str)] = &[
+    ("wf-classic-ghosts-bot", "Ghost Busting", "ghost"),
+    ("wf-classic-tank-bot", "Tank Clash", "shield"),
+    ("wf-classic-crumble-bot", "Crumble Run", "grid-3x3"),
+    ("wf-classic-balloon-bot", "Balloon Brawl", "sparkles"),
+    ("wf-classic-hotpotato-bot", "Hot Potato Panic", "flame"),
+    ("wf-classic-bumper-bot", "Bumper Balls", "circle-dot"),
+    ("wf-classic-dodgeball-bot", "Dodgeball", "target"),
+    ("wf-classic-race-bot", "Rocker Rally", "flag"),
+    ("wf-classic-shooter-bot", "Paint Blasters", "crosshair"),
+    ("wf-classic-coins-bot", "Coin Scramble", "coins"),
+    ("wf-classic-tug-bot", "Tug of War", "users"),
+    ("wf-classic-soccer-bot", "Soccer", "trophy"),
+    ("wf-classic-hockey-bot", "Hockey", "trophy"),
+    ("wf-classic-basketball-bot", "Basketball", "trophy"),
+    ("wf-classic-football-bot", "Football", "trophy"),
+    ("wf-classic-volleyball-bot", "Volleyball", "trophy"),
+    ("wf-classic-tennis-bot", "Tennis", "trophy"),
+    ("wf-classic-jetski-bot", "Jet Ski", "waves"),
+    ("wf-classic-kart-bot", "Kart Race", "flag"),
+    ("wf-classic-powder-bot", "Powder Run", "snowflake"),
+    ("wf-classic-flux_skip-bot", "Flux Skip", "zap"),
+    ("wf-classic-rime-bot", "Rime Slide", "snowflake"),
+    ("wf-classic-fuse-bot", "Fuse", "flame"),
+    ("wf-classic-lastfloor-bot", "Last Floor", "layers"),
+    ("wf-classic-teeter-bot", "Teeter", "layers"),
+    ("wf-classic-glass-bot", "Glass Bridge", "grid-3x3"),
+    ("wf-classic-echo-bot", "Echo", "sparkles"),
+    ("wf-classic-lineup-bot", "Lineup", "users"),
+    ("wf-classic-stencil-bot", "Stencil", "sparkles"),
+    ("wf-classic-mugshot-bot", "Mugshot", "camera"),
+    ("wf-classic-blueprints-bot", "Blueprints", "layers"),
+    ("wf-classic-diner-bot", "Diner Dash", "utensils"),
+    ("wf-classic-bridgecrew-bot", "Bridge Crew", "compass"),
+    ("wf-classic-gallery-bot", "Ghost Gallery", "ghost"),
+];
+
+pub fn is_native_bevy_classic(workflow_id: &str) -> bool {
+    NATIVE_BEVY_CLASSICS.iter().any(|(id, _, _)| *id == workflow_id)
+}
+
 fn default_classics_fallback() -> Vec<ArcadeGameEntry> {
-    let list = [
-        ("wf-classic-sumo-bot", "Sumo", "shield"),
-        ("wf-classic-bumper-bot", "Bumper Balls", "circle-dot"),
-        ("wf-classic-balloon-bot", "Balloon Brawl", "sparkles"),
-        ("wf-classic-relay-bot", "Bomb Relay", "flame"),
-        ("wf-classic-buzzer-bot", "Buzzer Round", "zap"),
-        ("wf-classic-coins-bot", "Coin Scramble", "coins"),
-        ("wf-classic-crumble-bot", "Crumble Run", "grid-3x3"),
-        ("wf-classic-dodgeball-bot", "Dodgeball", "target"),
-        ("wf-classic-ghosts-bot", "Ghost Busting", "ghost"),
-        ("wf-classic-hotpotato-bot", "Hot Potato Panic", "flame"),
-        ("wf-classic-hill-bot", "King of the Hill", "crown"),
-        ("wf-classic-ledge-bot", "Ledge Shuffle", "layers"),
-        ("wf-classic-memory-bot", "Memory Tiles", "brain"),
-        ("wf-classic-minecart-bot", "Minecart Rush", "train-front"),
-        ("wf-classic-shooter-bot", "Paint Blasters", "crosshair"),
-        ("wf-classic-popgun-bot", "Popgun Knockout", "crosshair"),
-        ("wf-classic-redlight-bot", "Red Light Rush", "traffic-cone"),
-        ("wf-classic-ricochet-bot", "Ricochet Rumble", "target"),
-        ("wf-classic-rising-bot", "Rising Water", "waves"),
-        ("wf-classic-race-bot", "Rocker Rally", "flag"),
-        ("wf-classic-retake-bot", "Site Retake", "shield"),
-        ("wf-classic-speedball-bot", "Speedball", "zap"),
-        ("wf-classic-tank-bot", "Tank Clash", "shield"),
-        ("wf-classic-target-bot", "Target Frenzy", "target"),
-        ("wf-classic-titan-bot", "Titan Siege", "swords"),
-        ("wf-classic-tug-bot", "Tug of War", "users"),
-    ];
-    list.iter()
+    NATIVE_BEVY_CLASSICS
+        .iter()
         .map(|(wf, name, ico)| ArcadeGameEntry {
             workflow_id: (*wf).into(),
             name: (*name).into(),
@@ -716,7 +730,6 @@ pub fn mount_made_arcade(parent: NodeId, _wf: &WorkflowResource) {
 
     let games_sig = create_signal::<Vec<ArcadeGameEntry>>(Vec::new());
     let loaded_sig = create_signal(false);
-    let controls_open = create_signal(false);
 
     let pending: Arc<Mutex<Option<Vec<ArcadeGameEntry>>>> = Arc::new(Mutex::new(None));
     let rev = create_signal(0u64);
@@ -753,43 +766,25 @@ pub fn mount_made_arcade(parent: NodeId, _wf: &WorkflowResource) {
         });
     }
 
-    let modal_host = el_col();
-    with_ui(|ui| ui.append_child(parent, modal_host));
-    create_effect(move || {
-        with_ui(|ui| ui.clear_children(modal_host));
-        if controls_open.get() {
-            game_controls::mount_controls_modal(modal_host, Rc::new(move || controls_open.set(false)));
-        }
-    });
-
     create_effect(move || {
         let games = games_sig.get();
         let loaded = loaded_sig.get();
         with_ui(|ui| ui.clear_children(content));
 
-        // Header
+        // Header (single Controls button lives in LobbyPane top bar — no duplicate button here!)
         let hdr = el_col();
         let h1 = el_text("Minigames");
-        let sub = el_text("Games people made in the Builder and the Tawkathon classics. Pick one and everyone here plays it.");
+        let sub = el_text("Native Bevy 3D classics and Builder games. Pick one and everyone here plays in native 3D.");
         let btn_row = el_row();
         let pred_btn = el_row();
         let pred_ico = el_icon("trending-up");
         let pred_txt = el_text("Predictions");
-        let ctrl_btn = el_row();
-        let ctrl_ico = el_icon("gamepad-2");
-        let pads = game_controls::connected_pads();
-        let ctrl_txt = el_text(if let Some(p) = pads.first() {
-            format!("Controls · {}", p.name)
-        } else {
-            "Controls & Controller".into()
-        });
         with_ui(|ui| {
             ui.add_class(hdr, "act::hdr");
             ui.add_class(h1, "act::h1");
             ui.add_class(sub, "act::sub");
             ui.add_class(btn_row, "act::row_wrap");
             ui.add_class(pred_btn, "act::btn_outline");
-            ui.add_class(ctrl_btn, "act::btn_outline");
             ui.set_on_press(pred_btn, || {
                 if !crate::lobby_rtc::snapshot().is_lobby_owner && !cfg!(test) {
                     crate::tawks_runtime::toast_info("Only the lobby host can start activities");
@@ -797,13 +792,9 @@ pub fn mount_made_arcade(parent: NodeId, _wf: &WorkflowResource) {
                 }
                 crate::lobby_rtc::start_lobby_activity("wf-predictions-bot", "Predictions");
             });
-            ui.set_on_press(ctrl_btn, move || controls_open.set(true));
             ui.append_child(pred_btn, pred_ico);
             ui.append_child(pred_btn, pred_txt);
-            ui.append_child(ctrl_btn, ctrl_ico);
-            ui.append_child(ctrl_btn, ctrl_txt);
             ui.append_child(btn_row, pred_btn);
-            ui.append_child(btn_row, ctrl_btn);
             ui.append_child(hdr, h1);
             ui.append_child(hdr, sub);
             ui.append_child(hdr, btn_row);
@@ -820,8 +811,17 @@ pub fn mount_made_arcade(parent: NodeId, _wf: &WorkflowResource) {
         }
 
         let made: Vec<&ArcadeGameEntry> = games.iter().filter(|g| g.source != "classic").collect();
-        let classics: Vec<&ArcadeGameEntry> =
-            games.iter().filter(|g| g.source == "classic").collect();
+        let classics_native: Vec<&ArcadeGameEntry> = games
+            .iter()
+            .filter(|g| g.source == "classic" && is_native_bevy_classic(&g.workflow_id))
+            .collect();
+        let fallback_native;
+        let classics: Vec<&ArcadeGameEntry> = if !classics_native.is_empty() {
+            classics_native
+        } else {
+            fallback_native = default_classics_fallback();
+            fallback_native.iter().collect()
+        };
 
         // Section 1: Made in the Builder
         let s1_title = el_text(format!("Made in the Builder ({})", made.len()));
@@ -1531,12 +1531,44 @@ pub fn mount_party_canvas_live(
     let is_table_game = matches!(wf.workflow_id.as_str(), "wf-coven-bot" | "wf-landlord-bot");
     let is_classic =
         wf.workflow_id.starts_with("wf-classic-") && wf.workflow_id.ends_with("-bot");
-    if !is_classic && !is_table_game {
-        if wf.workflow_id == "wf-party-bot" || wf.workflow_id == "party" {
-            tawks_games::tawkathon_native::mount_native_tawkathon(parent, wf);
-        } else {
-            minigame_canvas::mount_party_canvas(parent, wf, on_action);
+    // All classic minigames & Tawkathon launch natively in Bevy (`tawkathon-native`)!
+    // Only table card games (`Coven`, `Landlord`) stay inline.
+    if is_classic || (!is_table_game && (wf.workflow_id == "wf-party-bot" || wf.workflow_id == "party")) {
+        if is_classic && wf.inputs.get("party").is_none() {
+            static LAST_JOIN_NATIVE: std::sync::OnceLock<Mutex<HashMap<String, std::time::Instant>>> =
+                std::sync::OnceLock::new();
+            let iid = wf.instance_id.clone();
+            let should_send = !iid.is_empty()
+                && !iid.starts_with("local-")
+                && !iid.starts_with("loading-")
+                && LAST_JOIN_NATIVE
+                    .get_or_init(|| Mutex::new(HashMap::new()))
+                    .lock()
+                    .map(|mut map| {
+                        let now = std::time::Instant::now();
+                        let allow = map
+                            .get(&iid)
+                            .map(|t| now.duration_since(*t) >= Duration::from_secs(3))
+                            .unwrap_or(true);
+                        if allow {
+                            map.insert(iid.clone(), now);
+                        }
+                        allow
+                    })
+                    .unwrap_or(false);
+            if should_send {
+                let mut payload = std::collections::HashMap::new();
+                if let Some(lid) = wf.inputs.get("lobby_id").cloned() {
+                    payload.insert("lobby_id".into(), lid);
+                }
+                on_action("games.classic.join".into(), payload);
+            }
         }
+        tawks_games::tawkathon_native::mount_native_tawkathon(parent, wf);
+        return;
+    }
+    if !is_table_game {
+        minigame_canvas::mount_party_canvas(parent, wf, on_action);
         return;
     }
 

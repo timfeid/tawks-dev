@@ -1158,6 +1158,13 @@ pub fn fetch_presence(niche_id: &str) -> Option<Value> {
     rspc_query("presence_get", Some(&json!(niche_id)))
 }
 
+pub fn fetch_friend_group_presence(group_id: &str) -> Option<Value> {
+    if group_id.is_empty() {
+        return None;
+    }
+    rspc_query("friend_group_presence", Some(&json!(group_id)))
+}
+
 // ── Ticker, Store, Cosmetics, Trophies, Milestones & Dailies ──
 
 pub fn fetch_ticker_list() -> Option<Value> {

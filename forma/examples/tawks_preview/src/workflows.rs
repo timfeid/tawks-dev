@@ -367,8 +367,54 @@ fn fallback_workflow(channel: &str, wf_id: &str) -> WorkflowResource {
     }
 }
 
+fn friendly_loading_meta(channel_or_id: &str) -> (String, String) {
+    let raw = channel_or_id.trim();
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("prediction") {
+        return ("sparkles".into(), "Warming up Predictions".into());
+    }
+    if lower.contains("watch_party") || lower.contains("watch-party") {
+        return ("tv".into(), "Tuning in Watch Party".into());
+    }
+    if lower.contains("bracket") {
+        return ("trophy".into(), "Setting up the Bracket".into());
+    }
+    if lower.contains("encore") || lower.contains("karaoke") {
+        return ("mic".into(), "Warming up the mic".into());
+    }
+    if lower.contains("news") {
+        return ("newspaper".into(), "Gathering the latest".into());
+    }
+    if lower.contains("tonight") || lower.contains("hockey") || lower.contains("nhl") {
+        return ("zap".into(), "Dropping the puck".into());
+    }
+    if lower.contains("fantasy") {
+        return ("trophy".into(), "Checking the roster".into());
+    }
+    if lower.contains("linkup") || lower.contains("connections") || lower.contains("railyard") || lower.contains("game") {
+        return ("gamepad-2".into(), "Dealing the board".into());
+    }
+    // Never show raw workflow IDs (`wf-...`), UUIDs, or underscore slugs to the user!
+    let looks_internal = raw.is_empty()
+        || lower.starts_with("wf-")
+        || lower.starts_with("wf_")
+        || (raw.len() >= 28 && raw.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        || (raw.contains('_') && !raw.contains(' '));
+    if looks_internal {
+        ("ghost".into(), String::new())
+    } else {
+        let icon = titlebar_icon_for_channel(raw);
+        (icon, format!("Opening {raw}"))
+    }
+}
+
 fn loading_workflow(channel: &str) -> WorkflowResource {
-    let icon = titlebar_icon_for_channel(channel);
+    let (icon, fun_title) = friendly_loading_meta(channel);
+    let host_name = if fun_title.is_empty() {
+        None
+    } else {
+        Some((icon.clone(), channel.to_string()))
+    };
     WorkflowResource {
         instance_id: format!("loading-{channel}"),
         workflow_id: String::new(),
@@ -377,7 +423,10 @@ fn loading_workflow(channel: &str) -> WorkflowResource {
         waiting: true,
         updated_at: String::new(),
         inputs: HashMap::new(),
-        host_title: Some((icon, channel.to_string())),
+        host_title: host_name.filter(|(_, name)| {
+            let l = name.to_ascii_lowercase();
+            !l.starts_with("wf-") && !l.starts_with("wf_") && !(name.len() >= 28 && name.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        }),
         visuals: vec![WorkflowVisual {
             id: "loading".into(),
             display: VisualDisplay::Page {
@@ -386,8 +435,8 @@ fn loading_workflow(channel: &str) -> WorkflowResource {
                     class: String::new(),
                     mark: None,
                     r#type: forma_workflow::DisplayType::Empty {
-                        icon: None,
-                        title: format!("Loading {channel}..."),
+                        icon: Some(icon),
+                        title: fun_title,
                         body: None,
                         loading: true,
                         actions: Vec::new(),

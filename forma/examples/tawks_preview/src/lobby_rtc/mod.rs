@@ -1676,9 +1676,10 @@ pub fn resume_watching_tv() {
     notify_ui_subscribers();
 }
 
+static MUSIC_SEARCH_DEBOUNCE_SEQ: AtomicU64 = AtomicU64::new(0);
+
 pub fn debounced_search_music(query: &str, to_tv: bool) {
-    static DEBOUNCE_SEQ: AtomicU64 = AtomicU64::new(0);
-    let seq = DEBOUNCE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let seq = MUSIC_SEARCH_DEBOUNCE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let q = query.trim().to_string();
     if q.is_empty() {
         search_music("", to_tv);
@@ -1689,23 +1690,35 @@ pub fn debounced_search_music(query: &str, to_tv: bool) {
         return;
     }
     forma_core::spawn_bg(move || {
-        std::thread::sleep(Duration::from_millis(320));
-        if DEBOUNCE_SEQ.load(Ordering::SeqCst) == seq {
+        std::thread::sleep(Duration::from_millis(350));
+        if MUSIC_SEARCH_DEBOUNCE_SEQ.load(Ordering::SeqCst) == seq {
             search_music(&q, to_tv);
         }
     });
 }
 
 pub fn search_music(query: &str, to_tv: bool) {
+    // Cancel any older pending debounced search so an explicit Enter never fires twice.
+    MUSIC_SEARCH_DEBOUNCE_SEQ.fetch_add(1, Ordering::SeqCst);
     let q = query.trim();
     if q.is_empty() {
+        let mut changed = false;
         mutate_state(|s| {
-            s.music_search_loading = false;
-            s.music_search_error.clear();
-            s.music_search_songs.clear();
-            s.music_search_videos.clear();
+            if s.music_search_loading
+                || !s.music_search_error.is_empty()
+                || !s.music_search_songs.is_empty()
+                || !s.music_search_videos.is_empty()
+            {
+                s.music_search_loading = false;
+                s.music_search_error.clear();
+                s.music_search_songs.clear();
+                s.music_search_videos.clear();
+                changed = true;
+            }
         });
-        notify_ui_subscribers();
+        if changed {
+            notify_ui_subscribers();
+        }
         return;
     }
     let req_id = soundhouse::next_music_search_request_id();

@@ -9,27 +9,36 @@ props {
 
 state {
     query: String = String::new(),
+    last_dispatched_query: String = String::new(),
     searched: bool = false,
     added_ids: Vec<String> = Vec::new(),
 }
 
 fn do_search() {
     let q = query.trim().to_string();
+    let tv_mode = rtc.get_untracked().music_picker_to_tv;
+    last_dispatched_query = q.clone();
     if q.is_empty() {
         searched = false;
-        crate::lobby_rtc::search_music("", rtc.music_picker_to_tv);
+        crate::lobby_rtc::search_music("", tv_mode);
         rtc = crate::lobby_rtc::snapshot();
         return;
     }
     searched = true;
-    crate::lobby_rtc::search_music(&q, rtc.music_picker_to_tv);
+    crate::lobby_rtc::search_music(&q, tv_mode);
     rtc = crate::lobby_rtc::snapshot();
 }
 
 effect {
     let q = query.clone();
-    let tv_mode = rtc.music_picker_to_tv;
     let trimmed = q.trim().to_string();
+    // Do NOT subscribe to `rtc` here — `search_music` updates `rtc` (loading & results),
+    // which would otherwise create an infinite re-search feedback loop!
+    let tv_mode = rtc.get_untracked().music_picker_to_tv;
+    if trimmed == last_dispatched_query.get_untracked() {
+        return;
+    }
+    last_dispatched_query = trimmed.clone();
     if trimmed.is_empty() {
         searched = false;
         crate::lobby_rtc::debounced_search_music("", tv_mode);

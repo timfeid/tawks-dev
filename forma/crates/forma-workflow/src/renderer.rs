@@ -2262,25 +2262,11 @@ fn mount_display(
         } => {
             let rt = interpolate_scope(scope, title);
             if *loading {
-                let (cls, _) = ensure_tailwind_class(
-                    "flex w-full items-center justify-center gap-2.5 py-16 text-sm text-muted-foreground animate-pulse",
-                    true,
-                );
-                let (icls, _) = ensure_tailwind_class("size-4 text-primary animate-spin", false);
-                let box_node = el_row();
-                let ico = el_icon("loader-circle");
-                let txt = el_text(if rt.is_empty() { "Loading...".into() } else { rt });
-                with_ui(|ui| {
-                    if let Some(c) = cls {
-                        ui.add_class(box_node, c);
-                    }
-                    if let Some(c) = icls {
-                        ui.add_class(ico, c);
-                    }
-                    ui.append_child(box_node, ico);
-                    ui.append_child(box_node, txt);
-                    ui.append_child(parent, box_node);
-                });
+                let ico_name = icon
+                    .as_deref()
+                    .map(|s| interpolate_scope(scope, s))
+                    .filter(|s| !s.is_empty());
+                mount_fun_loader(parent, ico_name.as_deref(), &rt);
                 return;
             }
             let (cls, _) = ensure_tailwind_class(
@@ -5781,17 +5767,106 @@ fn mount_display(
         }
         DisplayType::GameInvite | DisplayType::MultimediaLobby | DisplayType::CommandPalette { .. } => {}
         DisplayType::ServerActionLoader | DisplayType::Loader => {
-            let (cls, _) = ensure_tailwind_class("text-xs text-zinc-500 animate-pulse", false);
-            let node = el_text("Loading...");
-            with_ui(|ui| {
-                if let Some(c) = cls {
-                    ui.add_class(node, c);
-                }
-                ui.append_child(parent, node);
-            });
+            mount_fun_loader(parent, None, "");
         }
         DisplayType::CustomUnsupported => {}
     }
+}
+
+fn looks_like_internal_id(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("wf-")
+        || lower.starts_with("wf_")
+        || lower.contains("wf-")
+        || lower.contains("wf_")
+    {
+        return true;
+    }
+    // Strip optional "Loading " / "..." wrapper and check if inner token is a raw UUID or snake_case slug
+    let inner = t
+        .strip_prefix("Loading ")
+        .or_else(|| t.strip_prefix("loading "))
+        .unwrap_or(t)
+        .trim_end_matches('.')
+        .trim();
+    if inner.len() >= 28 && inner.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return true;
+    }
+    if inner.contains('_') && !inner.contains(' ') {
+        return true;
+    }
+    false
+}
+
+/// Fun, lively GPU-animated loading stage used by workflows & activities:
+/// pulsing neon beacon halo + bouncing emblem + 3 staggered wave dots + clean human label (never raw IDs!).
+fn mount_fun_loader(parent: NodeId, icon: Option<&str>, raw_label: &str) {
+    let (wrap_cls, _) = ensure_tailwind_class(
+        "flex w-full flex-col items-center justify-center gap-4 py-20",
+        true,
+    );
+    let (stage_cls, _) = ensure_tailwind_class("size-16 items-center justify-center", false);
+    let (halo_cls, _) = ensure_tailwind_class(
+        "size-14 rounded-2xl bg-primary/15 border border-primary/30 animate-ping",
+        false,
+    );
+    let (badge_cls, _) = ensure_tailwind_class(
+        "size-14 rounded-2xl bg-zinc-900 border border-primary/40 flex items-center justify-center animate-wiggle",
+        false,
+    );
+    let (ico_cls, _) = ensure_tailwind_class("size-7 text-primary animate-bounce", false);
+    let (dots_cls, _) = ensure_tailwind_class("flex items-center justify-center gap-2", false);
+    let (dot0_cls, _) = ensure_tailwind_class("size-2 rounded-full bg-primary animate-bounce", false);
+    let (dot1_cls, _) = ensure_tailwind_class("size-2 rounded-full bg-primary/80 animate-bounce-1", false);
+    let (dot2_cls, _) = ensure_tailwind_class("size-2 rounded-full bg-primary/60 animate-bounce-2", false);
+    let (txt_cls, _) = ensure_tailwind_class("text-xs font-medium text-zinc-400 animate-pulse", false);
+
+    let wrap = el_col();
+    let stage = forma_core::el_stack();
+    let halo = el_col();
+    let badge = el_col();
+    let ico = el_icon(icon.filter(|s| !s.is_empty()).unwrap_or("ghost"));
+    let dots = el_row();
+    let d0 = el_col();
+    let d1 = el_col();
+    let d2 = el_col();
+
+    let clean_label = if raw_label.trim().is_empty() || looks_like_internal_id(raw_label) {
+        String::new()
+    } else {
+        raw_label.trim().to_string()
+    };
+
+    with_ui(|ui| {
+        if let Some(c) = wrap_cls { ui.add_class(wrap, c); }
+        if let Some(c) = stage_cls { ui.add_class(stage, c); }
+        if let Some(c) = halo_cls { ui.add_class(halo, c); }
+        if let Some(c) = badge_cls { ui.add_class(badge, c); }
+        if let Some(c) = ico_cls { ui.add_class(ico, c); }
+        if let Some(c) = dots_cls { ui.add_class(dots, c); }
+        if let Some(c) = dot0_cls { ui.add_class(d0, c); }
+        if let Some(c) = dot1_cls { ui.add_class(d1, c); }
+        if let Some(c) = dot2_cls { ui.add_class(d2, c); }
+
+        ui.append_child(badge, ico);
+        ui.append_child(stage, halo);
+        ui.append_child(stage, badge);
+        ui.append_child(dots, d0);
+        ui.append_child(dots, d1);
+        ui.append_child(dots, d2);
+        ui.append_child(wrap, stage);
+        ui.append_child(wrap, dots);
+        if !clean_label.is_empty() {
+            let txt = el_text(clean_label);
+            if let Some(c) = txt_cls { ui.add_class(txt, c); }
+            ui.append_child(wrap, txt);
+        }
+        ui.append_child(parent, wrap);
+    });
 }
 
 fn bind_act(

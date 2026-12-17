@@ -267,13 +267,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let d_outer = sd_rounded_box(p, half, in.radii);
     let outer_alpha = 1.0 - smoothstep(-0.5, 0.5, d_outer);
 
-    // Outer neon SDF bloom (drawn in the expanded glow margin around the box)
+    // Outer neon SDF bloom OR crisp physical drop shadow when glow color is dark (`#000000`)
+    let is_shadow = (in.glow.r + in.glow.g + in.glow.b) < 0.05;
     var glow_col = vec4<f32>(0.0, 0.0, 0.0, 0.0);
     if (glow_r > 0.5 && d_outer > -1.0) {
-        let pulse = select(0.86 + 0.14 * sin(u.time * 2.6), 1.0, u.reduced_motion > 0.5);
-        let g_falloff = exp(-max(d_outer, 0.0) / max(glow_r * 0.42, 1.0));
-        let g_alpha = g_falloff * 0.58 * pulse * in.bg.a;
-        glow_col = vec4<f32>(in.glow.rgb, g_alpha);
+        if (is_shadow) {
+            let d_sh = sd_rounded_box(p - vec2<f32>(0.0, glow_r * 0.22), half, in.radii);
+            let s_falloff = exp(-max(d_sh, 0.0) / max(glow_r * 0.46, 1.0));
+            let s_alpha = s_falloff * 0.62 * in.bg.a;
+            glow_col = vec4<f32>(0.0, 0.0, 0.0, s_alpha);
+        } else {
+            let pulse = select(0.86 + 0.14 * sin(u.time * 2.6), 1.0, u.reduced_motion > 0.5);
+            let g_falloff = exp(-max(d_outer, 0.0) / max(glow_r * 0.42, 1.0));
+            let g_alpha = g_falloff * 0.58 * pulse * in.bg.a;
+            glow_col = vec4<f32>(in.glow.rgb, g_alpha);
+        }
     }
 
     if (outer_alpha <= 0.001) {
@@ -294,8 +302,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     } else if (fx_id > 0.5) {
         fill_rgb = apply_fx(fill_rgb, uv01, d_outer, fx_id, u.time);
     }
-    // Subtle inner neon rim when glow is enabled
-    if (glow_r > 0.5) {
+    // Subtle inner neon rim when colored glow is enabled (skipped for physical black drop shadows)
+    if (glow_r > 0.5 && !is_shadow) {
         let inner_rim = exp(d_outer * 0.14) * 0.25;
         fill_rgb = mix(fill_rgb, in.glow.rgb, inner_rim);
     }

@@ -66,6 +66,7 @@ struct AnimState {
     w: f32,
     h: f32,
     rotation: f32,
+    translate_y: f32,
     enter_age: f32,
 }
 
@@ -4894,6 +4895,7 @@ fn emit_node(
         eff_w,
         eff_h,
         mut eff_rot,
+        eff_translate_y,
         enter_dx,
         mut enter_dy,
     ) = if want_anim {
@@ -4909,10 +4911,13 @@ fn emit_node(
             w: target_w,
             h: target_h,
             rotation: s.rotation,
+            translate_y: node.translate_y,
             enter_age: 0.0,
         });
 
         let mut still_moving = false;
+        let smooth_sibling_shift =
+            tree.drag_translate_node.is_some() && tree.drag_translate_node != Some(id);
         if s.animate_ms > 0.0 {
             let k = 1.0 - (-dt * (6000.0 / s.animate_ms.max(16.0))).exp();
             entry.bg = lerp_v4(entry.bg, target_bg, k);
@@ -4922,6 +4927,11 @@ fn emit_node(
             entry.opacity = lerp_f32(entry.opacity, s.opacity, k);
             entry.glow_r = lerp_f32(entry.glow_r, target_glow_r, k);
             entry.rotation = lerp_f32(entry.rotation, s.rotation, k);
+            if smooth_sibling_shift {
+                entry.translate_y = lerp_f32(entry.translate_y, node.translate_y, k);
+            } else {
+                entry.translate_y = node.translate_y;
+            }
 
             // Snap large layout jumps (e.g. window resize or initial mount) instead of flying across screen
             if is_scroll
@@ -4952,6 +4962,7 @@ fn emit_node(
                 || (entry.opacity - s.opacity).abs() > 0.002
                 || (entry.glow_r - target_glow_r).abs() > 0.05
                 || (entry.rotation - s.rotation).abs() > 0.003
+                || (smooth_sibling_shift && (entry.translate_y - node.translate_y).abs() > 0.25)
                 || (entry.rel_x - target_rel_x).abs() > 0.25
                 || (entry.rel_y - target_rel_y).abs() > 0.25
                 || (entry.w - target_w).abs() > 0.25
@@ -4966,6 +4977,7 @@ fn emit_node(
                 entry.opacity = s.opacity;
                 entry.glow_r = target_glow_r;
                 entry.rotation = s.rotation;
+                entry.translate_y = node.translate_y;
                 entry.rel_x = target_rel_x;
                 entry.rel_y = target_rel_y;
                 entry.w = target_w;
@@ -4979,6 +4991,7 @@ fn emit_node(
             entry.opacity = s.opacity;
             entry.glow_r = target_glow_r;
             entry.rotation = s.rotation;
+            entry.translate_y = node.translate_y;
             entry.rel_x = target_rel_x;
             entry.rel_y = target_rel_y;
             entry.w = target_w;
@@ -5041,6 +5054,7 @@ fn emit_node(
             entry.w,
             entry.h,
             entry.rotation,
+            entry.translate_y,
             e_dx,
             e_dy,
         )
@@ -5057,6 +5071,7 @@ fn emit_node(
             target_w,
             target_h,
             s.rotation,
+            node.translate_y,
             0.0,
             0.0,
         )
@@ -5092,7 +5107,8 @@ fn emit_node(
             }
             LoopAnim::Wiggle => {
                 let phase = r.y * 0.045 + r.x * 0.017;
-                eff_rot += (elapsed * 8.0 + phase).sin() * 0.35f32.to_radians();
+                let deg = if r.w < 96.0 { 1.35f32 } else { 0.8f32 };
+                eff_rot += (elapsed * 11.2 + phase).sin() * deg.to_radians();
             }
         }
     }
@@ -5102,7 +5118,7 @@ fn emit_node(
     let draw_x =
         parent_layout_origin.0 + eff_rel_x + parent_visual_delta.0 + enter_dx + node.translate_x;
     let draw_y =
-        parent_layout_origin.1 + eff_rel_y + parent_visual_delta.1 + enter_dy + node.translate_y;
+        parent_layout_origin.1 + eff_rel_y + parent_visual_delta.1 + enter_dy + eff_translate_y;
     let node_visual_delta = (draw_x - r.x, draw_y - r.y);
 
     // Apply transform scale around node center (plus per-node `scale_y` for Solari split-flap folding!)
@@ -7452,8 +7468,8 @@ mod animation_tests {
         assert!(
             wiggle_out
                 .iter()
-                .any(|q| q.params[3].abs() > 0.0001 && q.params[3].abs() <= 0.4f32.to_radians()),
-            "Transparent wiggle row must subtly rotate child quads (<= 0.4deg)"
+                .any(|q| q.params[3].abs() > 0.0001 && q.params[3].abs() <= 0.85f32.to_radians()),
+            "Transparent wiggle row must subtly rotate child quads (<= 0.85deg)"
         );
 
         // Verify Popover automatic entrance animates opacity < 1.0 on first 16ms frame

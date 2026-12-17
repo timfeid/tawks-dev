@@ -55,8 +55,12 @@ view {
                 }
 
                 for dm in dms {
-                    Col .dm_drop_wrap {
-                        Col .drop_line [active: drag_active && drag_label != dm.label && drag_target_idx < drag_orig_idx && dms.iter().position(|x| x.label == dm.label) == Some(drag_target_idx)]
+                    Stack .dm_drop_wrap {
+                        if drag_active && drag_label != dm.label && drag_target_idx != drag_orig_idx && dms.iter().position(|x| x.label == dm.label) == Some(drag_target_idx) {
+                            Col .drop_slot_overlay {
+                                Col .drop_line [active: true]
+                            }
+                        }
                         Col(on_pointer: |kind, _lx, _ly| {
                             let (_, py) = forma_core::pointer_pos();
                             let lbl = dm.label.clone();
@@ -71,19 +75,21 @@ view {
                                     drag_orig_idx = idx;
                                     drag_target_idx = idx;
                                     drag_active = false;
-                                    forma_core::set_pointer_capture_translate_y(None, 0.0);
+                                    forma_core::set_pointer_capture_drag_active(None, false);
                                     crate::sidebar_layout::schedule_hold(gen, move || {
                                         if drag_gen.try_get() == Some(gen) {
                                             drag_active = true;
+                                            forma_core::set_pointer_capture_drag_active(None, true);
                                         }
                                     });
                                 }
                                 forma_core::PointerEventKind::Move => {
                                     if drag_label.get_untracked() == lbl {
                                         let sy = drag_start_y.get_untracked();
-                                        if !drag_active.get_untracked() && (py - sy).abs() >= crate::sidebar_layout::DRAG_THRESHOLD_PX {
+                                        if !drag_active.get_untracked() && (py - sy).abs() >= crate::sidebar_layout::DM_DRAG_THRESHOLD_PX {
                                             crate::sidebar_layout::cancel_hold(drag_gen.get_untracked());
                                             drag_active = true;
+                                            forma_core::set_pointer_capture_drag_active(None, true);
                                         }
                                         if drag_active.get_untracked() {
                                             let n = dms.get_untracked().len();
@@ -92,7 +98,14 @@ view {
                                             let dy = crate::sidebar_layout::drag_translate_y(cap_rect, sy, py);
                                             forma_core::set_pointer_capture_translate_y(None, dy);
                                             let rects = forma_core::slot_rects_for_class("DmRail::dm_slot", None);
-                                            drag_target_idx = crate::sidebar_layout::target_index_for_drag(&rects, orig, sy, py, 64.0, n);
+                                            let next_target = crate::sidebar_layout::target_index_for_drag(&rects, orig, sy, py, 60.0, n);
+                                            drag_target_idx = next_target;
+                                            let step_h = if rects.len() >= 2 {
+                                                (rects[1].0 - rects[0].0).clamp(48.0, 80.0)
+                                            } else {
+                                                60.0
+                                            };
+                                            forma_core::set_drag_sibling_shifts("DmRail::dm_slot", None, orig, next_target, step_h);
                                         }
                                     }
                                 }
@@ -102,7 +115,7 @@ view {
                                     let target = drag_target_idx.get_untracked();
                                     crate::sidebar_layout::cancel_hold(drag_gen.get_untracked());
                                     drag_gen = crate::sidebar_layout::next_drag_gen();
-                                    forma_core::set_pointer_capture_translate_y(None, 0.0);
+                                    forma_core::set_pointer_capture_drag_active(None, false);
                                     if was_drag {
                                         drag_active = false;
                                     }
@@ -123,7 +136,7 @@ view {
                                     }
                                 }
                             }
-                        }) .dm_slot [active: active_channel == dm.label || dm.unread_count > 0] [held: drag_active && drag_label == dm.label] [peek: peek] {
+                        }) .dm_slot [active: active_channel == dm.label || dm.unread_count > 0] [wiggle: drag_active && drag_label != dm.label] [held: drag_active && drag_label == dm.label] [peek: peek] {
                             Row .tile_row [peek: peek] {
                                 if !peek {
                                     Col .edge_pill [unread: dm.unread_count > 0 && active_channel != dm.label] [active: active_channel == dm.label]
@@ -131,7 +144,7 @@ view {
                                 Row .tile_center [peek: peek] {
                                     if !dm.avatar_url_2.is_empty() {
                                         // Exact `dm-avatar.svelte` stacked group faces (back top-right, front bottom-left, `+N` or unread badge bottom-right)
-                                        Stack .group_box {
+                                        Stack .group_box [held: drag_active && drag_label == dm.label] {
                                             Row .face_back_wrap {
                                                 Image(dm.avatar_url_2.clone()) .group_face
                                             }
@@ -153,7 +166,7 @@ view {
                                             }
                                         }
                                     } else {
-                                        Stack .group_box {
+                                        Stack .group_box [held: drag_active && drag_label == dm.label] {
                                             Image(dm.avatar_url.clone()) .avatar
                                             if dm.unread_count > 0 {
                                                 Row .extra_wrap {
@@ -171,7 +184,6 @@ view {
                                 Text(dm.label.clone()) .label [active: active_channel == dm.label || dm.unread_count > 0]
                             }
                         }
-                        Col .drop_line [active: drag_active && drag_label != dm.label && drag_target_idx > drag_orig_idx && dms.iter().position(|x| x.label == dm.label) == Some(drag_target_idx)]
                     }
                 }
 
@@ -276,16 +288,20 @@ style {
 
     .dm_drop_wrap {
         w: fill
-        gap: 0
+    }
+    .drop_slot_overlay {
+        w: fill
+        h: fill
         align: center
+        justify: center
     }
     .drop_line {
-        w: 44
+        w: 42
         h: 2
         radius: 999
         bg: transparent
 
-        [active] { bg: @tawks.primary }
+        [active] { bg: @tawks.primary; glow: 6 @tawks.primary }
     }
 
     // Exact `dm-rail.svelte` line 235: DM conversations dim to `opacity-80` at rest, `opacity-100` when active, hovered, or moving
@@ -294,11 +310,12 @@ style {
         gap: 4
         align: center
         opacity: 0.80
-        animate: 120ms
+        animate: 150ms
 
         :hover { opacity: 1.0 }
         [active] { opacity: 1.0 }
-        [held] { opacity: 1.0; scale: 1.05 }
+        [wiggle] { loop: wiggle; opacity: 0.72 }
+        [held] { opacity: 1.0; scale: 1.08 }
         [peek] { gap: 0; min_h: 44; align: start }
     }
 
@@ -373,6 +390,10 @@ style {
     .group_box {
         w: 40
         h: 40
+        radius: 12
+        animate: 140ms
+
+        [held] { bg: #141418; border: 1 #ffffff2e; glow: 14 #000000 }
     }
     .face_back_wrap {
         w: 40
