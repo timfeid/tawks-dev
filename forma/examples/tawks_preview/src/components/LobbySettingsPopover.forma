@@ -1,0 +1,506 @@
+// LobbySettingsPopover.forma — 1:1 Tauri `lobby-settings.svelte` + `lobby-sharing-fields.svelte`
+// + `sound-kit/host-switches.svelte`. Used by both `ChannelSidebar` and `LobbyPane`.
+
+use crate::lobby_rtc::LobbyStateSnapshot;
+
+props {
+    lobby_id: String,
+    initial_name: String,
+    is_host: bool,
+    bind rtc: LobbyStateSnapshot,
+    bind open: bool,
+    bind active_hub: String,
+    bind active_channel: String,
+}
+
+state {
+    name_draft: String = initial_name.clone(),
+    saved_name: String = initial_name.clone(),
+    loaded: bool = false,
+    saving: bool = false,
+    friends: bool = true,
+    group_ids: Vec<String> = Vec::new(),
+    hub_id: String = String::new(),
+    link_token: String = String::new(),
+    all_groups: Vec<(String, String)> = Vec::new(),
+    share_hubs_open: bool = false,
+    share_hubs: Vec<(String, String)> = Vec::new(),
+    soundboard_can_change: bool = false,
+    soundboard_enabled: bool = true,
+}
+
+fn save_name() {
+    let lid = lobby_id.clone();
+    let nm = name_draft.trim().to_string();
+    let cur = saved_name.trim().to_string();
+    if lid.is_empty() || nm.is_empty() || nm == cur || saving {
+        return;
+    }
+    saving = true;
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::rename_lobby(&lid, &nm);
+        forma_core::post_ui_task(move || {
+            saving = false;
+            match res {
+                Ok(_) => {
+                    saved_name = nm;
+                    crate::lobby_rtc::refresh_lobby_panel_bg();
+                    crate::lobby_rtc::refresh_lobby_page_bg(&lid);
+                    crate::tawks_runtime::toast_success("Lobby renamed");
+                }
+                Err(e) => crate::tawks_runtime::toast_error(&e),
+            }
+        });
+    });
+}
+
+effect {
+    let lid = lobby_id.clone();
+    let host = is_host;
+    let init_nm = initial_name.clone();
+    name_draft = init_nm.clone();
+    saved_name = init_nm;
+    if lid.is_empty() || !host || cfg!(test) {
+        loaded = true;
+    } else {
+        loaded = false;
+        forma_core::spawn_bg(move || {
+            let sh = crate::stack::fetch_lobby_sharing(&lid);
+            let hubs_val = crate::stack::fetch_lobby_share_hubs();
+            let sb_val = crate::stack::fetch_sound_kit_lobby(&lid);
+            let groups_raw = crate::stack::fetch_friend_groups();
+            let groups: Vec<(String, String)> = groups_raw
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|g| {
+                    let id = g.get("id").and_then(|v| v.as_str())?.to_string();
+                    let nm = g.get("name").and_then(|v| v.as_str())?.to_string();
+                    Some((id, nm))
+                })
+                .collect();
+            let hubs: Vec<(String, String)> = hubs_val
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|h| {
+                    let id = h.get("id").and_then(|v| v.as_str())?.to_string();
+                    let nm = h.get("name").and_then(|v| v.as_str())?.to_string();
+                    Some((id, nm))
+                })
+                .collect();
+            let f_flag = sh.as_ref().and_then(|v| v.get("friends")).and_then(|v| v.as_bool()).unwrap_or(true);
+            let g_ids: Vec<String> = sh
+                .as_ref()
+                .and_then(|v| v.get("group_ids"))
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            let hid = sh.as_ref().and_then(|v| v.get("hub_id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let tok = sh.as_ref().and_then(|v| v.get("link_token")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let sb_can = sb_val.as_ref().and_then(|v| v.get("can_change")).and_then(|v| v.as_bool()).unwrap_or(false);
+            let sb_on = sb_val.as_ref().and_then(|v| v.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(true);
+            forma_core::post_ui_task(move || {
+                friends = f_flag;
+                group_ids = g_ids;
+                hub_id = hid;
+                link_token = tok;
+                all_groups = groups;
+                share_hubs = hubs;
+                soundboard_can_change = sb_can;
+                soundboard_enabled = sb_on;
+                loaded = true;
+            });
+        });
+    }
+}
+
+derived {
+    name_dirty: bool = {
+        let a = name_draft.trim().to_string();
+        let b = saved_name.trim().to_string();
+        !a.is_empty() && a != b
+    },
+    has_link: bool = !link_token.is_empty(),
+    seated: bool = !rtc.joined_lobby_id.is_empty() && rtc.joined_lobby_id == lobby_id,
+}
+
+view {
+    Popover(side: "cursor", on_dismiss: || open = false) .pop_card {
+        Scroll .pop_scroll {
+            Col .pop_body {
+                Text(if is_host { "Lobby settings".to_string() } else { saved_name.clone() }) .title
+
+                if is_host {
+                    Col .section {
+                        Text("LOBBY NAME") .sec_hdr
+                        Row .name_row {
+                            Input(
+                                bind value: name_draft,
+                                placeholder: "Lobby name...",
+                                on_submit: save_name,
+                            ) .name_input
+                            Row(on_press: save_name) .save_btn [ready: name_dirty && !saving] {
+                                Text("Save") .save_txt [ready: name_dirty && !saving]
+                            }
+                        }
+                    }
+
+                    Col .section {
+                        Text("WHO CAN JOIN") .sec_hdr
+                        Row .switch_row {
+                            Col .switch_meta {
+                                Text("All my friends") .row_lbl
+                                Text("Anyone in your friend groups.") .row_sub
+                            }
+                            Row(on_press: || {
+                                let next_f = !friends;
+                                let g = group_ids.clone();
+                                let h = hub_id.clone();
+                                let has_l = !link_token.is_empty();
+                                friends = next_f;
+                                crate::lobby_rtc::update_lobby_sharing_bg(lobby_id.clone(), next_f, g, h, has_l, move |tok| {
+                                    link_token = tok;
+                                });
+                            }) .toggle_track [on: friends] {
+                                Col .toggle_thumb [on: friends]
+                            }
+                        }
+
+                        if !friends && !all_groups.is_empty() {
+                            Row .group_pills {
+                                for grp in all_groups.clone() {
+                                    Row(on_press: || {
+                                        let gid = grp.0.clone();
+                                        let mut next_g = group_ids.clone();
+                                        if next_g.contains(&gid) {
+                                            next_g.retain(|x| x != &gid);
+                                        } else {
+                                            next_g.push(gid);
+                                        }
+                                        let h = hub_id.clone();
+                                        let has_l = !link_token.is_empty();
+                                        friends = false;
+                                        group_ids = next_g.clone();
+                                        crate::lobby_rtc::update_lobby_sharing_bg(lobby_id.clone(), false, next_g, h, has_l, move |tok| {
+                                            link_token = tok;
+                                        });
+                                    }) .group_pill [active: group_ids.contains(&grp.0)] {
+                                        Text(grp.1.clone()) .group_pill_txt [active: group_ids.contains(&grp.0)]
+                                    }
+                                }
+                            }
+                        }
+
+                        Row .switch_row {
+                            Col .switch_meta {
+                                Text("Anyone with the link") .row_lbl
+                                Text("They need an account to join.") .row_sub
+                            }
+                            Row(on_press: || {
+                                let next_link = link_token.is_empty();
+                                let f = friends;
+                                let g = group_ids.clone();
+                                let h = hub_id.clone();
+                                crate::lobby_rtc::update_lobby_sharing_bg(lobby_id.clone(), f, g, h, next_link, move |tok| {
+                                    link_token = tok;
+                                });
+                            }) .toggle_track [on: has_link] {
+                                Col .toggle_thumb [on: has_link]
+                            }
+                        }
+
+                        if has_link {
+                            Row .link_btns {
+                                Row(on_press: || {
+                                    let lid = lobby_id.clone();
+                                    let tok = link_token.clone();
+                                    let url = format!("{}/lobby/{lid}?key={tok}", crate::stack::web_base_url());
+                                    forma_core::write_clipboard(&url);
+                                    crate::tawks_runtime::toast_success("Copied lobby link");
+                                }) .link_btn_sec {
+                                    Text("Copy link") .link_btn_txt
+                                }
+                                Row(on_press: || {
+                                    let lid = lobby_id.clone();
+                                    forma_core::spawn_bg(move || {
+                                        let res = crate::stack::reset_lobby_link(&lid);
+                                        forma_core::post_ui_task(move || match res {
+                                            Ok(val) => {
+                                                let tok = val
+                                                    .as_str()
+                                                    .or_else(|| val.get("link_token").and_then(|v| v.as_str()))
+                                                    .unwrap_or("")
+                                                    .to_string();
+                                                if !tok.is_empty() {
+                                                    link_token = tok;
+                                                    crate::tawks_runtime::toast_success("New lobby link created");
+                                                }
+                                            }
+                                            Err(e) => crate::tawks_runtime::toast_error(&e),
+                                        });
+                                    });
+                                }) .link_btn_ghost {
+                                    Text("New link") .link_btn_txt
+                                }
+                            }
+                        }
+
+                        Row(on_press: || share_hubs_open = !share_hubs_open) .hub_disclosure {
+                            Text(if hub_id.is_empty() {
+                                "Share with a hub".to_string()
+                            } else {
+                                let hname = share_hubs.iter().find(|h| h.0 == hub_id).map(|h| h.1.clone()).unwrap_or_else(|| "Hub".to_string());
+                                format!("Shared with {hname}")
+                            }) .hub_disc_txt
+                            Icon(if share_hubs_open { "chevron-down" } else { "chevron-right" }) .hub_disc_ico
+                        }
+
+                        if share_hubs_open {
+                            Col .hub_list {
+                                if !hub_id.is_empty() {
+                                    Row(on_press: || {
+                                        let f = friends;
+                                        let g = group_ids.clone();
+                                        let has_l = !link_token.is_empty();
+                                        hub_id = String::new();
+                                        share_hubs_open = false;
+                                        crate::lobby_rtc::update_lobby_sharing_bg(lobby_id.clone(), f, g, String::new(), has_l, move |tok| {
+                                            link_token = tok;
+                                        });
+                                    }) .hub_opt {
+                                        Text("None (just friends)") .hub_opt_txt
+                                    }
+                                }
+                                for h in share_hubs.clone() {
+                                    Row(on_press: || {
+                                        let hid = h.0.clone();
+                                        let f = friends;
+                                        let g = group_ids.clone();
+                                        let has_l = !link_token.is_empty();
+                                        hub_id = hid.clone();
+                                        share_hubs_open = false;
+                                        crate::lobby_rtc::update_lobby_sharing_bg(lobby_id.clone(), f, g, hid, has_l, move |tok| {
+                                            link_token = tok;
+                                        });
+                                    }) .hub_opt [active: hub_id == h.0] {
+                                        Text(h.1.clone()) .hub_opt_txt [active: hub_id == h.0]
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if soundboard_can_change {
+                        Col .section {
+                            Text("SOUNDS") .sec_hdr
+                            Row .switch_row {
+                                Col .switch_meta {
+                                    Text("Soundboard") .row_lbl
+                                    Text("Friends' sounds play here") .row_sub
+                                }
+                                Row(on_press: || {
+                                    let lid = lobby_id.clone();
+                                    let prev = soundboard_enabled;
+                                    let next = !prev;
+                                    soundboard_enabled = next;
+                                    forma_core::spawn_bg(move || {
+                                        let res = crate::stack::set_sound_kit_lobby(&lid, next);
+                                        if let Err(e) = res {
+                                            forma_core::post_ui_task(move || {
+                                                soundboard_enabled = prev;
+                                                crate::tawks_runtime::toast_error(&e);
+                                            });
+                                        }
+                                    });
+                                }) .toggle_track [on: soundboard_enabled] {
+                                    Col .toggle_thumb [on: soundboard_enabled]
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if !rtc.activities.is_empty() {
+                        Col .section {
+                            Text("GAMES") .sec_hdr
+                            Row .group_pills {
+                                for g in rtc.activities.clone() {
+                                    Row .group_pill {
+                                        Text(g.label.clone()) .group_pill_txt
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if seated {
+                    Col .section {
+                        Text("YOUR VIEW") .sec_hdr
+                        Row .switch_row {
+                            Col .switch_meta {
+                                Text("Hide my tile") .row_lbl
+                                Text("Hiding your tile keeps your camera on for everyone else.") .row_sub
+                            }
+                            Row(on_press: || {
+                                crate::lobby_rtc::set_hide_self_tile(!rtc.hide_self_tile);
+                                rtc = crate::lobby_rtc::snapshot();
+                            }) .toggle_track [on: rtc.hide_self_tile] {
+                                Col .toggle_thumb [on: rtc.hide_self_tile]
+                            }
+                        }
+                    }
+                }
+
+                if is_host {
+                    Col .edit_block {
+                        Row(on_press: || {
+                            open = false;
+                            active_hub = "app".into();
+                            active_channel = "Customize".into();
+                        }) .edit_btn {
+                            Icon("pencil") .edit_ico
+                            Text("Edit your lobby") .edit_txt
+                        }
+                        Row(on_press: || {
+                            open = false;
+                            active_hub = "app".into();
+                            active_channel = "Customize".into();
+                        }) .edit_sub_link {
+                            Text("Games, sounds and theme are in Edit your lobby") .edit_sub_txt
+                            Icon("chevron-right") .hub_disc_ico
+                        }
+                    }
+
+                    Col .close_wrap {
+                        Row(on_press: || {
+                            let lid = lobby_id.clone();
+                            open = false;
+                            if !lid.is_empty() {
+                                forma_core::spawn_bg(move || {
+                                    let res = crate::stack::close_lobby_result(&lid);
+                                    forma_core::post_ui_task(move || match res {
+                                        Ok(_) => {
+                                            crate::lobby_rtc::leave_lobby();
+                                            crate::lobby_rtc::refresh_lobby_panel_bg();
+                                            crate::tawks_runtime::toast_info("Lobby closed");
+                                        }
+                                        Err(e) => crate::tawks_runtime::toast_error(&e),
+                                    });
+                                });
+                            }
+                        }) .close_btn {
+                            Icon("power") .close_ico
+                            Text("Close this lobby") .close_txt
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .pop_card {
+        w: 352; max_h: 620; radius: 8
+        bg: #0d0d0d; border: 1 #1d1b1b; overflow: clip
+    }
+    .pop_scroll { w: fill; max_h: 618 }
+    .pop_body { w: fill; pad: 16; gap: 16 }
+    .title { size: 15; weight: 600; color: #fafafa }
+
+    .section { w: fill; gap: 8 }
+    .sec_hdr { size: 11; weight: 600; tracking: 0.8; color: #a3a3a3 }
+
+    .name_row { w: fill; gap: 8; align: center }
+    .name_input {
+        w: fill; h: 36; pad: (0, 12); radius: 6
+        bg: #141414; border: 1 #262626; size: 13.5; color: #fafafa
+    }
+    .save_btn {
+        h: 36; pad: (0, 14); radius: 6; align: center; justify: center
+        bg: #266020; animate: 120ms
+        [ready] { bg: @tawks.primary }
+        :hover { opacity: 0.9 }
+    }
+    .save_txt {
+        size: 13; weight: 600; color: #0b1908
+        [ready] { color: @tawks.primary_fg }
+    }
+
+    .switch_row { w: fill; gap: 12; align: start; justify: between }
+    .switch_meta { w: fill; gap: 2 }
+    .row_lbl { size: 13.5; weight: 500; color: #fafafa }
+    .row_sub { size: 12; color: #a3a3a3; line_height: 16 }
+
+    .toggle_track {
+        w: 36; h: 20; pad: 2; radius: 999; bg: #262626; align: center; justify: start; animate: 120ms
+        [on] { bg: @tawks.primary; justify: end }
+    }
+    .toggle_thumb {
+        w: 16; h: 16; radius: 999; bg: #fafafa
+        [on] { bg: #09090b }
+    }
+
+    .group_pills { w: fill; gap: 6; wrap: true }
+    .group_pill {
+        h: 28; pad: (0, 10); radius: 6; align: center; justify: center
+        bg: #141414; border: 1 #262626; animate: 120ms
+        :hover { bg: #1f1f1f }
+        [active] { bg: #22c55e24; border: 1 #39ff1488 }
+    }
+    .group_pill_txt {
+        size: 12; color: #d4d4d8
+        [active] { color: @tawks.primary; weight: 500 }
+    }
+
+    .link_btns { w: fill; gap: 8; pad: (4, 0, 0, 0) }
+    .link_btn_sec {
+        w: fill; h: 32; radius: 6; bg: #1f1f1f; align: center; justify: center
+        :hover { bg: #262626 }
+    }
+    .link_btn_ghost {
+        w: fill; h: 32; radius: 6; bg: transparent; border: 1 #262626; align: center; justify: center
+        :hover { bg: #1f1f1f }
+    }
+    .link_btn_txt { size: 12.5; weight: 500; color: #fafafa }
+
+    .hub_disclosure {
+        gap: 4; align: center; pad: (2, 0)
+        :hover { opacity: 0.85 }
+    }
+    .hub_disc_txt { size: 12.5; color: #a3a3a3 }
+    .hub_disc_ico { w: 13; h: 13; color: #a3a3a3 }
+    .hub_list { w: fill; gap: 4; pad: (4, 0, 0, 0) }
+    .hub_opt {
+        w: fill; h: 30; pad: (0, 10); radius: 6; align: center
+        bg: #141414; :hover { bg: #1f1f1f }
+        [active] { bg: #22c55e22; border: 1 #39ff1466 }
+    }
+    .hub_opt_txt { size: 12.5; color: #e4e4e7; [active] { color: @tawks.primary } }
+
+    .edit_block { w: fill; gap: 8 }
+    .edit_btn {
+        w: fill; h: 36; pad: (0, 12); gap: 8; radius: 6; align: center
+        bg: #1f1f1f; animate: 120ms
+        :hover { bg: #27272a }
+    }
+    .edit_ico { w: 14; h: 14; color: #fafafa }
+    .edit_txt { size: 13; weight: 500; color: #fafafa }
+    .edit_sub_link {
+        w: fill; gap: 4; align: center
+        :hover { opacity: 0.85 }
+    }
+    .edit_sub_txt { size: 12; color: #a3a3a3 }
+
+    .close_wrap {
+        w: fill; pad: (14, 0, 0, 0); border_t: 1 #1d1b1b
+    }
+    .close_btn {
+        w: fill; h: 36; gap: 8; radius: 6; align: center; justify: center
+        bg: transparent; border: 1 #262626; animate: 120ms
+        :hover { bg: #ef44441a; border: 1 #ef444466 }
+    }
+    .close_ico { w: 14; h: 14; color: #ef4444 }
+    .close_txt { size: 13; weight: 500; color: #ef4444 }
+}

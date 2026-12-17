@@ -55,8 +55,14 @@ export const TUNING = {
   carGap: 4.2,
   substep: 1 / 120,
   gravity: 13,
-  /** The ground has to drop away this much faster than the car is moving down for it to leave the ground. */
-  liftOff: 2.6,
+  /** How far the ground must fall below the car's ballistic path in one step for it to leave the ground. */
+  liftOff: 0.05,
+  liftOffSpeed: 12,
+  /** The most upward speed a crest can throw the car with. */
+  hopSpeed: 4.5,
+  /** Half the length of ground the car's slope is read over. */
+  rideSpan: 3,
+  followSpeed: 9,
 };
 
 export function newCar(x: number, z: number, h: number, y = 0): CarState {
@@ -108,7 +114,7 @@ function substep(car: CarState, input: Controls, dt: number, env: Env, hit: Road
   }
   if (input.brake > 0 && !car.airborne) {
     if (vf > 0.5) vf -= t.brake * input.brake * dt;
-    else vf -= t.accel * 0.7 * input.brake * Math.max(0, 1 + vf / t.reverseSpeed) * dt;
+    else if (cap > 0) vf -= t.accel * 0.7 * input.brake * Math.max(0, 1 + vf / t.reverseSpeed) * dt;
   }
   const coast = input.throttle === 0 && input.brake === 0;
   const drag = t.drag + (offRoad ? 0.2 : 0) + (coast ? 0.1 : 0);
@@ -157,26 +163,36 @@ function substep(car: CarState, input: Controls, dt: number, env: Env, hit: Road
       car.airborne = false;
     }
   } else {
-    const follow = (floor - car.y) / dt;
-    if (car.vy - follow > t.liftOff && Math.abs(vf) > 8) {
+    const ballistic = car.y + car.vy * dt - 0.5 * t.gravity * dt * dt;
+    if (floor < ballistic - t.liftOff && Math.abs(vf) > t.liftOffSpeed) {
       car.airborne = true;
-      car.vy -= t.gravity * dt;
-      car.y += car.vy * dt;
+      car.vy = Math.min(car.vy, t.hopSpeed);
+      car.y = ballistic;
     } else {
-      car.vy = Math.max(-40, Math.min(40, follow));
+      // Vertical speed comes from the slope under the whole car, never from
+      // height steps between samples, which at 120 steps a second turn a seam
+      // of a few centimeters into a launch.
+      const ahead = env.ground(car.x + fx * t.rideSpan, car.z + fz * t.rideSpan, car.y + 1);
+      const behind = env.ground(car.x - fx * t.rideSpan, car.z - fz * t.rideSpan, car.y + 1);
+      const grade = (ahead - behind) / (2 * t.rideSpan);
+      car.vy = Math.max(-t.followSpeed, Math.min(t.followSpeed, grade * vf));
       car.y = floor;
     }
   }
 
-  collide(car, env, out);
+  collide(car, env, out, !!hit && hit.dist <= hit.half);
 }
 
-/** Pushes the car's two body circles out of walls and other cars. */
-function collide(car: CarState, env: Env, out: StepResult) {
+/**
+ * Pushes the car's two body circles out of walls and other cars. A car on the
+ * roadway passes building outlines, since a mapped road that runs through one
+ * (a skybridge, a canopy, a covered ramp) is a way through, not a wall.
+ */
+function collide(car: CarState, env: Env, out: StepResult, onRoad: boolean) {
   const t = TUNING;
   const fx = Math.sin(car.h);
   const fz = -Math.cos(car.h);
-  for (const along of [t.carSpan, -t.carSpan]) {
+  for (const along of onRoad ? [] : [t.carSpan, -t.carSpan]) {
     const cx = car.x + fx * along;
     const cz = car.z + fz * along;
     let pushX = 0;
@@ -219,6 +235,7 @@ function collide(car: CarState, env: Env, out: StepResult) {
     car.z += nz * (t.carGap - d) * 0.5;
     const vn = car.vx * nx + car.vz * nz;
     if (vn < 0) {
+      out.impact = Math.max(out.impact, -vn);
       car.vx -= nx * vn * 1.4;
       car.vz -= nz * vn * 1.4;
     }

@@ -15,11 +15,14 @@ use crate::{
 pub mod builder;
 pub mod chart;
 pub mod condition;
+pub mod date;
 pub mod error;
 pub mod path;
+pub mod photo;
 pub mod schedule;
 pub mod select;
 pub mod server_action;
+pub mod slug;
 pub mod service;
 mod tolerant;
 pub mod transform;
@@ -99,6 +102,30 @@ pub enum InputType {
         /// Lays the options out in this many columns; 0 stacks them.
         #[serde(default)]
         columns: u8,
+    },
+    /// A day picked from a month calendar, sent as `YYYY-MM-DD`. `min` and
+    /// `max` are a day written that way, or `today`, `today+7` or `today-30`
+    /// counted from the viewer's own day. The input's `default_value` reads
+    /// the same.
+    Date {
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        placeholder: Option<String>,
+        #[serde(default)]
+        min: Option<String>,
+        #[serde(default)]
+        max: Option<String>,
+    },
+    /// A picture the member uploads from their device. It is stored by Tawks
+    /// and the input sends its address, which a page shows with an `Image`.
+    Photo {
+        #[serde(default)]
+        label: Option<String>,
+        /// The id of a text input in the same form that gets the words read
+        /// out of the picture, for the member to check before sending.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        read_into: Option<String>,
     },
 }
 
@@ -242,6 +269,8 @@ named! {
         Muted,
         /// Can't be chosen right now.
         Disabled,
+        /// Finished or ticked off: quieter, and a row's title is struck through.
+        Done,
         Success,
         Danger,
         Warning,
@@ -513,6 +542,52 @@ pub struct TableHeader {
     /// own content, such as `{t.logo}`. A row with no picture keeps the space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+}
+
+/// How a table's rows are drawn when it is shown as cards.
+#[derive(Type, Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardsLook {
+    /// A grid of cards, the picture large over the words.
+    #[default]
+    Cards,
+    /// One line per row, the picture small beside the words.
+    List,
+}
+
+#[derive(Type, Debug, Clone, Serialize, Deserialize)]
+pub struct CardStat {
+    pub label: String,
+    pub value: String,
+}
+
+/// Draws each row of a `Table` as a card or a list line instead of a table
+/// row. The renderer picks every size and shape, and a row whose picture is
+/// missing or fails to load shows the title's initials instead.
+#[derive(Type, Debug, Clone, Serialize, Deserialize)]
+pub struct TableCards {
+    #[serde(default)]
+    pub look: CardsLook,
+    /// A `{key}` naming each row's picture, such as `{p.photo}`.
+    #[serde(default)]
+    pub photo: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: Option<String>,
+    /// A `{key}` naming a small picture shown beside the subtitle, such as
+    /// `{p.team_logo}`.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// A short lead such as `{p.rank}`.
+    #[serde(default)]
+    pub rank: Option<String>,
+    #[serde(default)]
+    pub stats: Vec<CardStat>,
+    /// A `{key}` naming where each card goes when pressed, such as
+    /// `{p.player_link}`: a page inside Tawks opens in place, an outside
+    /// address in a new tab. A row with no link draws a plain card, and so
+    /// does a renderer that does not know this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 #[derive(Type, Debug, Clone, Serialize, Deserialize)]
@@ -806,6 +881,14 @@ pub enum DisplayType {
         section_key: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         section: Vec<WorkflowDisplay>,
+        /// Shows the rows as cards or a list instead. A renderer that does
+        /// not know it draws the table, so `headers` and `row` stay filled in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cards: Option<TableCards>,
+        /// A `{key}` naming where each row goes, such as `{r.player_link}`.
+        /// The row's first cell becomes the link; a row with none stays plain.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row_link: Option<String>,
     },
     Wysiwyg {
         content_key: String,
@@ -814,6 +897,13 @@ pub enum DisplayType {
     Video {
         src: String,
         poster_src: Option<String>,
+        /// A WebVTT file shown as English captions, on by default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        captions_src: Option<String>,
+        /// A response list of `{title, start}`, start in seconds, drawn under the
+        /// player as chapters that seek to their start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chapters_key: Option<String>,
     },
     /// Plays the opening `seconds` of an audio file; `marks` are the
     /// unlock points shown along the bar.
@@ -850,7 +940,9 @@ pub enum DisplayType {
     },
     /// A "Share result" button for the response `value`, an object with
     /// `path`, `title` and `text` (see `tawks_bot::share`); hidden while the
-    /// value is missing.
+    /// value is missing. A value that also has `image`, the path of a
+    /// picture of the page, makes it a quieter button that opens a menu:
+    /// post the link on X, copy the link, copy or save the picture.
     ShareResult {
         value: String,
         label: String,
@@ -907,13 +999,20 @@ pub enum DisplayType {
         actions: Vec<WorkflowDisplay>,
     },
     /// A part of a page under a rule, with its heading, a lead and `aside`
-    /// across from the heading.
+    /// across from the heading. `open` leaves the rule out, for a page whose
+    /// parts are set apart by space alone. `info` is an explanation of the
+    /// section, kept behind a small button beside its title: it opens on
+    /// hover or focus, and on a tap where there is no hover.
     Section {
         eyebrow: Option<String>,
         title: String,
         lead: Option<String>,
         aside: Vec<WorkflowDisplay>,
         content: Vec<WorkflowDisplay>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        open: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        info: Vec<WorkflowDisplay>,
     },
     /// An icon beside a title and a line or two; a card to open when it has
     /// an `href`.
@@ -995,11 +1094,16 @@ pub enum DisplayType {
         tone: String,
     },
     /// A thin bar filled to `percent` (a template for a number from 0 to 100).
+    /// `ranked` is for a standing among others, such as a percentile: a
+    /// thicker bar with a tick at the halfway mark, and its label, bar and
+    /// value on one line so a run of them reads down as columns.
     Meter {
         label: Option<String>,
         value: Option<String>,
         percent: String,
         tone: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ranked: bool,
     },
     /// A row of small segments, one per item, each coloured by its `state` template.
     Segments {
@@ -1161,6 +1265,12 @@ pub enum DisplayType {
     MadeCanvas,
     RemotePlayCanvas,
     NhlStreams,
+    /// A lobby's predictions and next-game stake, drawn by tawks for the
+    /// lobby in `lobby_id`.
+    LobbyPredictions,
+    /// The minigames people made in the Builder, for the lobby in `lobby_id`
+    /// to pick one to play.
+    MadeArcade,
     /// An authenticated, live installed-game invitation in a conversation.
     GameInvite,
     /// A primary button that starts the first-party `game` when the desktop
@@ -1194,6 +1304,16 @@ pub enum DisplayType {
         inline: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+    },
+    /// A player showcase card (banner, avatar, rank, accent, bio) read from the
+    /// response object at `key` (supports dotted loop paths like `item.card`).
+    PlayerCard {
+        key: String,
+    },
+    /// A showcase preview (medal, trophy, keepsake, store item, or character)
+    /// read from the response object at `key`.
+    CosmeticPreview {
+        key: String,
     },
     /// A display this build does not know, such as one a newer bot sends
     /// while the API is behind. It draws nothing.
@@ -1271,6 +1391,10 @@ pub enum DisplayVisual {
         backdrop: Backdrop,
         #[serde(default)]
         typeface: Typeface,
+        /// The page's own accent, in place of its channel's: a page about one
+        /// club inside a channel about the league. Blocks never carry one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<Accent>,
     },
 
     Chat {

@@ -25,7 +25,7 @@ Rails, Cards, Midnight and Trivia are multiplayer games played in a lobby. Every
 
 ### 3D table games
 
-Coven and Landlord are card games played around a 3D table in a lobby, with the party characters sitting in the seats. They run in a real-time room inside the first-party games bot rather than through workflow responses, and their 3D visuals are part of the tawks app. See [Table games and the cards game](#table-games-and-the-cards-game).
+Coven and Landlord are card games played at one table in a lobby. Coven is played around a 3D table with the party characters sitting in the seats. Landlord seats them at that table while people gather, then draws the game as cards, with each player's character as a portrait. They run in a real-time room inside the first-party games bot rather than through workflow responses, and their visuals are part of the tawks app. See [Table games and the cards game](#table-games-and-the-cards-game).
 
 ## Lobbies
 
@@ -45,7 +45,13 @@ When a lobby is on a game, each person in the lobby gets their own instance of t
 
 For your bot, a lobby is the key that groups those instances into one match. The game framework reads `lobby_id` from every action and sends it to the game state for that lobby. Two lobbies playing the same game get two separate states.
 
-The lobby's voice and chat are handled by tawks. A game can speak in the lobby's voice room with the framework's `Speak` effect, which reads a line of text aloud. Midnight uses it to narrate.
+The lobby's voice and chat are handled by tawks. A game can speak in the lobby's voice room with the framework's `Speak` effect, which reads a line of text aloud. Midnight uses it to narrate. For now only Tawks' own games are read aloud. A line from any other bot is accepted and then dropped, so your game should never depend on being heard.
+
+### Play channels
+
+A hub can also have a play channel: it shows a picker of lobby games, and the game a member starts there is the one everyone who opens the channel plays, with no lobby around it. Only hub members play; others see what is on and who started it. Whoever started a game, or anyone with the Run Games permission, can switch or end it, and once the starter has left any player can. A game nobody has open for ten minutes ends.
+
+A play channel only offers games whose registration says they run without a lobby: `Activity::plays_in_channels()` in Rust, `plays_in_channels: true` in JavaScript. Set it when your game needs no voice, stream or lobby features. Your bot then sees the play session's id as `lobby_id`, so the framework keys the match by it as usual and a new session always starts a fresh state. `lobby_find` answers with the session, its owner being whoever started it; `lobby_speak` and `lobby_set_turn` do nothing there.
 
 ### Starting a third-party game today
 
@@ -150,7 +156,7 @@ Players act through ordinary workflow actions. A button names an action of your 
 | `EndGameCleanup { user_id }` | Sends that player a final view without re-picking the node. |
 | `InjectWorkflow(StartWorkflowFromInstanceArgs)` | Starts another workflow from that player's instance, for example a modal. `game` and `lobby_id` are added to its inputs. |
 | `RunServerAction { instance_id, action_id, inputs }` | Runs a workflow action on an instance, as if the player had pressed it. |
-| `Speak { text }` | Reads the text aloud in the lobby's voice room. It only has an effect in a lobby. |
+| `Speak { text }` | Reads the text aloud in the lobby's voice room. It only has an effect in a lobby, and for now only for Tawks' own games. Other bots' lines are dropped. |
 | `MilestoneEvent { game_id, event_key, user_id, lobby_id, meta }` | Reports progress toward a milestone. Milestones are defined by tawks for first-party games, so an event for a game without milestones has no effect. |
 
 ### Example: Number Duel
@@ -686,7 +692,7 @@ Game state lives in memory, so a restart starts every lobby over. Players still 
 
 After each change every player gets their own view, one call per player. Keep views to what the screen needs: the table, your hand, recent events. A few kilobytes per view is typical. Moves from an activity are capped at 16 KB.
 
-## Results, XP and tokens
+## Results and XP
 
 ### Recording a result
 
@@ -704,7 +710,7 @@ A bot records a finished match with the `game_result_record` mutation, which the
 
 It returns the result's id. When the match was played in a lobby, tawks also posts a one-line summary such as `Ben 4 at Ana 1 (Final): Ben beat Ana` to the lobby chat.
 
-Each player with a side earns XP and the same number of tokens: 10 for playing, 50 more for a win, 25 more for a shutout, and 25 more for winning by 3 or more. A result against a side with no humans counts half.
+Each player with a side earns XP: 10 for playing, 50 more for a win, 25 more for a shutout, and 25 more for winning by 3 or more. A result against a side with no humans counts half.
 
 For a game with three or more players, put the winner alone on `home` with their score, and everyone else on `away` with the runner-up's score. The winner gets the win, everyone else gets credit for playing, and the lobby summary reads naturally. Set `home_humans` to 1 and `away_humans` to the number of other people.
 
@@ -717,11 +723,11 @@ The tawks app does not show these for third-party games yet. Show them on a page
 
 ### Showing what someone is playing
 
-`presence_set_activity { user_ids, activity: { game, detail? }, ttl_secs? }` shows "Playing Number Duel" (with the detail after it) next to those players in the member list and on their profile cards. It expires after `ttl_secs`, 120 by default, so refresh it while the game runs and send `activity: null` to clear it. It only reaches players who are in a public hub with your bot, since it shows on every list they're on; the rest are skipped.
+`presence_set_activity { user_ids, activity: { game, detail? }, ttl_secs? }` shows "Playing Number Duel" (with the detail after it) next to those players in the member list and on their player cards. It expires after `ttl_secs`, 120 by default, so refresh it while the game runs and send `activity: null` to clear it. It only reaches players who are in a public hub with your bot, since it shows on every list they're on; the rest are skipped.
 
-### Other XP and tokens
+### Other XP
 
-First-party daily puzzles also award XP and tokens directly through a built-in server action. That action is limited to first-party games, so a third-party game's players earn only from recorded results. Milestones are also defined by tawks and exist for first-party games only.
+First-party daily puzzles also award XP directly through a built-in server action. That action is limited to first-party games, so a third-party game's players earn only from recorded results. Milestones are also defined by tawks and exist for first-party games only.
 
 ## Table games and the cards game
 
@@ -745,6 +751,10 @@ pub trait TableGame: Send {
     fn bot_act(&mut self) {
         self.hurry();
     }
+    /// A dev stack's shortcut for setting the table up to try something.
+    fn rig(&mut self, _seat: u8, _setup: Value) -> Result<(), String> {
+        Err("This game has no dev shortcuts.".into())
+    }
     fn pending_actors(&self) -> Vec<u8>;
     fn view_for(&self, seat: Option<u8>) -> Value;
     fn log_len(&self) -> usize;
@@ -757,6 +767,7 @@ It is registered with a `TableSpec { key, name, min_players, max_players, create
 
 - **Seats.** Seats are numbered `0..players` around the table. A spectator's `view_for` gets `None`.
 - **Actions.** A move from a player arrives as JSON and is handed to `act` unchanged. Parse it into your own action type. An `Err` string is shown to that player only, so write it as the sentence they should read.
+- **Dev shortcuts.** On a dev stack, a move shaped `{"dev": ...}` goes to `rig` instead of `act`, so a test can deal itself the cards it needs. Everywhere else the room refuses it. Landlord takes `{"dev": {"give": [card ids], "plays": 3}}`.
 - **Clocks.** The room calls `tick` many times a second. When a phase's clock runs out, call your own `hurry`, which settles the phase the way a timeout would.
 - **Bots and leavers.** When every seat in `pending_actors` is a practice bot or a disconnected player, the room waits a moment and calls `bot_act`. The default lets the clock decide. Landlord overrides it with a real bot; Coven keeps the default.
 - **Updates.** The room sends fresh views when `log_len` changes, so add to your log whenever something visible happens.
@@ -773,7 +784,7 @@ Once the games repository is open, a new table game is a pull request there:
 2. Register it with a `TableSpec` next to Coven and Landlord.
 3. Add tests that play whole games with bots and check that `view_for` keeps every hand private. Landlord's tests are a good model.
 
-The 3D table, cards and on-screen controls for each table game are built into the tawks app for now. A new table game therefore also needs its client side added to tawks before players can see it, and the tawks team does that part. To draw your own table instead, ship it as a [game activity](07-tables.md).
+The table, cards and on-screen controls for each table game are built into the tawks app for now. A new table game therefore also needs its client side added to tawks before players can see it, and the tawks team does that part. To draw your own table instead, ship it as a [game activity](07-tables.md).
 
 ### The cards game
 

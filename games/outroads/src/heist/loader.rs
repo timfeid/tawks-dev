@@ -13,6 +13,7 @@ use super::mvt;
 
 const TILEJSON: &str = "https://tiles.openfreemap.org/planet";
 const LAYERS: &[&str] = &["transportation", "transportation_name", "building"];
+const ROAD_LAYERS: &[&str] = &["transportation", "transportation_name"];
 const KEEP: usize = 400;
 
 /// Raw tiles shared by every game on this server.
@@ -96,6 +97,7 @@ pub struct Loader {
     pub frame: Frame,
     pub map: Arc<Mutex<Map>>,
     asked: Arc<Mutex<HashSet<(u32, u32)>>>,
+    asked_roads: Arc<Mutex<HashSet<(u32, u32)>>>,
     offline: bool,
 }
 
@@ -105,6 +107,7 @@ impl Loader {
             frame,
             map: Arc::new(Mutex::new(Map::default())),
             asked: Arc::new(Mutex::new(HashSet::new())),
+            asked_roads: Arc::new(Mutex::new(HashSet::new())),
             offline: false,
         }
     }
@@ -115,6 +118,7 @@ impl Loader {
             frame,
             map: Arc::new(Mutex::new(map)),
             asked: Arc::new(Mutex::new(HashSet::new())),
+            asked_roads: Arc::new(Mutex::new(HashSet::new())),
             offline: true,
         }
     }
@@ -142,6 +146,64 @@ impl Loader {
         }
     }
 
+    /// Every tile a straight line passes over, so roads between two places load.
+    pub fn want_line(&self, a: (f64, f64), b: (f64, f64)) {
+        let step = self.frame.meters_per_tile / 3.0;
+        let n = ((a.0 - b.0).hypot(a.1 - b.1) / step).ceil().max(1.0) as usize;
+        for i in 0..=n {
+            let t = i as f64 / n as f64;
+            let (tx, ty) = self.frame.tile_at(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+            self.want(tx, ty);
+        }
+    }
+
+    /// The roads of every tile in the box around some points, without
+    /// buildings, so routes and police have the whole road network between them.
+    pub fn want_roads_between(&self, points: &[(f64, f64)], pad: f64) {
+        let Some(first) = points.first() else { return };
+        let (mut lo, mut hi) = (*first, *first);
+        for p in points {
+            lo = (lo.0.min(p.0), lo.1.min(p.1));
+            hi = (hi.0.max(p.0), hi.1.max(p.1));
+        }
+        let (ax, az) = self.frame.tile_at(lo.0 - pad, lo.1 - pad);
+        let (bx, bz) = self.frame.tile_at(hi.0 + pad, hi.1 + pad);
+        for y in az..=bz {
+            for x in ax..=bx {
+                self.want_roads(x, y);
+            }
+        }
+    }
+
+    fn want_roads(&self, x: u32, y: u32) {
+        if self.offline
+            || self.asked.lock().unwrap().contains(&(x, y))
+            || !self.asked_roads.lock().unwrap().insert((x, y))
+        {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let Some(body) = fetch(x, y).await else {
+                me.asked_roads.lock().unwrap().remove(&(x, y));
+                return;
+            };
+            let frame = me.frame;
+            let map = me.map.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let layers = mvt::decode(&body, ROAD_LAYERS);
+                map.lock().unwrap().add_roads(&frame, x, y, &layers);
+            })
+            .await;
+        });
+    }
+
+    /// Whether the roads asked for have arrived too.
+    pub fn roads_settled(&self) -> bool {
+        let map = self.map.lock().unwrap();
+        self.asked_roads.lock().unwrap().iter().all(|t| map.tiles.contains(t))
+    }
+
     pub fn want(&self, x: u32, y: u32) {
         if self.offline || !self.asked.lock().unwrap().insert((x, y)) {
             return;
@@ -166,6 +228,6 @@ impl Loader {
     pub fn settled(&self) -> bool {
         let asked = self.asked.lock().unwrap();
         let map = self.map.lock().unwrap();
-        asked.iter().all(|t| map.tiles.contains(t))
+        asked.iter().all(|t| map.built.contains(t))
     }
 }

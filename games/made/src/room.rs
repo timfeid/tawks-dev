@@ -47,6 +47,11 @@ pub mod async_trait_free {
         fn award(&self, _args: serde_json::Value) -> Fut<'_, ()> {
             Box::pin(async {})
         }
+        /// Tells Tawks a lobby round started, finished or stopped, so
+        /// predictions and bets on it lock or settle; never awaited.
+        fn round(&self, _args: serde_json::Value) -> Fut<'_, ()> {
+            Box::pin(async {})
+        }
     }
 }
 
@@ -282,6 +287,29 @@ impl Room {
         tokio::spawn(async move { backend.award(args).await });
     }
 
+    fn report_round(&self, args: serde_json::Value) {
+        if !self.hub_lobby() {
+            return;
+        }
+        let backend = self.backend.clone();
+        tokio::spawn(async move { backend.round(args).await });
+    }
+
+    fn report_abandoned(&self) {
+        self.report_round(serde_json::json!({
+            "lobby_id": self.lobby_id,
+            "activity_id": self.activity_id(),
+            "event": "abandoned",
+        }));
+    }
+
+    fn activity_id(&self) -> String {
+        self.config
+            .as_ref()
+            .map(|c| c.activity_id.clone())
+            .unwrap_or_default()
+    }
+
     fn seat_of(&self, user_id: &str) -> Option<u8> {
         self.roster
             .iter()
@@ -318,6 +346,10 @@ impl Room {
             RoomCmd::Join { conn, claims, out } => {
                 if self.config.is_none()
                     || claims.version > self.config.as_ref().map(|c| c.version).unwrap_or(0)
+                    || self
+                        .config
+                        .as_ref()
+                        .is_some_and(|c| c.activity_id != claims.activity_id)
                 {
                     self.load_config().await;
                 }
@@ -544,6 +576,18 @@ impl Room {
             seats,
             seed: rand::random(),
         });
+        let players: Vec<String> = self
+            .roster
+            .iter()
+            .filter(|s| !s.bot)
+            .filter_map(|s| s.user_id.clone())
+            .collect();
+        self.report_round(serde_json::json!({
+            "lobby_id": self.lobby_id,
+            "activity_id": config.activity_id,
+            "event": "started",
+            "players": players,
+        }));
     }
 
     fn sim_event(&mut self, event: SimdEvent) {
@@ -601,6 +645,16 @@ impl Room {
                     })
                     .unwrap_or_default();
                 self.report_award(&placements, &reason);
+                if crate::award::pays(&reason) {
+                    self.report_round(crate::award::round_report(
+                        &self.lobby_id,
+                        &self.activity_id(),
+                        &self.roster,
+                        &placements,
+                    ));
+                } else {
+                    self.report_abandoned();
+                }
                 self.broadcast(&RelayMsg::End {
                     placements,
                     reason: reason.clone(),
@@ -632,6 +686,7 @@ impl Room {
                 self.crashed = true;
                 self.ended_at = Some(Instant::now());
                 self.log(LogLevel::Error, format!("the game stopped: {message}"));
+                self.report_abandoned();
                 self.broadcast(&RelayMsg::End {
                     placements: Vec::new(),
                     reason: EndReason::Crashed,

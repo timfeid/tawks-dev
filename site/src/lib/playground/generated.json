@@ -341,6 +341,31 @@
       }
     },
     {
+      "label": "Date",
+      "hint": "Opens a month calendar; min and max limit the days. Put it inside a Form so actions receive it",
+      "display": {
+        "type": {
+          "Input": {
+            "id": "played_on",
+            "input": {
+              "readonly": null,
+              "type": {
+                "Date": {
+                  "label": "Played on",
+                  "placeholder": "Pick a day",
+                  "min": "today-30",
+                  "max": "today"
+                }
+              },
+              "default_value": null,
+              "required": false,
+              "on_change_action": null
+            }
+          }
+        }
+      }
+    },
+    {
       "label": "Modal",
       "hint": "A button that opens its contents over the page, for a short task",
       "display": {

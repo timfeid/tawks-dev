@@ -1,0 +1,160 @@
+// NotesPane.forma — Persistent local scratchpad saved to `~/.config/forma-tawks/notes.json`
+
+use crate::shell_data::NoteEntry;
+
+props {
+    bind show_userlist: bool,
+}
+
+state {
+    notes: Vec<NoteEntry> = crate::shell_data::load_notes(),
+    new_title: String = String::new(),
+    new_body: String = String::new(),
+}
+
+fn add_note() {
+    let title = new_title.trim().to_string();
+    let body = new_body.trim().to_string();
+    if title.is_empty() && body.is_empty() {
+        return;
+    }
+    let now_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let entry = NoteEntry {
+        id: format!("note-{now_ns:x}"),
+        title: if title.is_empty() { "Quick Note".into() } else { title },
+        body,
+        updated: "Just now".into(),
+    };
+    notes.update(|list| {
+        list.insert(0, entry);
+        crate::shell_data::save_notes(list);
+    });
+    new_title = String::new();
+    new_body = String::new();
+}
+
+view {
+    Col .pane {
+        Row .header {
+            Row .header_left {
+                Icon("notebook-pen") .header_icon
+                Text("Notes") .title
+            }
+            Row .header_right {
+                Row(on_press: || show_userlist = !show_userlist) .ghost_btn [active: show_userlist] {
+                    Icon("users") .btn_icon
+                }
+            }
+        }
+        Col .divider
+
+        Scroll .scroll {
+            Col .container {
+                Col .editor_card {
+                    Text("NEW NOTE") .eyebrow
+                    Input(
+                        bind value: new_title,
+                        placeholder: "Note title...",
+                        on_submit: add_note,
+                    ) .title_input
+                    Input(
+                        bind value: new_body,
+                        placeholder: "Write a quick note, lineup reminder, or link... (Enter to save)",
+                        on_submit: add_note,
+                    ) .body_input
+                    Row .editor_actions {
+                        Text("Persists automatically to ~/.config/forma-tawks/notes.json") .hint
+                        Button("Save Note", on_press: add_note) .save_btn
+                    }
+                }
+
+                for note in notes {
+                    Col .note_card {
+                        Row .note_head {
+                            Text(note.title.clone()) .note_title
+                            Row .note_right {
+                                Text(note.updated.clone()) .note_meta
+                                Row(on_press: || {
+                                    let nid = note.id.clone();
+                                    notes.update(|list| {
+                                        list.retain(|x| x.id != nid);
+                                        crate::shell_data::save_notes(list);
+                                    });
+                                }) .del_btn {
+                                    Icon("trash-2") .del_icon
+                                }
+                            }
+                        }
+                        if !note.body.is_empty() {
+                            Text(note.body.clone()) .note_body
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .pane { w: fill; h: fill; bg: @tawks.bg; radius: (0, 8, 0, 0); overflow: clip }
+    .header { w: fill; h: 48; pad: (0, 16); align: center; justify: between }
+    .header_left { gap: 8; align: center }
+    .header_right { gap: 4; align: center }
+    .header_icon { w: 16; h: 16; color: @tawks.primary }
+    .title { size: 14; weight: 600; color: @tawks.fg }
+    .divider { w: fill; h: 1; bg: @tawks.border }
+    .ghost_btn {
+        w: 32; h: 32; radius: 6; align: center; justify: center; color: @tawks.muted
+        :hover { bg: @tawks.hover; color: @tawks.fg }
+        [active] { color: @tawks.primary }
+    }
+    .btn_icon { w: 16; h: 16 }
+
+    .scroll { w: fill; h: fill; pad: (20, 24); align: center }
+    .container { w: fill; gap: 14 }
+    .eyebrow { size: 10; weight: 700; tracking: 1.2; color: @tawks.primary }
+
+    .editor_card {
+        w: fill
+        pad: 16
+        gap: 10
+        radius: 12
+        bg: #ffffff08
+        border: 1 #ffffff16
+    }
+    .title_input {
+        w: fill; h: 36; pad: (0, 12); radius: 8
+        bg: #00000055; border: 1 #ffffff1a
+        size: 14; weight: 600; color: #ffffff
+    }
+    .body_input {
+        w: fill; h: 40; pad: (0, 12); radius: 8
+        bg: #00000055; border: 1 #ffffff1a
+        size: 13; color: #e4e4e7
+    }
+    .editor_actions { w: fill; align: center; justify: between }
+    .hint { size: 11; color: @tawks.dim }
+    .save_btn {
+        pad: (7, 14); radius: 8; bg: @tawks.primary; color: @tawks.primary_fg
+        size: 12; weight: 700
+        :hover { bg: #60ff42 }
+    }
+
+    .note_card {
+        w: fill; pad: 14; gap: 6; radius: 12
+        bg: #ffffff06; border: 1 #ffffff12
+    }
+    .note_head { w: fill; align: center; justify: between }
+    .note_title { size: 15; weight: 700; color: #fafafa }
+    .note_right { gap: 8; align: center }
+    .note_meta { size: 11; color: @tawks.dim }
+    .del_btn {
+        w: 26; h: 26; radius: 6; align: center; justify: center; color: @tawks.dim
+        :hover { bg: #ef444424; color: #fca5a5 }
+    }
+    .del_icon { w: 13; h: 13 }
+    .note_body { w: fill; size: 13; color: #d4d4d8 }
+}

@@ -16,7 +16,7 @@ use crate::bout::{Bout, Contestant, Input, Skill};
 
 pub const KEY: &str = "mugshot";
 pub const WITNESS_SECONDS: f32 = 5.0;
-pub const BUILD_SECONDS: f32 = 40.0;
+pub const BUILD_SECONDS: f32 = 47.0;
 pub const VOTE_SECONDS: f32 = 15.0;
 pub const REVEAL_SECONDS: f32 = 9.0;
 pub const TRAITS: usize = 4;

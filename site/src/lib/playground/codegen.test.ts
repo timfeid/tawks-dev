@@ -110,6 +110,21 @@ test('classes from older definitions are left out', async () => {
   assert.doesNotMatch(code, /class/);
 });
 
+test('a date uses its builder and leaves out what was not set', () => {
+  const page = (type: any) => ({
+    id: 'd', name: 'D', responses: {}, context: {}, actions: [], description: null, starting_server_action: null, multi_instance_per_user: false,
+    nodes: { main: { title: 'M', description: null, condition: 'Always', parent_id: null, visuals: [{ id: 'v', display: { Block: { content: [
+      { type: { Input: { id: 'played_on', input: { readonly: null, type, default_value: null, required: false, on_change_action: null } } } },
+    ] } } }] } },
+  });
+  const bounded = typescriptFor(page({ Date: { label: 'Played on', placeholder: null, min: 'today-30', max: 'today' } }) as any);
+  assert.match(bounded, /InputTypeBuilder\.date\('Played on', 'today-30', 'today'\)/);
+  const bare = typescriptFor(page({ Date: { label: 'Day', placeholder: null, min: null, max: null } }) as any);
+  assert.match(bare, /InputTypeBuilder\.date\('Day'\)/);
+  const hinted = typescriptFor(page({ Date: { label: 'Day', placeholder: 'Pick', min: null, max: null } }) as any);
+  assert.match(hinted, /InputTypeBuilder\.date\('Day', null, null, 'Pick'\)/);
+});
+
 test('dropdowns use their builders', () => {
   const page = (type: any) => ({
     id: 'd', name: 'D', responses: {}, context: {}, actions: [], description: null, starting_server_action: null, multi_instance_per_user: false,

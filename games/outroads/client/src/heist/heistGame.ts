@@ -6,12 +6,15 @@
 
 import * as THREE from 'three';
 import { Sound } from '../lib/audio';
+import { heistKeys } from '../lib/controls.svelte';
 import { Input, type Press } from '../lib/input';
 import type { DriveConnection } from '../lib/net.svelte';
 import { forwardSpeed, newCar, step, type CarState } from '../lib/physics';
 import { QUALITY, World, type Quality } from '../lib/world';
 import { animate, disposeWalker, makeWalker, type Walker } from './character';
 import { Effects } from './effects';
+import { Nav } from './nav';
+import { objective, type Objective, type Target } from './objective';
 import { stance, stepFoot, type FootState } from './foot';
 import { beamGeometry, beamMaterial, Glow, glowMaterial, glowTexture, Lights, torchGeometry } from './night';
 import { CLASS_LABEL, COLOURS, SHADE, type Class, type HeistEvent, type HeistPoses, type HeistView, type HeistWorld, type VehicleView } from './protocol';
@@ -23,9 +26,15 @@ import { applyDamage, disposeVehicle, makeVehicle, parkedFleet, SHAPES, type Veh
 const SEND_EVERY = 0.1;
 const BEHIND = 0.12;
 const NIGHT_HOUR = 23.6;
+// The gate stands in an empty container yard, so the watching camera circles high and wide, opening on the lit streets north-east of the port.
+const WATCH_RADIUS = 160;
+const WATCH_HEIGHT = 85;
+const WATCH_LOOK_BEYOND = 40;
+const WATCH_START_ANGLE = 2.2;
+const WATCH_ORBIT_SPEED = 0.03;
 
 type Dyn = { model: VehicleModel; beam: THREE.Mesh; spot: THREE.Mesh | null; track: Track; x: number; y: number; z: number; h: number; s: number; lights: boolean; siren: boolean; spotOn: boolean; kind: string };
-type Person = { walker: Walker; torch: THREE.Mesh; track: Track; x: number; y: number; z: number; h: number; s: number; crouch: boolean; flash: boolean; label: HTMLDivElement };
+type Person = { role: string; walker: Walker; torch: THREE.Mesh; track: Track; x: number; y: number; z: number; h: number; s: number; crouch: boolean; flash: boolean; label: HTMLDivElement };
 
 export type HeistHud = {
   mode: 'drive' | 'ride' | 'foot' | 'watch';
@@ -41,7 +50,14 @@ export type HeistHud = {
   x: number;
   z: number;
   h: number;
+  objective: Objective | null;
+  /** Meters to the route's end, along the route when there is one. */
+  distance: number | null;
 };
+
+const BEACON_COLOURS: Record<Target['kind'], number> = { area: 0xffb547, gate: 0xffb547, car: 0x3fd08f, call: 0x4d8dff, search: 0xff4a3d, waypoint: 0xc792ff };
+/** How close a lit parked car has to be before a matching one stands out. */
+const MATCH_GLOW = 8;
 
 export class HeistGame {
   readonly world: World;
@@ -52,7 +68,8 @@ export class HeistGame {
   readonly lights: Lights;
   glow: Glow | null = null;
   traffic: Traffic;
-  hud: HeistHud = { mode: 'watch', speed: 0, street: null, prompt: null, inspect: null, torch: false, lights: true, fps: 0, calls: 0, triangles: 0, x: 0, z: 0, h: 0 };
+  hud: HeistHud = { mode: 'watch', speed: 0, street: null, prompt: null, inspect: null, torch: false, lights: true, fps: 0, calls: 0, triangles: 0, x: 0, z: 0, h: 0, objective: null, distance: null };
+  readonly nav: Nav;
   onHud: (h: HeistHud) => void = () => {};
   onPress: (p: Press) => void = () => {};
   onNotice: (text: string) => void = () => {};
@@ -84,6 +101,10 @@ export class HeistGame {
   private alarms = new Map<number, number>();
   private porch: { x: number; z: number; until: number }[] = [];
   private porchMesh: THREE.InstancedMesh;
+  private matchMesh: THREE.InstancedMesh;
+  private beacon: THREE.Mesh;
+  private marker: HTMLDivElement;
+  private markerText: HTMLSpanElement;
   private beamMat = beamMaterial();
   private torchMat = beamMaterial();
   private sendClock = 0;
@@ -95,6 +116,7 @@ export class HeistGame {
   private frames = 0;
   private hudClock = 0;
   private camPos = new THREE.Vector3();
+  private watchClock = 0;
   private disposed = false;
   private resizeObserver: ResizeObserver;
   private dragging: { x: number; y: number } | null = null;
@@ -114,7 +136,7 @@ export class HeistGame {
       this.glow = new Glow(this.world.renderer, this.world.scene, this.world.camera);
       this.world.glow = this.glow;
     }
-    this.input = new Input(window);
+    this.input = new Input(window, heistKeys);
     this.effects = new Effects(this.world.scene);
     this.lights = new Lights(this.world.scene);
     this.traffic = new Traffic(this.world.scene, this.world.index, quality.antialias ? 10 : 5, (x, z) => this.world.groundAt(x, z));
@@ -124,6 +146,23 @@ export class HeistGame {
     this.porchMesh.count = 0;
     this.porchMesh.frustumCulled = false;
     this.world.scene.add(this.porchMesh);
+    this.matchMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 7).rotateX(-Math.PI / 2), glowMaterial(0x3fd08f, 0.9), 6);
+    this.matchMesh.count = 0;
+    this.matchMesh.frustumCulled = false;
+    this.world.scene.add(this.matchMesh);
+    this.beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 1, 160, 12, 1, true).translate(0, 80, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    );
+    this.beacon.visible = false;
+    this.world.scene.add(this.beacon);
+    this.marker = document.createElement('div');
+    this.marker.className = 'target-marker';
+    this.marker.innerHTML = '<i></i><span></span>';
+    this.markerText = this.marker.querySelector('span')!;
+    this.marker.style.display = 'none';
+    labels.appendChild(this.marker);
+    this.nav = new Nav((from, to) => conn.heistSend({ op: 'route', from, to }));
     conn.onHeistPoses = (p) => this.poses(p);
     conn.onHeistEvent = (e) => this.event(e);
     this.resizeObserver = new ResizeObserver(() => this.resize());
@@ -207,7 +246,7 @@ export class HeistGame {
   private syncPlace(view: HeistView) {
     const place = view.me?.place;
     const running = view.phase.phase === 'running';
-    if (!place || !running || view.me?.arrested) {
+    if (!place || !running || view.me?.arrested || !view.me?.role) {
       this.car = null;
       this.carId = null;
       this.foot = null;
@@ -346,7 +385,7 @@ export class HeistGame {
     label.textContent = name;
     label.style.setProperty('--car', role === 'cop' ? '#3a7bff' : '#ff9d2e');
     this.labels.appendChild(label);
-    return { walker, torch, track: new Track(), x: 0, y: 0, z: 0, h: 0, s: 0, crouch: false, flash: false, label };
+    return { role, walker, torch, track: new Track(), x: 0, y: 0, z: 0, h: 0, s: 0, crouch: false, flash: false, label };
   }
 
   private syncSpikes(view: HeistView) {
@@ -483,13 +522,20 @@ export class HeistGame {
           this.car.h = e.h;
           this.car.vx = 0;
           this.car.vz = 0;
-        } else if (e.vehicle === null && this.foot) {
+          this.car.y = this.world.groundAt(e.x, e.z);
+          this.car.vy = 0;
+          this.car.airborne = false;
+        } else if (e.vehicle === null && this.foot && (!e.user || e.user === this.myId())) {
           this.foot = { ...this.foot, x: e.x, z: e.z };
         }
         break;
+      case 'route':
+        this.nav.receive(e.target, e.points, e.complete);
+        break;
       case 'ended':
         if (e.outcome === 'delivered') {
-          const stolen = this.view?.vehicles.find((v) => v.kind === 'stolen');
+          const gate = this.view?.gate;
+          const stolen = this.view?.vehicles.filter((v) => v.kind === 'stolen').sort((a, b) => Math.hypot(a.x - (gate?.x ?? 0), a.z - (gate?.z ?? 0)) - Math.hypot(b.x - (gate?.x ?? 0), b.z - (gate?.z ?? 0)))[0];
           if (stolen) this.cinematic = { x: stolen.x, z: stolen.z, h: stolen.h, t: 0 };
         }
         break;
@@ -606,10 +652,11 @@ export class HeistGame {
       mods,
     });
     const now = performance.now() / 1000;
-    if ((result.impact > 3 || result.bumped) && now - this.impactAt > 0.4) {
+    // Only the speed of a hit counts: a car resting against another is touching it every frame.
+    if (result.impact > 3 && now - this.impactAt > 0.4) {
       this.impactAt = now;
       const fs = forwardSpeed(car);
-      this.conn.heistSend({ op: 'impact', vehicle: this.carId, x: 0, z: fs >= 0 ? 1 : -1, speed: Math.max(result.impact, result.bumped ? 5 : 0) });
+      this.conn.heistSend({ op: 'impact', vehicle: this.carId, x: 0, z: fs >= 0 ? 1 : -1, speed: result.impact });
     }
     const d = this.dyn.get(this.carId);
     if (d) {
@@ -633,9 +680,9 @@ export class HeistGame {
     const f = this.foot;
     if (!f) return;
     const i = this.input;
-    const forward = (i.held('KeyW', 'ArrowUp') || i.touch.gas ? 1 : 0) - (i.held('KeyS', 'ArrowDown') || i.touch.brake ? 1 : 0);
-    const right = (i.held('KeyD', 'ArrowRight') || i.touch.right ? 1 : 0) - (i.held('KeyA', 'ArrowLeft') || i.touch.left ? 1 : 0);
-    const input = { forward, right, run: i.held('ShiftLeft', 'ShiftRight'), crouch: i.held('ControlLeft', 'KeyZ', 'KeyC'), facing: this.camYaw };
+    const forward = (i.held('gas') || i.touch.gas ? 1 : 0) - (i.held('brake') || i.touch.brake ? 1 : 0);
+    const right = (i.held('right') || i.touch.right ? 1 : 0) - (i.held('left') || i.touch.left ? 1 : 0);
+    const input = { forward, right, run: i.held('run') || i.touch.run, crouch: i.held('crouch') || i.touch.crouch, facing: this.camYaw };
     const index = this.world.index;
     this.foot = stepFoot(f, input, dt, { walls: (x, z, r, visit) => index.walls(x, z, r, visit), ground: (x, z) => this.world.groundAt(x, z) });
     // The camera swings round behind a walker who has not dragged it lately.
@@ -727,8 +774,13 @@ export class HeistGame {
     }
     if (!target) {
       const g = this.view?.gate ?? { x: 0, z: 0 };
-      cam.position.lerp(new THREE.Vector3(g.x + 40, this.world.groundAt(g.x, g.z) + 50, g.z + 60), k);
-      cam.lookAt(g.x, 0, g.z);
+      const ground = this.world.groundAt(g.x, g.z);
+      this.watchClock += dt;
+      const a = WATCH_START_ANGLE + this.watchClock * WATCH_ORBIT_SPEED;
+      const cx = Math.cos(a);
+      const cz = Math.sin(a);
+      cam.position.lerp(new THREE.Vector3(g.x + cx * WATCH_RADIUS, ground + WATCH_HEIGHT, g.z + cz * WATCH_RADIUS), k);
+      cam.lookAt(g.x - cx * WATCH_LOOK_BEYOND, ground, g.z - cz * WATCH_LOOK_BEYOND);
       return;
     }
     const fx = Math.sin(target.h);
@@ -763,6 +815,7 @@ export class HeistGame {
     this.vehicleEffects(dt);
     this.porchLights(t);
     this.alarmFlashes(t);
+    this.matchGlow();
     const focus = this.car ?? this.foot ?? (this.carId !== null ? this.dyn.get(this.carId) : null) ?? { x: this.view?.gate.x ?? 0, z: this.view?.gate.z ?? 0 };
     this.traffic.update(dt, focus.x, focus.z);
     this.effects.update(dt);
@@ -770,6 +823,7 @@ export class HeistGame {
     const sources = [...this.dyn.entries()].filter(([, d]) => d.siren).map(([id, d]) => ({ id: `v${id}`, x: d.x, y: d.y, z: d.z, yelp: this.view?.pursuit === 'pursuit' }));
     for (const [id, d] of this.ai) if (d.siren) sources.push({ id, x: d.x, y: d.y, z: d.z, yelp: this.view?.pursuit === 'pursuit' });
     this.sirens.update(dt, { x: listener.x, y: listener.y, z: listener.z, h: this.car?.h ?? this.camYaw }, sources);
+    this.placeMarker(focus, t);
     this.world.render(dt, focus.x, focus.z);
     this.frames++;
     this.hudClock += dt;
@@ -778,7 +832,7 @@ export class HeistGame {
       const f = focus as { x: number; z: number; h?: number };
       this.hud = {
         mode: this.car ? 'drive' : this.foot ? 'foot' : this.carId !== null ? 'ride' : 'watch',
-        speed: this.car ? forwardSpeed(this.car) : (this.foot?.s ?? 0),
+        speed: this.car ? forwardSpeed(this.car) : this.foot ? this.foot.s : ((this.carId !== null ? this.dyn.get(this.carId)?.s : null) ?? 0),
         street: this.world.index.streetName(f.x, f.z, 30),
         prompt: this.interaction()?.label ?? null,
         inspect: this.inspect(),
@@ -790,7 +844,10 @@ export class HeistGame {
         x: f.x,
         z: f.z,
         h: this.car?.h ?? this.foot?.h ?? this.camYaw,
+        objective: null,
+        distance: null,
       };
+      this.steer(t);
       this.frames = 0;
       this.hudClock = 0;
       this.onHud(this.hud);
@@ -874,6 +931,93 @@ export class HeistGame {
     }
   }
 
+  /** Works out the objective and keeps the route to it fresh. */
+  private steer(t: number) {
+    const view = this.view;
+    const hud = this.hud;
+    if (!view) return;
+    hud.objective = objective(view, this.conn.heistWorld, { me: this.myId(), x: hud.x, z: hud.z, onFoot: !!this.foot, matchHere: hud.inspect?.matches === true });
+    this.nav.enabled = view.settings.route !== false;
+    this.nav.update(t, hud.x, hud.z, view.phase.phase === 'running' ? (hud.objective?.target ?? null) : null);
+    const goal = hud.objective?.target ?? null;
+    const ahead = this.nav.waypoint ? null : this.nav.ahead(hud.x, hud.z);
+    hud.distance = goal ? (ahead?.length ?? Math.hypot(goal.x - hud.x, goal.z - hud.z)) : null;
+  }
+
+  /** A beam over the target in the world, and a tag on screen that slides to the edge when it is out of view. */
+  private placeMarker(focus: { x: number; z: number }, t: number) {
+    const target = this.view?.phase.phase === 'running' ? this.nav.target : null;
+    const d = target ? Math.hypot(target.x - focus.x, target.z - focus.z) : 0;
+    if (!target || d < Math.max(30, target.r * 0.6)) {
+      this.beacon.visible = false;
+      this.marker.style.display = 'none';
+      return;
+    }
+    const ground = this.world.groundAt(target.x, target.z);
+    const colour = BEACON_COLOURS[target.kind];
+    this.beacon.visible = true;
+    this.beacon.position.set(target.x, ground, target.z);
+    const width = target.r > 60 ? 12 : 2.5;
+    this.beacon.scale.set(width, 1, width);
+    const mat = this.beacon.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(colour);
+    mat.opacity = 0.16 + 0.06 * Math.sin(t * 2.5);
+    const cam = this.world.camera;
+    // Projected from camera space, pulled inside the far plane, so a target
+    // kilometers away still lands where it lies instead of reading as behind.
+    const p = new THREE.Vector3(target.x, ground + 4, target.z).applyMatrix4(cam.matrixWorldInverse);
+    const behind = p.z > 0;
+    const depth = Math.abs(p.z);
+    const keep = cam.far * 0.8;
+    if (depth > keep) p.multiplyScalar(keep / depth);
+    if (behind) p.z = -Math.max(cam.near * 2, Math.abs(p.z));
+    const v = p.applyMatrix4(cam.projectionMatrix);
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    let nx = v.x;
+    let ny = behind ? -1 : v.y;
+    const inset = 0.86;
+    const on = !behind && Math.abs(nx) < inset && Math.abs(ny) < inset;
+    if (!on) {
+      const k = inset / Math.max(Math.abs(nx), Math.abs(ny), 1e-6);
+      nx *= k;
+      ny *= k;
+    }
+    const ahead = this.nav.ahead(focus.x, focus.z);
+    const dist = ahead?.length ?? d;
+    this.markerText.textContent = `${target.label} ${dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist / 10) * 10} m`}`;
+    this.marker.style.display = '';
+    this.marker.style.setProperty('--tag', `#${colour.toString(16).padStart(6, '0')}`);
+    this.marker.classList.toggle('edge', !on);
+    this.marker.style.setProperty('--turn', `${Math.atan2(nx, ny)}rad`);
+    const half = this.marker.offsetWidth / 2 + 6;
+    const px = Math.max(half, Math.min(w - half, ((nx + 1) / 2) * w));
+    const py = Math.max(24, Math.min(h - 24, ((1 - ny) / 2) * h));
+    this.marker.style.transform = `translate(${px}px, ${py}px) translate(-50%, -50%)`;
+  }
+
+  /** On foot with light to see by, a parked car that fits the order stands out. */
+  private matchGlow() {
+    const f = this.foot;
+    const c = this.view?.contract;
+    let n = 0;
+    if (f && c && this.view?.me?.role === 'thief' && !this.view.take) {
+      const dummy = new THREE.Object3D();
+      for (const p of this.parked) {
+        if (n >= this.matchMesh.instanceMatrix.count) break;
+        if (Math.hypot(p.x - f.x, p.z - f.z) > MATCH_GLOW) continue;
+        if (p.class !== c.class || SHADE[p.colour] !== c.shade) continue;
+        const lit = this.torchOn || this.world.lampDistance(p.x, p.z, 30) < 14;
+        if (!lit) continue;
+        dummy.position.set(p.x, this.world.groundAt(p.x, p.z) + 0.25, p.z);
+        dummy.updateMatrix();
+        this.matchMesh.setMatrixAt(n++, dummy.matrix);
+      }
+    }
+    this.matchMesh.count = n;
+    this.matchMesh.instanceMatrix.needsUpdate = true;
+  }
+
   private porchLights(t: number) {
     this.porch = this.porch.filter((p) => p.until > t);
     const dummy = new THREE.Object3D();
@@ -914,6 +1058,7 @@ export class HeistGame {
     window.removeEventListener('pointermove', this.pointerMove);
     window.removeEventListener('pointerup', this.pointerUp);
     for (const p of this.people.values()) p.label.remove();
+    this.marker.remove();
     this.traffic.dispose();
     this.sirens.dispose();
     this.input.dispose();

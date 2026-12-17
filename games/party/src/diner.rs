@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use crate::bout::{Bout, Contestant, Input};
 
 pub const KEY: &str = "diner";
-pub const ROUNDS: usize = 5;
+pub const ROUNDS: usize = 10;
 pub const CUTS: usize = 5;
-pub const COOK_SECONDS: f32 = 10.0;
+pub const COOK_SECONDS: f32 = 14.0;
 pub const REVEAL_SECONDS: f32 = 3.5;
 pub const START_CHIPS: u32 = 100;
 pub const MIN_BET: u32 = 10;
@@ -856,7 +856,7 @@ mod tests {
         let mut game = HighStakesDiner::new(&table(4, 0.6), 31);
         let mut events = Vec::new();
         let mut ticks = 0;
-        while game.placements().is_none() && ticks < 6000 {
+        while game.placements().is_none() && ticks < 16000 {
             let inputs: Vec<(u8, Input)> = (0..4u8)
                 .map(|s| {
                     if s == 3 && ticks > 200 {
@@ -929,7 +929,7 @@ mod tests {
             "a movement update between press and tick keeps the lock"
         );
         assert_eq!(host["bet"], 30);
-        for _ in 0..(60 * 90) {
+        for _ in 0..(60 * 240) {
             room.step();
             if matches!(room.phase, Phase::Results { .. }) {
                 break;
@@ -1013,7 +1013,7 @@ mod tests {
                 }
                 ticks += 1;
                 assert!(
-                    ticks < 6000,
+                    ticks < 16000,
                     "a bout of bots finishes inside the room's budget"
                 );
             }
@@ -1049,7 +1049,7 @@ mod tests {
         );
         assert!(accuracy[3] < 0.95, "the cues stay noisy: {accuracy:?}");
         let seconds = t.ticks as f32 / t.bouts as f32 * TICK_DT;
-        assert!((45.0..=90.0).contains(&seconds), "a bout runs {seconds}s");
+        assert!((45.0..=210.0).contains(&seconds), "a bout runs {seconds}s");
         assert_eq!(t.sat_out, 0, "bots always get a bet down");
     }
 

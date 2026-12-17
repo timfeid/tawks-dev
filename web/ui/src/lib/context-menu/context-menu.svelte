@@ -60,7 +60,7 @@
       aria-label="On"
     />{/if}
   {#if item.shortcut}
-    <span class="text-muted-foreground shrink-0 text-xs tracking-wide"
+    <span class="text-muted-foreground shrink-0 text-xs tracking-wide pointer-coarse:hidden"
       >{item.shortcut}</span
     >
   {/if}

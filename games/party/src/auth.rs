@@ -34,6 +34,12 @@ pub struct Claims {
     /// The game the lobby entry was for, so the room is set to it on arrival.
     #[serde(default)]
     pub game: Option<String>,
+    /// The room plays `game` and nothing else while this pass's lobby entry runs.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Granted library access (e.g. holds `site.tv` entitlement for Encore).
+    #[serde(default)]
+    pub library: bool,
 }
 
 pub fn sign(claims: &Claims, secret: &[u8]) -> String {
@@ -114,6 +120,8 @@ mod native_pass_tests {
             drives: vec![],
             owner: true,
             game: Some("city".into()),
+            pinned: false,
+            library: false,
         }
     }
     #[test]

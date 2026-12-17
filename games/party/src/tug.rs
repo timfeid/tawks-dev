@@ -16,7 +16,7 @@ pub const PIT_HALF: f32 = 2.4;
 pub const BRINK: f32 = 4.5;
 pub const DOCK_END: f32 = 11.0;
 pub const DOCK_HALF_Z: f32 = 3.5;
-pub const ROUND_SECONDS: f32 = 50.0;
+pub const ROUND_SECONDS: f32 = 180.0;
 /// Where the front pair of hands grips, and the gap back to the next pair.
 /// The grip is inside the brink by more than the pit, so hauling the knot all
 /// the way back leaves the other side standing over open water.

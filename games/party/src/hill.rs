@@ -14,7 +14,7 @@ const RADIUS: f32 = 20.0;
 const PEAK: f32 = 7.5;
 /// Standing inside this of the middle is holding the summit.
 const SUMMIT: f32 = 3.6;
-const LIMIT: f32 = 60.0;
+const LIMIT: f32 = 210.0;
 const WALK: f32 = 16.0;
 /// Nearly the full body speed trade keeps arrival time and slope grip in balance.
 const BODY_RUN_POWER: f32 = 0.95;

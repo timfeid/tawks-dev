@@ -1,6 +1,8 @@
 <script lang="ts">
   import RowScope from './row-scope.svelte';
+  import TableCards from './table-cards.svelte';
   import TableImage from './table-image.svelte';
+  import { rowLink } from './table-cards';
   import { getContext } from 'svelte';
   import { holdsInputs, rowKeys } from '../../utils';
   import { shown } from '../../member-names.svelte';
@@ -40,9 +42,12 @@
   let columnCount = $derived.by(() => headers.length || 1);
 </script>
 
-{#if 'Table' in display.type}
+{#if 'Table' in display.type && display.type.Table.cards}
   {@const table = display.type.Table}
-  <div class="@container w-full overflow-auto rounded-2xl border border-foreground/10">
+  <TableCards cards={table.cards!} {items} as={table.as} sectionKey={table.section_key} section={table.section} {inputs} {workflow} />
+{:else if 'Table' in display.type}
+  {@const table = display.type.Table}
+  <div class="@container w-full overflow-x-auto rounded-2xl border border-foreground/10">
     <table class="w-full text-left">
       <thead>
         <tr class="border-b border-foreground/10 bg-foreground/[0.03]">
@@ -76,6 +81,7 @@
           {:else}
             {@const state = look.stateOf(table.row_state, scope)}
             {@const accent = look.accentOf(table.row_accent, scope)}
+            {@const link = table.row_link ? rowLink(interpolate(scope, table.row_link)) : null}
             <tr
               data-workflow-row
               class={['border-b border-foreground/10 last:border-b-0', state !== 'Default' && look.rowState[state]]}
@@ -88,13 +94,29 @@
                   class={['px-3 py-2 text-sm [&_*]:[overflow-wrap:normal]', header?.numeric && 'whitespace-nowrap text-right tabular-nums', header?.wide_only && 'hidden @xl:table-cell']}
                   style:box-shadow={accent && index === 0 ? look.accentEdge(accent) : undefined}
                 >
-                  {#if header?.image}
-                    <div class={look.tableImageCell}>
-                      <TableImage template={header.image} inputs={scope} />
+                  {#snippet cell()}
+                    {#if header?.image}
+                      <div class={look.tableImageCell}>
+                        <TableImage template={header.image} inputs={scope} />
+                        <WorkflowDisplay from="table" inputs={scope} {workflow} display={displayItem} />
+                      </div>
+                    {:else}
                       <WorkflowDisplay from="table" inputs={scope} {workflow} display={displayItem} />
-                    </div>
+                    {/if}
+                  {/snippet}
+                  {#if link && index === 0}
+                    <a
+                      href={link.href}
+                      class={['block', look.tableRowLink]}
+                      data-row-link={link.external ? 'outside' : 'page'}
+                      target={link.external ? '_blank' : undefined}
+                      rel={link.external ? 'noopener noreferrer' : undefined}
+                      referrerpolicy={link.external ? 'no-referrer' : undefined}
+                    >
+                      {@render cell()}
+                    </a>
                   {:else}
-                    <WorkflowDisplay from="table" inputs={scope} {workflow} display={displayItem} />
+                    {@render cell()}
                   {/if}
                 </td>
               {/each}

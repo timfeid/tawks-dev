@@ -189,9 +189,10 @@ impl CityGame {
             return false;
         }
         let seat = a.seat;
+        let has_key = a.item == Some(ItemKind::MasterKey);
         let salt = self.check_seq;
         self.check_seq = self.check_seq.wrapping_add(1);
-        let hard = self.tuning.check_difficulty;
+        let hard = self.check_difficulty() * if has_key { 0.72 } else { 1. };
         let roll = |i: u32| self.chance(seat, 77, salt.wrapping_mul(31).wrapping_add(i));
         let pick = |i: u32, n: u8| ((roll(i) * f32::from(n)) as u8).min(n - 1);
         let mut c = Check {
@@ -228,7 +229,7 @@ impl CityGame {
                 c.deadline = self.time + 15.;
             }
             CheckKind::Dial => {
-                c.steps = self.tuning.dial_numbers;
+                c.steps = self.dial_numbers();
                 c.seq = (0..c.steps)
                     .map(|i| (roll(10 + u32::from(i)) * DIAL_TICKS) as u8)
                     .collect();
@@ -236,7 +237,7 @@ impl CityGame {
                 c.deadline = self.time + 45.;
             }
             CheckKind::Stuff => {
-                let fresh = distance(at, (BANK.0, BANK.1 - 1.4)) < 3.;
+                let fresh = self.map.reach(at, self.bank_spot(), 3.5);
                 c.steps = if fresh { 5 } else { 4 };
                 c.seq = (0..c.steps).map(|i| pick(20 + u32::from(i), 4)).collect();
                 c.deadline = self.time + f32::from(c.steps) * SHOW_SECONDS / hard + PRESS_SECONDS;
@@ -248,6 +249,9 @@ impl CityGame {
             CheckKind::Lockpick => {
                 c.target = -0.8 + roll(30) * 1.6;
                 c.width = 0.07 / hard;
+                if has_key {
+                    c.progress = 0.55;
+                }
                 c.deadline = self.time + 30.;
             }
             CheckKind::Steady => {
@@ -295,6 +299,8 @@ impl CityGame {
         };
         self.check_fails[c.kind as usize] += 1;
         self.actors[index].check_wait = wait;
+        let seat = self.actors[index].seat;
+        self.deeds(seat).fumbles += 1;
         if c.kind.noisy() {
             self.noise(c.at);
         }
@@ -310,6 +316,15 @@ impl CityGame {
         };
         self.check_passes[c.kind as usize] += 1;
         let seat = self.actors[index].seat;
+        if self.actors[index].item == Some(ItemKind::MasterKey)
+            && matches!(
+                c.kind,
+                CheckKind::Wires | CheckKind::Cameras | CheckKind::Dial | CheckKind::Lockpick
+            )
+        {
+            self.actors[index].item = None;
+            self.impact("master_key", c.at);
+        }
         self.impact("perfect", c.at);
         match c.kind {
             CheckKind::Wires => {
@@ -345,28 +360,34 @@ impl CityGame {
             CheckKind::Pressure => {
                 self.bag_scored(
                     Some(seat),
-                    ESCAPE,
+                    self.van(),
                     Side::Crew,
                     "Crew delivered the loot · next job in 8s",
                 );
+                self.deeds(seat).delivered += 1;
                 self.stamp("bag_delivered", Side::Crew);
             }
             CheckKind::Lockpick => {
+                let jail_exit = self.jail_exit();
                 for a in &mut self.actors {
-                    if a.jailed {
+                    if a.jailed && !a.locked {
                         a.jailed = false;
                         a.jail_left = 0.;
                         a.cuff = 0.;
-                        a.at = JAIL_EXIT;
-                        a.immune = 4.;
+                        a.at = jail_exit;
+                        a.immune = FRESH_OUT_SECONDS;
+                        a.ram_guard = FRESH_OUT_SECONDS;
                         a.path.clear();
                     }
                 }
+                self.jail_lock = JAIL_RELOCK_SECONDS;
+                self.deeds(seat).rescues += 1;
+                self.story("jailbreak", Some(seat));
                 self.stamp("rescued", Side::Crew);
             }
             CheckKind::Steady => {
                 let at = self.actors[index].at;
-                if let Some(pos) = self.items.decoys.iter().position(|d| reach(at, d.at, 2.6)) {
+                if let Some(pos) = self.items.decoys.iter().position(|d| self.map.reach(at, d.at, 2.6)) {
                     self.items.decoys.remove(pos);
                     self.stun_for(index, items::DUD_SECONDS);
                     self.impact("dud", at);
@@ -427,10 +448,20 @@ impl CityGame {
     /// Puts a seat in the cell, for scripted reviews.
     #[cfg(any(test, feature = "qa"))]
     pub fn qa_jail(&mut self, seat: u8) {
+        let cell = self.jail_cell();
         if let Some(a) = self.actors.iter_mut().find(|a| a.seat == seat) {
             a.jailed = true;
             a.jail_left = 600.;
-            a.at = JAIL_CELL;
+            a.at = cell;
+        }
+    }
+    /// Puts a seat in the cell under lockdown, where no teammate comes for
+    /// them and their post passes on, for scripted reviews.
+    #[cfg(any(test, feature = "qa"))]
+    pub fn qa_lockdown(&mut self, seat: u8) {
+        self.qa_jail(seat);
+        if let Some(a) = self.actors.iter_mut().find(|a| a.seat == seat) {
+            a.locked = true;
         }
     }
     /// Leaves a loose bag on the ground, for scripted reviews.
@@ -472,7 +503,7 @@ impl CityGame {
             return false;
         }
         let now = self.time;
-        let hard = self.tuning.check_difficulty;
+        let hard = self.check_difficulty();
         let Some(c) = self.actors[index].check.as_mut() else {
             return false;
         };
@@ -622,9 +653,12 @@ impl CityGame {
     /// bots' simulated attempts.
     pub(super) fn tick_checks(&mut self, dt: f32) {
         self.noises.retain(|(_, until)| *until > self.time);
-        self.cameras = (self.cameras - dt).max(0.);
-        self.power = (self.power - dt).max(0.);
-        let hard = self.tuning.check_difficulty;
+        // In the last call a cut line stays cut: the final push needs no holder.
+        if !self.last_call() {
+            self.cameras = (self.cameras - dt).max(0.);
+            self.power = (self.power - dt).max(0.);
+        }
+        let hard = self.check_difficulty();
         // Bots resolve their attempt after a while, at a tuned success rate.
         for index in 0..self.actors.len() {
             let now = self.time;
@@ -767,7 +801,7 @@ impl CityGame {
     }
     pub(super) fn check_view(&self, me: &Actor) -> Option<CheckView> {
         let c = me.check.as_ref()?;
-        let hard = self.tuning.check_difficulty;
+        let hard = self.check_difficulty();
         let mut v = CheckView {
             kind: Some(c.kind),
             step: c.step,

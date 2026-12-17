@@ -108,6 +108,29 @@
   }
 }
 
+/* A channel's accent takes the place of the primary colour inside the block
+   that wears it (see accent.ts, which sets the four variables). Someone who
+   asked their system for more contrast keeps the theme's own primary. The
+   opt-out is a plain media list because the production minifier rewrites
+   `not ((a) or (b))` into a query browsers reject. */
+.channel-accent {
+  --color-primary: var(--channel-accent-light);
+  --color-primary-foreground: var(--channel-accent-on-light);
+}
+
+.dark .channel-accent {
+  --color-primary: var(--channel-accent-dark);
+  --color-primary-foreground: var(--channel-accent-on-dark);
+}
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .channel-accent,
+  .dark .channel-accent {
+    --color-primary: inherit;
+    --color-primary-foreground: inherit;
+  }
+}
+
 @layer base {
   * {
     @apply border-border;

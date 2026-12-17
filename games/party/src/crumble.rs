@@ -17,7 +17,7 @@ pub const CRACK_SECONDS: f32 = 2.4;
 pub const DWELL_SECONDS: f32 = 0.35;
 /// A tile that has fallen leaves a hole for the rest of the round.
 pub const FALL_SECONDS: f32 = 0.45;
-pub const ROUND_SECONDS: f32 = 75.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 /// Once the floor stops shrinking on its own, tiles start going by themselves.
 const SPONTANEOUS_FROM: f32 = 25.0;
 
@@ -66,6 +66,7 @@ pub struct CrumbleRun {
     pub players: Vec<Faller>,
     pub tiles: Vec<Tile>,
     pub time: f32,
+    limit: f32,
     /// How many tiles out from the middle the floor runs. A bigger field gets
     /// more tiles rather than bigger ones, so each step still covers one.
     pub grid: i32,
@@ -122,6 +123,7 @@ impl CrumbleRun {
             players,
             tiles: floor_tiles(grid),
             time: 0.0,
+            limit: ROUND_SECONDS,
             grid,
             size,
             rng: StdRng::seed_from_u64(seed),
@@ -220,7 +222,7 @@ impl CrumbleRun {
             return;
         }
         let up = self.players.iter().filter(|p| p.up()).count();
-        if up > 1 && self.time < ROUND_SECONDS {
+        if up > 1 && self.time < self.limit {
             return;
         }
         let mut order: Vec<(f32, u8)> = self
@@ -257,10 +259,20 @@ impl Bout for CrumbleRun {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, ROUND_SECONDS);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
 
         let radius = self.radius();
@@ -456,7 +468,7 @@ impl Bout for CrumbleRun {
         json!({
             "game": "crumble",
             "time": round(self.time),
-            "limit": ROUND_SECONDS,
+            "limit": self.limit,
             "players": self.players.iter().map(|p| json!({
                 "seat": p.seat,
                 "x": round(p.run.x),

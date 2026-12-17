@@ -1,0 +1,2937 @@
+[
+  {
+    "champion_index": 0,
+    "champion": "cinderfox",
+    "champion_name": "Cinderfox",
+    "slot": 1,
+    "slug": "frostfire",
+    "product_id": "tawkathon-skin-cinderfox-frostfire",
+    "name": "Frostfire Cinderfox",
+    "tier": "signature",
+    "price": 4,
+    "icon": "snowflake",
+    "description": "Glacial blue-white flames dance off Cinderfox's tail, turning every ember volley into frostburn.",
+    "rig": [
+      "#4DBBFF",
+      "#12305A",
+      "#0C1829",
+      "#C2F2FF",
+      "#1B4A80",
+      "#E8F9FF"
+    ],
+    "fx": [
+      "#E3FAFF",
+      "#4AC6FF",
+      "#1557B0",
+      "#092147",
+      "#9BF2FF"
+    ],
+    "model_glb": "crownfall/skins/cinderfox_fox.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 0,
+    "champion": "cinderfox",
+    "champion_name": "Cinderfox",
+    "slot": 2,
+    "slug": "solar-empress",
+    "product_id": "tawkathon-skin-cinderfox-solar-empress",
+    "name": "Solar Sovereign Cinderfox",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige obsidian-and-gold raiment crowned in blinding solar flares and gilded firetrails.",
+    "rig": [
+      "#1B1622",
+      "#F7C443",
+      "#120E18",
+      "#FFE88A",
+      "#C98512",
+      "#FFF6D6"
+    ],
+    "fx": [
+      "#FFF9D4",
+      "#FFD24A",
+      "#C76B00",
+      "#3D1800",
+      "#FFF099"
+    ]
+  },
+  {
+    "champion_index": 1,
+    "champion": "shadepaw",
+    "champion_name": "Shadepaw",
+    "slot": 1,
+    "slug": "snowblind",
+    "product_id": "tawkathon-skin-shadepaw-snowblind",
+    "name": "Snowblind Shadepaw",
+    "tier": "signature",
+    "price": 4,
+    "icon": "snowflake",
+    "description": "Arctic stealth furs and razor-ice daggers built to vanish in alpine blizzards.",
+    "rig": [
+      "#D8E7F5",
+      "#24344D",
+      "#6BD8FF",
+      "#9BB9D9",
+      "#1B283C",
+      "#F0F8FF"
+    ],
+    "fx": [
+      "#E8FBFF",
+      "#6AD8FF",
+      "#235C99",
+      "#0D203B",
+      "#B8F2FF"
+    ],
+    "model_glb": "crownfall/skins/shadepaw_cat.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 1,
+    "champion": "shadepaw",
+    "champion_name": "Shadepaw",
+    "slot": 2,
+    "slug": "crimson-phantom",
+    "product_id": "tawkathon-skin-shadepaw-crimson-phantom",
+    "name": "Crimson Phantom Shadepaw",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "moon",
+    "description": "Prestige blood-moon lacquer and gilded crescent blades trailing scarlet shadow-smoke.",
+    "rig": [
+      "#230910",
+      "#8F1027",
+      "#FFD25A",
+      "#FF4265",
+      "#140409",
+      "#FFE5EA"
+    ],
+    "fx": [
+      "#FFD6DE",
+      "#FF2E54",
+      "#8F0924",
+      "#2B030C",
+      "#FFD166"
+    ]
+  },
+  {
+    "champion_index": 2,
+    "champion": "runebot",
+    "champion_name": "Runebot",
+    "slot": 1,
+    "slug": "bloodmoon",
+    "product_id": "tawkathon-skin-runewisp-bloodmoon",
+    "name": "Bloodmoon Runebot",
+    "tier": "signature",
+    "price": 4,
+    "icon": "moon",
+    "description": "Scarlet calligraphy seals and vermilion robes woven under a crimson eclipse.",
+    "rig": [
+      "#F7D9DC",
+      "#7A1024",
+      "#F2A83B",
+      "#FF5468",
+      "#2E0913",
+      "#FFF0F2"
+    ],
+    "fx": [
+      "#FFE0E3",
+      "#FF425E",
+      "#990F29",
+      "#33050F",
+      "#FFB84D"
+    ]
+  },
+  {
+    "champion_index": 2,
+    "champion": "runebot",
+    "champion_name": "Runebot",
+    "slot": 2,
+    "slug": "astral-archon",
+    "product_id": "tawkathon-skin-runewisp-astral-archon",
+    "name": "Astral Archon Runebot",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige starlight vestments inscribed with living golden constellations.",
+    "rig": [
+      "#E6E0FF",
+      "#161B4A",
+      "#FFE066",
+      "#8A7BFF",
+      "#0B0E2E",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF8D6",
+      "#9D8BFF",
+      "#3D29A6",
+      "#120B3B",
+      "#FFE478"
+    ]
+  },
+  {
+    "champion_index": 3,
+    "champion": "thornhide",
+    "champion_name": "Thornhide",
+    "slot": 1,
+    "slug": "sakura",
+    "product_id": "tawkathon-skin-thornhide-sakura",
+    "name": "Sakura Grove Thornhide",
+    "tier": "signature",
+    "price": 4,
+    "icon": "trees",
+    "description": "Springtime cherry-blossom bark and rose-petal thorns blooming across Thornhide's shell.",
+    "rig": [
+      "#E89DB4",
+      "#4D2C2B",
+      "#6B9E59",
+      "#FFDCE7",
+      "#F2B6C9",
+      "#FFF2F6"
+    ],
+    "fx": [
+      "#FFF0F5",
+      "#FF8FB8",
+      "#B83B6E",
+      "#451329",
+      "#A8E68C"
+    ],
+    "model_glb": "crownfall/skins/thornhide_golem.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 3,
+    "champion": "thornhide",
+    "champion_name": "Thornhide",
+    "slot": 2,
+    "slug": "obsidian-bastion",
+    "product_id": "tawkathon-skin-thornhide-obsidian-bastion",
+    "name": "Obsidian Bastion Thornhide",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "shield",
+    "description": "Prestige volcanic basalt armor veined with molten gold and incandescent magma plates.",
+    "rig": [
+      "#1D1B21",
+      "#2B252E",
+      "#FF8C1A",
+      "#FFD452",
+      "#121014",
+      "#FFE8B8"
+    ],
+    "fx": [
+      "#FFF0B8",
+      "#FF9A1F",
+      "#B53800",
+      "#380D00",
+      "#FFE169"
+    ]
+  },
+  {
+    "champion_index": 4,
+    "champion": "medidrone",
+    "champion_name": "Medidrone",
+    "slot": 1,
+    "slug": "aurora",
+    "product_id": "tawkathon-skin-misttail-aurora",
+    "name": "Aurora Veil Medidrone",
+    "tier": "signature",
+    "price": 4,
+    "icon": "sparkles",
+    "description": "Shimmering polar-light silk that leaves ribbon trails of northern emerald and violet.",
+    "rig": [
+      "#C8F5EA",
+      "#1D5E6B",
+      "#9A6BFF",
+      "#5CFFD0",
+      "#183354",
+      "#F0FFF9"
+    ],
+    "fx": [
+      "#DCFFF4",
+      "#47FFBE",
+      "#1B8F7A",
+      "#0A3634",
+      "#B388FF"
+    ],
+    "model_glb": "crownfall/skins/medidrone.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 4,
+    "champion": "medidrone",
+    "champion_name": "Medidrone",
+    "slot": 2,
+    "slug": "celestial-seraph",
+    "product_id": "tawkathon-skin-misttail-celestial-seraph",
+    "name": "Celestial Seraph Medidrone",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "star",
+    "description": "Prestige alabaster-and-gold medic vestments blessed with radiant starlit healing rings.",
+    "rig": [
+      "#FFF7E8",
+      "#D49B2A",
+      "#FFFFFF",
+      "#FFE885",
+      "#9E6D14",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFFFF",
+      "#FFE066",
+      "#C98510",
+      "#4A2C04",
+      "#FFF5BD"
+    ],
+    "model_glb": "crownfall/skins/medidrone.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 5,
+    "champion": "voltkit",
+    "champion_name": "Voltkit",
+    "slot": 1,
+    "slug": "neon-arcade",
+    "product_id": "tawkathon-skin-voltkit-neon-arcade",
+    "name": "Neon Pulse Voltkit",
+    "tier": "signature",
+    "price": 4,
+    "icon": "zap",
+    "description": "Hot-magenta cyber visors and synthwave charge coils cracking with arcade lightning.",
+    "rig": [
+      "#FF4DA6",
+      "#16112B",
+      "#0E0A1C",
+      "#38F2FF",
+      "#2A144D",
+      "#FFE8F5"
+    ],
+    "fx": [
+      "#FFE0F5",
+      "#FF42B3",
+      "#8A1278",
+      "#2B0630",
+      "#3BF5FF"
+    ],
+    "model_glb": "crownfall/skins/voltkit_squirrel.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 5,
+    "champion": "voltkit",
+    "champion_name": "Voltkit",
+    "slot": 2,
+    "slug": "overclock-prime",
+    "product_id": "tawkathon-skin-voltkit-overclock-prime",
+    "name": "Overclock Prime Voltkit",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "cpu",
+    "description": "Prestige titanium-white chassis channeling pure white-gold plasma arcs.",
+    "rig": [
+      "#EFF5FC",
+      "#1B2230",
+      "#0D111A",
+      "#FFD84D",
+      "#2E3A4F",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFCE0",
+      "#FFE052",
+      "#CC7A00",
+      "#3D2200",
+      "#73E8FF"
+    ]
+  },
+  {
+    "champion_index": 6,
+    "champion": "frosty",
+    "champion_name": "Frosty",
+    "slot": 1,
+    "slug": "magma-bore",
+    "product_id": "tawkathon-skin-frostmole-magma-bore",
+    "name": "Magma Bore Frosty",
+    "tier": "signature",
+    "price": 4,
+    "icon": "flame",
+    "description": "Forged geothermal drill claws and soot-black fur glowing with subterranean lava.",
+    "rig": [
+      "#382D2B",
+      "#B83014",
+      "#1F1412",
+      "#FF9A2E",
+      "#591A0D",
+      "#FFE4C4"
+    ],
+    "fx": [
+      "#FFE8B3",
+      "#FF6B1A",
+      "#A81D00",
+      "#3B0800",
+      "#FFD24D"
+    ],
+    "model_glb": "crownfall/skins/frosty.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 6,
+    "champion": "frosty",
+    "champion_name": "Frosty",
+    "slot": 2,
+    "slug": "diamond-glacier",
+    "product_id": "tawkathon-skin-frostmole-diamond-glacier",
+    "name": "Diamond Glacier Frosty",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige faceted crystal carapace refracting prism-blue glacial shocks.",
+    "rig": [
+      "#D9F6FF",
+      "#2A6B9E",
+      "#102C4A",
+      "#9BF4FF",
+      "#4EA8DE",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFFFF",
+      "#70E4FF",
+      "#1E6AB5",
+      "#09254A",
+      "#D6C4FF"
+    ],
+    "model_glb": "crownfall/skins/frosty.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 7,
+    "champion": "sunhound",
+    "champion_name": "Sunhound",
+    "slot": 1,
+    "slug": "eclipse",
+    "product_id": "tawkathon-skin-sunhound-eclipse",
+    "name": "Eclipse Fang Sunhound",
+    "tier": "signature",
+    "price": 4,
+    "icon": "moon",
+    "description": "Umbral indigo coat ringed by a blazing violet-gold corona on every pounce.",
+    "rig": [
+      "#2C224A",
+      "#151029",
+      "#FF8F33",
+      "#A46BFF",
+      "#1E1538",
+      "#F0E8FF"
+    ],
+    "fx": [
+      "#F5E6FF",
+      "#A366FF",
+      "#4E1FA6",
+      "#1A0940",
+      "#FFAE42"
+    ],
+    "model_glb": "crownfall/skins/sunhound_wolf.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 7,
+    "champion": "sunhound",
+    "champion_name": "Sunhound",
+    "slot": 2,
+    "slug": "valkyrie-gold",
+    "product_id": "tawkathon-skin-sunhound-valkyrie-gold",
+    "name": "Gilded Radiance Sunhound",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "trophy",
+    "description": "Prestige burnished-sunplate barding with blinding white-gold shockwaves.",
+    "rig": [
+      "#FFE08A",
+      "#FFF8E3",
+      "#C77710",
+      "#FFFFFF",
+      "#E09B1B",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFFFF",
+      "#FFD84D",
+      "#C46E00",
+      "#452200",
+      "#FFF3B0"
+    ]
+  },
+  {
+    "champion_index": 8,
+    "champion": "mechashark",
+    "champion_name": "Mechashark",
+    "slot": 1,
+    "slug": "coral-reef",
+    "product_id": "tawkathon-skin-tidemink-coral-reef",
+    "name": "Coral Reef Mechashark",
+    "tier": "signature",
+    "price": 4,
+    "icon": "waves",
+    "description": "Tropical reef-pink fins and turquoise seafoam trails bubbling with sunlit spray.",
+    "rig": [
+      "#FF7A6B",
+      "#1FA8A0",
+      "#10595C",
+      "#FFE07D",
+      "#D94F4A",
+      "#FFF0ED"
+    ],
+    "fx": [
+      "#FFEAE6",
+      "#FF7F6E",
+      "#1C9994",
+      "#0A3F42",
+      "#FFE680"
+    ],
+    "model_glb": "crownfall/skins/mechashark.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 8,
+    "champion": "mechashark",
+    "champion_name": "Mechashark",
+    "slot": 2,
+    "slug": "abyssal-pearl",
+    "product_id": "tawkathon-skin-tidemink-abyssal-pearl",
+    "name": "Abyssal Pearl Mechashark",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkle",
+    "description": "Prestige midnight-trench silk inlaid with iridescent mother-of-pearl and bioluminescent gold.",
+    "rig": [
+      "#162238",
+      "#E8F1FA",
+      "#0A1020",
+      "#5CF2E6",
+      "#1E3052",
+      "#F5FAFF"
+    ],
+    "fx": [
+      "#E3FFFC",
+      "#52F0E3",
+      "#1A4D8F",
+      "#081838",
+      "#FFE07D"
+    ],
+    "model_glb": "crownfall/skins/mechashark.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 9,
+    "champion": "inksplash",
+    "champion_name": "Inksplash",
+    "slot": 1,
+    "slug": "biolum",
+    "product_id": "tawkathon-skin-prismink-biolum",
+    "name": "Neon Chroma Inksplash",
+    "tier": "signature",
+    "price": 4,
+    "icon": "sparkles",
+    "description": "Deep-cavern glowing cyan inks pulsing with electric indigo pigment.",
+    "rig": [
+      "#2BE8D5",
+      "#1F1D45",
+      "#12102B",
+      "#A55CFF",
+      "#2B3B8C",
+      "#E0FFF9"
+    ],
+    "fx": [
+      "#DCFFF9",
+      "#2EF2DE",
+      "#4E29B8",
+      "#160B42",
+      "#B366FF"
+    ],
+    "model_glb": "crownfall/skins/inksplash.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 9,
+    "champion": "inksplash",
+    "champion_name": "Inksplash",
+    "slot": 2,
+    "slug": "gilded-truffle",
+    "product_id": "tawkathon-skin-prismink-gilded-truffle",
+    "name": "Royal Gilded Inksplash",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige velvety obsidian robes brushed with shimmering champagne-gold ink.",
+    "rig": [
+      "#2E2228",
+      "#4A2E2B",
+      "#1C1418",
+      "#FFD55C",
+      "#C7922E",
+      "#FFF4D9"
+    ],
+    "fx": [
+      "#FFF8DB",
+      "#FFD659",
+      "#9E6312",
+      "#381F05",
+      "#FFEA99"
+    ],
+    "model_glb": "crownfall/skins/inksplash.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 10,
+    "champion": "meatboy",
+    "champion_name": "Meatboy",
+    "slot": 1,
+    "slug": "cardinal-winter",
+    "product_id": "tawkathon-skin-flintfinch-cardinal-winter",
+    "name": "Winter Cardinal Meatboy",
+    "tier": "signature",
+    "price": 4,
+    "icon": "flame",
+    "description": "Crisp holly-scarlet plumage and snow-white chest feathers honed for frost-wind shots.",
+    "rig": [
+      "#D92929",
+      "#F2F5F7",
+      "#24191A",
+      "#FFD04D",
+      "#A31717",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFE6E6",
+      "#FF4242",
+      "#990F17",
+      "#360508",
+      "#FFF0B3"
+    ]
+  },
+  {
+    "champion_index": 10,
+    "champion": "meatboy",
+    "champion_name": "Meatboy",
+    "slot": 2,
+    "slug": "gilded-falcon",
+    "product_id": "tawkathon-skin-flintfinch-gilded-falcon",
+    "name": "Gilded Falcon Meatboy",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "award",
+    "description": "Prestige ivory-and-gold ceremonial pinion armor leaving blazing golden contrails.",
+    "rig": [
+      "#F7F0DE",
+      "#222530",
+      "#14161E",
+      "#FFCF40",
+      "#C9931E",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFCE0",
+      "#FFD447",
+      "#B8750A",
+      "#3D2403",
+      "#A6E3FF"
+    ]
+  },
+  {
+    "champion_index": 11,
+    "champion": "krakbeard",
+    "champion_name": "Krakbeard",
+    "slot": 1,
+    "slug": "deep-buccaneer",
+    "product_id": "tawkathon-skin-hookbill-deep-buccaneer",
+    "name": "Deep Buccaneer Krakbeard",
+    "tier": "signature",
+    "price": 4,
+    "icon": "compass",
+    "description": "Weathered brass diving coat and barnacle-teal sea-steel anchor chain.",
+    "model_glb": "crownfall/skins/hookbill_squid_pirate.glb",
+    "preserve_pbr": true,
+    "fx_theme": "deep-sea",
+    "rig": [
+      "#1D6B68",
+      "#4D2C1D",
+      "#1E1410",
+      "#E3A842",
+      "#8C331E",
+      "#F2E2CC"
+    ],
+    "fx": [
+      "#D9FFF8",
+      "#35C4B8",
+      "#145966",
+      "#07222B",
+      "#FFB94D"
+    ]
+  },
+  {
+    "champion_index": 11,
+    "champion": "krakbeard",
+    "champion_name": "Krakbeard",
+    "slot": 2,
+    "slug": "ghost-admiral",
+    "product_id": "tawkathon-skin-hookbill-ghost-admiral",
+    "name": "Spectral Admiral Krakbeard",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "ghost",
+    "description": "Prestige cursed-emerald ghost fleet coat wreathed in ectoplasmic mist.",
+    "rig": [
+      "#78FFD6",
+      "#102E30",
+      "#08191C",
+      "#D4FFF0",
+      "#194D4A",
+      "#E6FFF7"
+    ],
+    "fx": [
+      "#E3FFF5",
+      "#4DFFB8",
+      "#108C6A",
+      "#05332A",
+      "#9EFFDF"
+    ]
+  },
+  {
+    "champion_index": 12,
+    "champion": "nightfang",
+    "champion_name": "Nightfang",
+    "slot": 1,
+    "slug": "obsidian-shark",
+    "product_id": "tawkathon-skin-sleetjaw-obsidian-shark",
+    "name": "Obsidian Jaw Nightfang",
+    "tier": "signature",
+    "price": 4,
+    "icon": "sword",
+    "description": "Volcanic sharkskin and glowing ember teeth tearing straight through snowbanks.",
+    "rig": [
+      "#26242E",
+      "#4A1818",
+      "#141218",
+      "#FF7326",
+      "#1C1A22",
+      "#FFE0C7"
+    ],
+    "fx": [
+      "#FFE5C7",
+      "#FF6B26",
+      "#9E2208",
+      "#360A03",
+      "#FFD159"
+    ],
+    "model_glb": "crownfall/skins/nightfang.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 12,
+    "champion": "nightfang",
+    "champion_name": "Nightfang",
+    "slot": 2,
+    "slug": "frost-king",
+    "product_id": "tawkathon-skin-sleetjaw-frost-king",
+    "name": "Glacier Monarch Nightfang",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige royal sapphire frostplate crowned with translucent icicle horns.",
+    "rig": [
+      "#8AD8FF",
+      "#1B3B78",
+      "#0E1D42",
+      "#FFE066",
+      "#4298E8",
+      "#F0FAFF"
+    ],
+    "fx": [
+      "#EBF9FF",
+      "#5CC8FF",
+      "#1A52B8",
+      "#0A1E4D",
+      "#FFE680"
+    ],
+    "model_glb": "crownfall/skins/nightfang.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 13,
+    "champion": "foxbow",
+    "champion_name": "Foxbow",
+    "slot": 1,
+    "slug": "dawn-plume",
+    "product_id": "tawkathon-skin-duskquill-dawn-plume",
+    "name": "Dawnbreak Plume Foxbow",
+    "tier": "signature",
+    "price": 4,
+    "icon": "star",
+    "description": "Rose-gold sunrise feathers trading twilight gloom for radiant coral-amber quills.",
+    "rig": [
+      "#F5A38C",
+      "#5C2A4D",
+      "#30142A",
+      "#FFD66B",
+      "#C95D70",
+      "#FFF0EB"
+    ],
+    "fx": [
+      "#FFF0E6",
+      "#FF9370",
+      "#B83B5E",
+      "#421124",
+      "#FFE078"
+    ]
+  },
+  {
+    "champion_index": 13,
+    "champion": "foxbow",
+    "champion_name": "Foxbow",
+    "slot": 2,
+    "slug": "void-sovereign",
+    "product_id": "tawkathon-skin-duskquill-void-sovereign",
+    "name": "Void Sovereign Foxbow",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "moon",
+    "description": "Prestige abyssal violet-black feathers trimmed in luminous astral gold.",
+    "rig": [
+      "#19112B",
+      "#2E1954",
+      "#0D0817",
+      "#FFD452",
+      "#4B268C",
+      "#EFE6FF"
+    ],
+    "fx": [
+      "#F0E3FF",
+      "#A85CFF",
+      "#4D1799",
+      "#170538",
+      "#FFE066"
+    ]
+  },
+  {
+    "champion_index": 14,
+    "champion": "voltbun",
+    "champion_name": "Voltbun",
+    "slot": 1,
+    "slug": "frost-thistle",
+    "product_id": "tawkathon-skin-jolthare-frost-thistle",
+    "name": "Frost Thistle Voltbun",
+    "tier": "signature",
+    "price": 4,
+    "icon": "snowflake",
+    "description": "Crystalline silver-blue icicle quills over frosted pine-slate armor.",
+    "rig": [
+      "#6AA8D4",
+      "#E6F4FA",
+      "#1B334A",
+      "#A8F0FF",
+      "#3A6E9C",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#E8FBFF",
+      "#6BD8FF",
+      "#2364A8",
+      "#0B2447",
+      "#C2F5FF"
+    ],
+    "model_glb": "crownfall/skins/voltbun.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 14,
+    "champion": "voltbun",
+    "champion_name": "Voltbun",
+    "slot": 2,
+    "slug": "gilded-citadel",
+    "product_id": "tawkathon-skin-jolthare-gilded-citadel",
+    "name": "Gilded Citadel Voltbun",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "shield-check",
+    "description": "Prestige cathedral-bronze and ivory spikes etched with glowing amber wards.",
+    "rig": [
+      "#38312B",
+      "#F2E9D5",
+      "#1F1A17",
+      "#FFCC45",
+      "#B88428",
+      "#FFF9EB"
+    ],
+    "fx": [
+      "#FFF8DC",
+      "#FFD14D",
+      "#AD6810",
+      "#3D2204",
+      "#FFF0A6"
+    ],
+    "model_glb": "crownfall/skins/voltbun.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 15,
+    "champion": "flutterbell",
+    "champion_name": "Flutterbell",
+    "slot": 1,
+    "slug": "stained-glass",
+    "product_id": "tawkathon-skin-glimmerbell-stained-glass",
+    "name": "Cathedral Glass Flutterbell",
+    "tier": "signature",
+    "price": 4,
+    "icon": "palette",
+    "description": "Jewel-toned ruby and cobalt lantern panels casting prismatic chime ripples.",
+    "rig": [
+      "#4D8CFF",
+      "#8C1D59",
+      "#1C1438",
+      "#FFD84D",
+      "#2E54B8",
+      "#FFF2FA"
+    ],
+    "fx": [
+      "#FFF0FA",
+      "#66A6FF",
+      "#991F6B",
+      "#300A29",
+      "#FFE066"
+    ],
+    "model_glb": "crownfall/skins/flutterbell.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 15,
+    "champion": "flutterbell",
+    "champion_name": "Flutterbell",
+    "slot": 2,
+    "slug": "celestial-chime",
+    "product_id": "tawkathon-skin-glimmerbell-celestial-chime",
+    "name": "Celestial Chime Flutterbell",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "bell",
+    "description": "Prestige white-gold temple bells ringing with pure starlight harmonics.",
+    "rig": [
+      "#FFF5DB",
+      "#2B3D6B",
+      "#162040",
+      "#FFE27A",
+      "#D49B2A",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFFFF",
+      "#FFE270",
+      "#3D6AD6",
+      "#132459",
+      "#FFF6C4"
+    ],
+    "model_glb": "crownfall/skins/flutterbell.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 16,
+    "champion": "lavahound",
+    "champion_name": "Lavahound",
+    "slot": 1,
+    "slug": "cobalt-forge",
+    "product_id": "tawkathon-skin-cinderclaw-cobalt-forge",
+    "name": "Cobalt Forge Lavahound",
+    "tier": "signature",
+    "price": 4,
+    "icon": "flame",
+    "description": "Blue-flame blast-furnace gauntlets burning hotter than standard slag.",
+    "rig": [
+      "#1C2436",
+      "#1E66D4",
+      "#0D121F",
+      "#6BE8FF",
+      "#16438F",
+      "#E6F9FF"
+    ],
+    "fx": [
+      "#E3FAFF",
+      "#40C4FF",
+      "#1452C4",
+      "#071C4D",
+      "#9CF2FF"
+    ],
+    "model_glb": "crownfall/skins/lavahound.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 16,
+    "champion": "lavahound",
+    "champion_name": "Lavahound",
+    "slot": 2,
+    "slug": "emperor-magma",
+    "product_id": "tawkathon-skin-cinderclaw-emperor-magma",
+    "name": "Molten Sovereign Lavahound",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige black-diamond claws dripping liquid gold fire and crowned embers.",
+    "rig": [
+      "#121014",
+      "#B82914",
+      "#0A080C",
+      "#FFE059",
+      "#E68A1E",
+      "#FFF5D1"
+    ],
+    "fx": [
+      "#FFF9D6",
+      "#FFB833",
+      "#C42B08",
+      "#3D0A02",
+      "#FFE87A"
+    ],
+    "model_glb": "crownfall/skins/lavahound.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 17,
+    "champion": "morserbot",
+    "champion_name": "Morserbot",
+    "slot": 1,
+    "slug": "clockwork-brass",
+    "product_id": "tawkathon-skin-tinkertusk-clockwork-brass",
+    "name": "Clockwork Brass Morserbot",
+    "tier": "signature",
+    "price": 4,
+    "icon": "wrench",
+    "description": "Polished steam-brass gears, teal boiler gauges, and mahogany goggles.",
+    "rig": [
+      "#C98E3E",
+      "#215E61",
+      "#382214",
+      "#FFD56B",
+      "#5C351E",
+      "#FFF0D6"
+    ],
+    "fx": [
+      "#FFF5D9",
+      "#FFBF47",
+      "#1F8C8C",
+      "#0B3638",
+      "#75FFF0"
+    ],
+    "model_glb": "crownfall/skins/morserbot.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 17,
+    "champion": "morserbot",
+    "champion_name": "Morserbot",
+    "slot": 2,
+    "slug": "cyber-foundry",
+    "product_id": "tawkathon-skin-tinkertusk-cyber-foundry",
+    "name": "Arc Foundry Morserbot",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "cpu",
+    "description": "Prestige matte-chrome exoskeleton powered by glowing plasma-cyan capacitors.",
+    "rig": [
+      "#CBD6E2",
+      "#1D2638",
+      "#0F141F",
+      "#47F0FF",
+      "#3A4E6E",
+      "#F2F9FF"
+    ],
+    "fx": [
+      "#E3FCFF",
+      "#40ECFF",
+      "#1A60B8",
+      "#092147",
+      "#FFD659"
+    ],
+    "model_glb": "crownfall/skins/morserbot.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 18,
+    "champion": "miretoad",
+    "champion_name": "Miretoad",
+    "slot": 1,
+    "slug": "dart-frog",
+    "product_id": "tawkathon-skin-miretoad-dart-frog",
+    "name": "Poison Dart Miretoad",
+    "tier": "signature",
+    "price": 4,
+    "icon": "bug",
+    "description": "Vivid cobalt-and-gold rainforest warning markings dripping neon toxin.",
+    "rig": [
+      "#1D54E6",
+      "#111A3B",
+      "#080C1F",
+      "#FFE033",
+      "#26B5FF",
+      "#FFF6B8"
+    ],
+    "fx": [
+      "#E6FAFF",
+      "#33B8FF",
+      "#1642B8",
+      "#081647",
+      "#FFE64D"
+    ],
+    "model_glb": "crownfall/skins/miretoad_warrior.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 18,
+    "champion": "miretoad",
+    "champion_name": "Miretoad",
+    "slot": 2,
+    "slug": "jade-emperor",
+    "product_id": "tawkathon-skin-miretoad-jade-emperor",
+    "name": "Jade Lotus Miretoad",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige imperial translucent jade skin adorned with golden temple filigree.",
+    "rig": [
+      "#3EC78F",
+      "#F2F7F4",
+      "#124234",
+      "#FFD859",
+      "#1E8C62",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#E3FFF2",
+      "#4AF0A8",
+      "#148057",
+      "#063022",
+      "#FFE47A"
+    ]
+  },
+  {
+    "champion_index": 19,
+    "champion": "starjelly",
+    "champion_name": "Starjelly",
+    "slot": 1,
+    "slug": "nebula-rose",
+    "product_id": "tawkathon-skin-starweaver-nebula-rose",
+    "name": "Rose Nebula Starjelly",
+    "tier": "signature",
+    "price": 4,
+    "icon": "sparkle",
+    "description": "Magenta-and-peach cosmic dust swirling through deep twilight starfields.",
+    "rig": [
+      "#FF6B9E",
+      "#2B1642",
+      "#140A24",
+      "#FFC46B",
+      "#9E2B6B",
+      "#FFEBF2"
+    ],
+    "fx": [
+      "#FFE8F2",
+      "#FF6BA8",
+      "#8F1F6B",
+      "#2E0929",
+      "#FFD275"
+    ]
+  },
+  {
+    "champion_index": 19,
+    "champion": "starjelly",
+    "champion_name": "Starjelly",
+    "slot": 2,
+    "slug": "supernova-prime",
+    "product_id": "tawkathon-skin-starweaver-supernova-prime",
+    "name": "Supernova Prime Starjelly",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "star",
+    "description": "Prestige radiant alabaster cosmos pulsing with blinding cyan-gold starbirth.",
+    "rig": [
+      "#F5F7FF",
+      "#18234D",
+      "#0B1029",
+      "#FFE059",
+      "#3B62D4",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFFFF",
+      "#66D9FF",
+      "#2B4DC9",
+      "#0D1A52",
+      "#FFE670"
+    ]
+  },
+  {
+    "champion_index": 20,
+    "champion": "skygriff",
+    "champion_name": "Skygriff",
+    "slot": 1,
+    "slug": "storm-hawk",
+    "product_id": "tawkathon-skin-kestrel-storm-hawk",
+    "name": "Storm Squall Skygriff",
+    "tier": "signature",
+    "price": 4,
+    "icon": "cloud",
+    "description": "Thunderhead slate wings laced with crackling sea-green gale streaks.",
+    "rig": [
+      "#4B6278",
+      "#1A2B3C",
+      "#0E1824",
+      "#5CF2C4",
+      "#294661",
+      "#E6FFF7"
+    ],
+    "fx": [
+      "#E3FFF7",
+      "#4DF0BE",
+      "#1B7578",
+      "#0A2C33",
+      "#99D6FF"
+    ],
+    "model_glb": "crownfall/skins/skygriff.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 20,
+    "champion": "skygriff",
+    "champion_name": "Skygriff",
+    "slot": 2,
+    "slug": "phoenix-crested",
+    "product_id": "tawkathon-skin-kestrel-phoenix-crested",
+    "name": "Phoenix Crest Skygriff",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "flame",
+    "description": "Prestige incandescent vermilion-and-gold feathers trailing fiery comet arcs.",
+    "rig": [
+      "#FF5926",
+      "#2B1214",
+      "#17090A",
+      "#FFE052",
+      "#D4261A",
+      "#FFF2D6"
+    ],
+    "fx": [
+      "#FFF5D6",
+      "#FF8533",
+      "#C71F0E",
+      "#420804",
+      "#FFE66B"
+    ],
+    "model_glb": "crownfall/skins/skygriff.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 21,
+    "champion": "rexbone",
+    "champion_name": "Rexbone",
+    "slot": 1,
+    "slug": "glacial-ram",
+    "product_id": "tawkathon-skin-rumblehorn-glacial-ram",
+    "name": "Glacial Ram Rexbone",
+    "tier": "signature",
+    "price": 4,
+    "icon": "snowflake",
+    "description": "Permafrost hide and crystalline blue-silver horns that shatter frost on impact.",
+    "rig": [
+      "#6BAED6",
+      "#253D5C",
+      "#132033",
+      "#C7F4FF",
+      "#3B70A3",
+      "#F0FAFF"
+    ],
+    "fx": [
+      "#EBFBFF",
+      "#66D6FF",
+      "#1F62B0",
+      "#0A2247",
+      "#B8F2FF"
+    ],
+    "model_glb": "crownfall/skins/rexbone.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 21,
+    "champion": "rexbone",
+    "champion_name": "Rexbone",
+    "slot": 2,
+    "slug": "molten-titan",
+    "product_id": "tawkathon-skin-rumblehorn-molten-titan",
+    "name": "Obsidian Titan Rexbone",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "flame",
+    "description": "Prestige cracked volcanic-black hide lit from within by blazing golden-orange magma.",
+    "rig": [
+      "#1C191E",
+      "#381B14",
+      "#120C0D",
+      "#FFAA2B",
+      "#B83010",
+      "#FFE8C4"
+    ],
+    "fx": [
+      "#FFF0C7",
+      "#FF8C24",
+      "#B82508",
+      "#3B0902",
+      "#FFE059"
+    ],
+    "model_glb": "crownfall/skins/rexbone.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 22,
+    "champion": "toxipaw",
+    "champion_name": "Toxipaw",
+    "slot": 1,
+    "slug": "alchemist-mint",
+    "product_id": "tawkathon-skin-sootwhisker-alchemist-mint",
+    "name": "Plague Alchemist Toxipaw",
+    "tier": "signature",
+    "price": 4,
+    "icon": "atom",
+    "description": "Tarnished copper mask and glowing emerald-mint chemical smoke canisters.",
+    "rig": [
+      "#38544E",
+      "#1B2E2B",
+      "#52FFA8",
+      "#D99342",
+      "#142120",
+      "#E3FFF2"
+    ],
+    "fx": [
+      "#DCFFF0",
+      "#45FFA0",
+      "#168C5C",
+      "#073324",
+      "#FFCC59"
+    ]
+  },
+  {
+    "champion_index": 22,
+    "champion": "toxipaw",
+    "champion_name": "Toxipaw",
+    "slot": 2,
+    "slug": "royal-masquerade",
+    "product_id": "tawkathon-skin-sootwhisker-royal-masquerade",
+    "name": "Gilded Masquerade Toxipaw",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige velvet-plum opera cloak and golden filigree mask puffing glittering star-mist.",
+    "rig": [
+      "#421E5C",
+      "#1D0E2B",
+      "#FFE066",
+      "#FF6BD6",
+      "#2B1240",
+      "#FFF5FA"
+    ],
+    "fx": [
+      "#FFF0FA",
+      "#D666FF",
+      "#6B1FA6",
+      "#240840",
+      "#FFE478"
+    ]
+  },
+  {
+    "champion_index": 23,
+    "champion": "borealis",
+    "champion_name": "Borealis",
+    "slot": 1,
+    "slug": "solstice-gold",
+    "product_id": "tawkathon-skin-borealis-solstice-gold",
+    "name": "Solstice Stag Borealis",
+    "tier": "signature",
+    "price": 4,
+    "icon": "star",
+    "description": "Warm winter-hearth crimson and golden antlers radiating festive ember light.",
+    "rig": [
+      "#FFF0D4",
+      "#9E1F2E",
+      "#4D101B",
+      "#FFD447",
+      "#C7323E",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF7D9",
+      "#FFBD42",
+      "#B82330",
+      "#3D0A10",
+      "#FFE885"
+    ],
+    "model_glb": "crownfall/skins/borealis_elk.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 23,
+    "champion": "borealis",
+    "champion_name": "Borealis",
+    "slot": 2,
+    "slug": "void-aurora",
+    "product_id": "tawkathon-skin-borealis-void-aurora",
+    "name": "Midnight Aurora Borealis",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige obsidian-velvet stag crowned with electric ultraviolet and cyan northern lights.",
+    "rig": [
+      "#17132E",
+      "#281D5C",
+      "#0B091A",
+      "#4AF7FF",
+      "#6D3BE6",
+      "#E8FCFF"
+    ],
+    "fx": [
+      "#E3FCFF",
+      "#47F2FF",
+      "#5924C7",
+      "#180A42",
+      "#D67AFF"
+    ]
+  },
+  {
+    "champion_index": 24,
+    "champion": "shinkage",
+    "champion_name": "Shinkage",
+    "slot": 1,
+    "slug": "cyber-stalker",
+    "product_id": "tawkathon-skin-nightlynx-cyber-stalker",
+    "name": "Cyber Shinobi Shinkage",
+    "tier": "signature",
+    "price": 4,
+    "icon": "zap",
+    "description": "Carbon-black stealth suit lined with acid-lime laser optics and glowing shadow blades.",
+    "model_glb": "crownfall/skins/nightlynx_ninja.glb",
+    "preserve_pbr": true,
+    "rig": [
+      "#182026",
+      "#25333D",
+      "#78FF33",
+      "#38F2FF",
+      "#10161B",
+      "#E8FFD9"
+    ],
+    "fx": [
+      "#EBFFD9",
+      "#78FF33",
+      "#1F9E38",
+      "#0A3818",
+      "#45F2FF"
+    ]
+  },
+  {
+    "champion_index": 24,
+    "champion": "shinkage",
+    "champion_name": "Shinkage",
+    "slot": 2,
+    "slug": "white-tiger",
+    "product_id": "tawkathon-skin-nightlynx-white-tiger",
+    "name": "Ivory Shadow Shinkage",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige snow-white shinobi robes trimmed with shimmering rose-gold moonlight blades.",
+    "rig": [
+      "#F5F7FA",
+      "#2B2433",
+      "#FF9EC4",
+      "#FFD666",
+      "#1C1824",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF5FA",
+      "#FFB0D1",
+      "#9E3B75",
+      "#36102A",
+      "#FFE278"
+    ]
+  },
+  {
+    "champion_index": 25,
+    "champion": "anvilbear",
+    "champion_name": "Anvilbear",
+    "slot": 1,
+    "slug": "mecha-kodiak",
+    "product_id": "tawkathon-skin-ironpaw-mecha-kodiak",
+    "name": "Mecha Kodiak Anvilbear",
+    "tier": "signature",
+    "price": 4,
+    "icon": "bot",
+    "description": "Industrial safety-yellow and gunmetal hydraulic plate built for siege demolition.",
+    "rig": [
+      "#E6B82E",
+      "#2A313D",
+      "#151921",
+      "#47E3FF",
+      "#3C4657",
+      "#FFF8D9"
+    ],
+    "fx": [
+      "#FFF9DB",
+      "#FFD242",
+      "#B86E0E",
+      "#3B2204",
+      "#52E8FF"
+    ],
+    "model_glb": "crownfall/skins/anvilbear.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 25,
+    "champion": "anvilbear",
+    "champion_name": "Anvilbear",
+    "slot": 2,
+    "slug": "frostguard-paladin",
+    "product_id": "tawkathon-skin-ironpaw-frostguard-paladin",
+    "name": "Frostguard Paladin Anvilbear",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "shield",
+    "description": "Prestige polished platinum armor draped in royal cobalt tabards and holy ice sigils.",
+    "rig": [
+      "#E8F1FA",
+      "#1F4494",
+      "#10234D",
+      "#FFD659",
+      "#3B70D6",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#E8F7FF",
+      "#5CB8FF",
+      "#1C4DB8",
+      "#0A1B47",
+      "#FFE270"
+    ],
+    "model_glb": "crownfall/skins/anvilbear.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 26,
+    "champion": "rimebull",
+    "champion_name": "Rimebull",
+    "slot": 1,
+    "slug": "inferno-minotaur",
+    "product_id": "tawkathon-skin-rimebull-inferno-minotaur",
+    "name": "Forge Minotaur Rimebull",
+    "tier": "signature",
+    "price": 4,
+    "icon": "flame",
+    "description": "Charcoal-iron hide and glowing furnace horns that leave scorched hoofprints.",
+    "rig": [
+      "#2E2626",
+      "#9E2614",
+      "#171111",
+      "#FFA633",
+      "#4A1810",
+      "#FFE6CC"
+    ],
+    "fx": [
+      "#FFEED1",
+      "#FF7A26",
+      "#AD200A",
+      "#380803",
+      "#FFD859"
+    ],
+    "model_glb": "crownfall/skins/rimebull_minotaur.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 26,
+    "champion": "rimebull",
+    "champion_name": "Rimebull",
+    "slot": 2,
+    "slug": "emperor-jade",
+    "product_id": "tawkathon-skin-rimebull-emperor-jade",
+    "name": "Imperial Ox Rimebull",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "trophy",
+    "description": "Prestige ceremonial crimson-and-gold lacquer armor blessed with emerald horn runes.",
+    "rig": [
+      "#A81D2B",
+      "#1F5947",
+      "#140D12",
+      "#FFD647",
+      "#D92B3A",
+      "#FFF4D9"
+    ],
+    "fx": [
+      "#FFF6D6",
+      "#FFD447",
+      "#A81B2B",
+      "#38070E",
+      "#4DF0B8"
+    ]
+  },
+  {
+    "champion_index": 27,
+    "champion": "shellbash",
+    "champion_name": "Shellbash",
+    "slot": 1,
+    "slug": "desert-raider",
+    "product_id": "tawkathon-skin-gritfang-desert-raider",
+    "name": "Dune Raider Shellbash",
+    "tier": "signature",
+    "price": 4,
+    "icon": "compass",
+    "description": "Sun-bleached sandstone scarf, bronze knuckles, and whirling ochre dust-devils.",
+    "model_glb": "crownfall/skins/gritfang_turtle.glb",
+    "preserve_pbr": true,
+    "rig": [
+      "#D9A76A",
+      "#6E4223",
+      "#362012",
+      "#FFD059",
+      "#9E6334",
+      "#FFF0D9"
+    ],
+    "fx": [
+      "#FFF3D9",
+      "#FFB84D",
+      "#A85D1E",
+      "#3B1E08",
+      "#FFE285"
+    ]
+  },
+  {
+    "champion_index": 27,
+    "champion": "shellbash",
+    "champion_name": "Shellbash",
+    "slot": 2,
+    "slug": "bloodforged",
+    "product_id": "tawkathon-skin-gritfang-bloodforged",
+    "name": "Bloodforged Champ Shellbash",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "swords",
+    "description": "Prestige jet-black pit-fighter gauntlets blazing with crimson-gold champion chains.",
+    "rig": [
+      "#241C21",
+      "#8C1726",
+      "#120B0E",
+      "#FFD447",
+      "#520E19",
+      "#FFE6EA"
+    ],
+    "fx": [
+      "#FFE0E6",
+      "#FF3B52",
+      "#990F22",
+      "#33040B",
+      "#FFE066"
+    ]
+  },
+  {
+    "champion_index": 28,
+    "champion": "detecpanda",
+    "champion_name": "Detecpanda",
+    "slot": 1,
+    "slug": "lumberjack-yule",
+    "product_id": "tawkathon-skin-cragbeaver-lumberjack-yule",
+    "name": "Timber Baron Detecpanda",
+    "tier": "signature",
+    "price": 4,
+    "icon": "trees",
+    "description": "Buffalo-plaid crimson flannel, pine-green suspenders, and warm golden birch logs.",
+    "rig": [
+      "#8F5934",
+      "#B8222B",
+      "#1D472E",
+      "#FFD259",
+      "#6B3E20",
+      "#FFF0DC"
+    ],
+    "fx": [
+      "#FFF2D9",
+      "#FF9A3D",
+      "#8F3B12",
+      "#331405",
+      "#6EE68C"
+    ],
+    "model_glb": "crownfall/skins/detecpanda.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 28,
+    "champion": "detecpanda",
+    "champion_name": "Detecpanda",
+    "slot": 2,
+    "slug": "crystal-mason",
+    "product_id": "tawkathon-skin-cragbeaver-crystal-mason",
+    "name": "Crystal Architect Detecpanda",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "brick-wall",
+    "description": "Prestige amethyst-and-gold gemstone masonry summoning shimmering prism barricades.",
+    "rig": [
+      "#6A42B8",
+      "#E6DCFA",
+      "#26164D",
+      "#FFD859",
+      "#48268F",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#F3E8FF",
+      "#B070FF",
+      "#5422B8",
+      "#1B0942",
+      "#FFE270"
+    ],
+    "model_glb": "crownfall/skins/detecpanda.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 29,
+    "champion": "stormwitch",
+    "champion_name": "Stormwitch",
+    "slot": 1,
+    "slug": "blood-countess",
+    "product_id": "tawkathon-skin-vesperwing-blood-countess",
+    "name": "Crimson Nocturne Stormwitch",
+    "tier": "signature",
+    "price": 4,
+    "icon": "moon",
+    "description": "Burgundy velvet cape and silvered twilight wings trailing ruby sonar rings.",
+    "rig": [
+      "#381626",
+      "#8F1432",
+      "#170910",
+      "#E3E8F2",
+      "#5C0F24",
+      "#FFE6EE"
+    ],
+    "fx": [
+      "#FFE0EC",
+      "#FF386E",
+      "#8F0E38",
+      "#300516",
+      "#D9E8FF"
+    ],
+    "model_glb": "crownfall/skins/hexgnome.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 29,
+    "champion": "stormwitch",
+    "champion_name": "Stormwitch",
+    "slot": 2,
+    "slug": "seraph-dawn",
+    "product_id": "tawkathon-skin-vesperwing-seraph-dawn",
+    "name": "Dawn Seraph Stormwitch",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige pearlescent ivory wings veined with luminous sky-gold sunbeams.",
+    "rig": [
+      "#F5F2EB",
+      "#3A64AD",
+      "#1B2E59",
+      "#FFD852",
+      "#E6B840",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFCE3",
+      "#FFE066",
+      "#3875D6",
+      "#112859",
+      "#FFF4BD"
+    ],
+    "model_glb": "crownfall/skins/hexgnome.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 30,
+    "champion": "steampango",
+    "champion_name": "Steampango",
+    "slot": 1,
+    "slug": "copper-boiler",
+    "product_id": "tawkathon-skin-kettleshell-copper-boiler",
+    "name": "Copper Boiler Steampango",
+    "tier": "signature",
+    "price": 4,
+    "icon": "cooking-pot",
+    "description": "Riveted rose-copper kettle shell whistling with turquoise geothermal pressure jets.",
+    "rig": [
+      "#C76D42",
+      "#1E5E63",
+      "#2E1A12",
+      "#63F0E6",
+      "#8F4222",
+      "#FFE8D6"
+    ],
+    "fx": [
+      "#E3FFFC",
+      "#4DEBE0",
+      "#C45B29",
+      "#421B0A",
+      "#FFE078"
+    ],
+    "model_glb": "crownfall/skins/steampango.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 30,
+    "champion": "steampango",
+    "champion_name": "Steampango",
+    "slot": 2,
+    "slug": "porcelain-tea",
+    "product_id": "tawkathon-skin-kettleshell-porcelain-tea",
+    "name": "Imperial Porcelain Steampango",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "coffee",
+    "description": "Prestige cobalt-on-white dynasty teacup armor steaming with fragrant golden tea mist.",
+    "rig": [
+      "#F5F8FC",
+      "#1C4DA8",
+      "#0F2657",
+      "#FFD64F",
+      "#2D68D6",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFCE3",
+      "#FFE066",
+      "#2357BD",
+      "#0A1D4D",
+      "#B8E4FF"
+    ],
+    "model_glb": "crownfall/skins/steampango.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 31,
+    "champion": "knucklepaw",
+    "champion_name": "Knucklepaw",
+    "slot": 1,
+    "slug": "abyssal-angler",
+    "product_id": "tawkathon-skin-snapjaws-abyssal-angler",
+    "name": "Noir Boss Knucklepaw",
+    "tier": "signature",
+    "price": 4,
+    "icon": "waves",
+    "description": "Deep-sea midnight scales lit by an eerie cyan lure dangling over snapping jaws.",
+    "rig": [
+      "#142438",
+      "#0B1424",
+      "#3DF2FF",
+      "#96FF6B",
+      "#1E3A59",
+      "#E0FCFF"
+    ],
+    "fx": [
+      "#E0FCFF",
+      "#38EEFF",
+      "#12529E",
+      "#061B3B",
+      "#8CFF66"
+    ],
+    "model_glb": "crownfall/skins/snapjaws_raccoon.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 31,
+    "champion": "knucklepaw",
+    "champion_name": "Knucklepaw",
+    "slot": 2,
+    "slug": "gilded-sobek",
+    "product_id": "tawkathon-skin-snapjaws-gilded-sobek",
+    "name": "Gilded Champ Knucklepaw",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige temple-gold crocodile scales inlaid with lapis-lazuli jewel plates.",
+    "rig": [
+      "#D9A226",
+      "#1C3F8C",
+      "#0F1E47",
+      "#FFF099",
+      "#9E6B12",
+      "#FFF9DB"
+    ],
+    "fx": [
+      "#FFF8D6",
+      "#FFD447",
+      "#1F52B8",
+      "#0B1E4D",
+      "#FFE880"
+    ]
+  },
+  {
+    "champion_index": 32,
+    "champion": "buzzzbear",
+    "champion_name": "Buzzzbear",
+    "slot": 1,
+    "slug": "viking-mead",
+    "product_id": "tawkathon-skin-honeygrit-viking-mead",
+    "name": "Frosthearth Viking Buzzzbear",
+    "tier": "signature",
+    "price": 4,
+    "icon": "shield",
+    "description": "Braided crimson-and-iron war furs swinging an enchanted mead-amber maul.",
+    "rig": [
+      "#5C4332",
+      "#8F2222",
+      "#261A14",
+      "#FFB833",
+      "#707A85",
+      "#FFF0D9"
+    ],
+    "fx": [
+      "#FFF2D1",
+      "#FFAE33",
+      "#A32617",
+      "#380B07",
+      "#FFE075"
+    ],
+    "model_glb": "crownfall/skins/buzzzbear.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 32,
+    "champion": "buzzzbear",
+    "champion_name": "Buzzzbear",
+    "slot": 2,
+    "slug": "royal-jelly",
+    "product_id": "tawkathon-skin-honeygrit-royal-jelly",
+    "name": "Royal Nectar Buzzzbear",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige glistening amber-gold honeycomb armor radiating sweet crystalline shockwaves.",
+    "rig": [
+      "#FFBD2E",
+      "#2B1E12",
+      "#170F08",
+      "#FFF299",
+      "#E68A12",
+      "#FFFBE6"
+    ],
+    "fx": [
+      "#FFFBE0",
+      "#FFD43B",
+      "#C46E08",
+      "#422202",
+      "#FFF09E"
+    ],
+    "model_glb": "crownfall/skins/buzzzbear.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 33,
+    "champion": "cluckblade",
+    "champion_name": "Cluckblade",
+    "slot": 1,
+    "slug": "phoenix-quill",
+    "product_id": "tawkathon-skin-quillstride-phoenix-quill",
+    "name": "Ember Plume Cluckblade",
+    "tier": "signature",
+    "price": 4,
+    "icon": "flame",
+    "description": "Scorched crimson-orange needle spines trailing glowing sparks with every vault.",
+    "rig": [
+      "#D9441E",
+      "#2E1714",
+      "#170A0A",
+      "#FFD047",
+      "#9E2112",
+      "#FFEAD6"
+    ],
+    "fx": [
+      "#FFF0D6",
+      "#FF6E2E",
+      "#AD1F0D",
+      "#3B0803",
+      "#FFE066"
+    ],
+    "model_glb": "crownfall/skins/cluckblade.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 33,
+    "champion": "cluckblade",
+    "champion_name": "Cluckblade",
+    "slot": 2,
+    "slug": "prism-lancer",
+    "product_id": "tawkathon-skin-quillstride-prism-lancer",
+    "name": "Prism Lancer Cluckblade",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige chrome-white spines refracting razor-sharp rainbow-cyan light lances.",
+    "rig": [
+      "#EDF5FA",
+      "#2B264D",
+      "#15122B",
+      "#66F0FF",
+      "#B86BFF",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFFFF",
+      "#66F0FF",
+      "#7D38E6",
+      "#230E4D",
+      "#FF8AE2"
+    ],
+    "model_glb": "crownfall/skins/cluckblade.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 34,
+    "champion": "glassveil",
+    "champion_name": "Glassveil",
+    "slot": 1,
+    "slug": "prism-mirror",
+    "product_id": "tawkathon-skin-glassveil-prism-mirror",
+    "name": "Prism Shatter Glassveil",
+    "tier": "signature",
+    "price": 4,
+    "icon": "sparkle",
+    "description": "Iridescent stained-crystal robes fracturing every spell into diamond-pink shards.",
+    "rig": [
+      "#E6D6FF",
+      "#2B366B",
+      "#FF6BC4",
+      "#66F5FF",
+      "#6B45B8",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF0FA",
+      "#FF75CC",
+      "#3B66D6",
+      "#142052",
+      "#66F5FF"
+    ],
+    "model_glb": "crownfall/skins/glassveil_chameleon.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 34,
+    "champion": "glassveil",
+    "champion_name": "Glassveil",
+    "slot": 2,
+    "slug": "obsidian-mirror",
+    "product_id": "tawkathon-skin-glassveil-obsidian-mirror",
+    "name": "Smoked Obsidian Glassveil",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "eye",
+    "description": "Prestige liquid-mercury dark glass framed in brushed gold and hypnotic silver ripples.",
+    "rig": [
+      "#1B1E29",
+      "#353B4F",
+      "#0D0F17",
+      "#FFE066",
+      "#8FA2C7",
+      "#F0F5FF"
+    ],
+    "fx": [
+      "#F0F7FF",
+      "#9EB8E8",
+      "#35467A",
+      "#10162B",
+      "#FFE270"
+    ]
+  },
+  {
+    "champion_index": 35,
+    "champion": "micpigeon",
+    "champion_name": "Micpigeon",
+    "slot": 1,
+    "slug": "synthwave-jay",
+    "product_id": "tawkathon-skin-echojay-synthwave-jay",
+    "name": "Synthwave Jay Micpigeon",
+    "tier": "signature",
+    "price": 4,
+    "icon": "music",
+    "description": "Retrowave neon-teal and electric-pink wingbars blasting bass-heavy soundwaves.",
+    "rig": [
+      "#2EE8D6",
+      "#21123B",
+      "#FF38A8",
+      "#FFE04D",
+      "#150A26",
+      "#FFE8F5"
+    ],
+    "fx": [
+      "#FFE3F5",
+      "#FF42B3",
+      "#238F9E",
+      "#0C2E38",
+      "#4AF7E8"
+    ],
+    "model_glb": "crownfall/skins/micpigeon.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 35,
+    "champion": "micpigeon",
+    "champion_name": "Micpigeon",
+    "slot": 2,
+    "slug": "opera-maestro",
+    "product_id": "tawkathon-skin-echojay-opera-maestro",
+    "name": "Grand Maestro Micpigeon",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "audio-lines",
+    "description": "Prestige velvet-black concert tailcoat and golden baton conducting radiant gold crescendos.",
+    "rig": [
+      "#1A1821",
+      "#F5F2EB",
+      "#8F172B",
+      "#FFD64F",
+      "#2B2836",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF9DB",
+      "#FFD64F",
+      "#A61C32",
+      "#380812",
+      "#FFF0A6"
+    ],
+    "model_glb": "crownfall/skins/micpigeon.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 36,
+    "champion": "mantisnip",
+    "champion_name": "Mantisnip",
+    "slot": 1,
+    "slug": "cyber-viper",
+    "product_id": "tawkathon-skin-flickerfang-cyber-viper",
+    "name": "Neon Viper Mantisnip",
+    "tier": "signature",
+    "price": 4,
+    "icon": "zap",
+    "description": "Matte-black stealth scales wired with venomous lime-green holo-fangs.",
+    "rig": [
+      "#16211C",
+      "#243830",
+      "#5CFF47",
+      "#38F2FF",
+      "#0E1713",
+      "#E8FFE3"
+    ],
+    "fx": [
+      "#E6FFE0",
+      "#52FF3B",
+      "#169442",
+      "#073619",
+      "#4DF2FF"
+    ],
+    "model_glb": "crownfall/skins/mantisnip.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 36,
+    "champion": "mantisnip",
+    "champion_name": "Mantisnip",
+    "slot": 2,
+    "slug": "gilded-mamba",
+    "product_id": "tawkathon-skin-flickerfang-gilded-mamba",
+    "name": "Gilded Mamba Mantisnip",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "crown",
+    "description": "Prestige burnished-onyx serpent armor dripping molten-gold venom flashes.",
+    "rig": [
+      "#17151C",
+      "#332A18",
+      "#0B0A0F",
+      "#FFD84D",
+      "#B8861A",
+      "#FFF7D6"
+    ],
+    "fx": [
+      "#FFF9D6",
+      "#FFD447",
+      "#A8660C",
+      "#381F03",
+      "#FFF099"
+    ],
+    "model_glb": "crownfall/skins/mantisnip.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 37,
+    "champion": "bombabeetle",
+    "champion_name": "Bombabeetle",
+    "slot": 1,
+    "slug": "plague-cask",
+    "product_id": "tawkathon-skin-sootbarrel-plague-cask",
+    "name": "Alchemist Cask Bombabeetle",
+    "tier": "signature",
+    "price": 4,
+    "icon": "atom",
+    "description": "Bubbling emerald-acid oak barrel leaking glowing toxic fumes on every roll.",
+    "rig": [
+      "#3A4A36",
+      "#1D2B22",
+      "#6BFF47",
+      "#C79438",
+      "#223326",
+      "#EAFFE3"
+    ],
+    "fx": [
+      "#EAFFE0",
+      "#66FF42",
+      "#1B8F3A",
+      "#093317",
+      "#FFE059"
+    ],
+    "model_glb": "crownfall/skins/bombabeetle.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 37,
+    "champion": "bombabeetle",
+    "champion_name": "Bombabeetle",
+    "slot": 2,
+    "slug": "firework-festival",
+    "product_id": "tawkathon-skin-sootbarrel-firework-festival",
+    "name": "Festival Mortar Bombabeetle",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "party-popper",
+    "description": "Prestige vermilion-and-gold lacquer celebration keg launching dazzling gold chrysanthemums.",
+    "rig": [
+      "#B81D2B",
+      "#1F1A2B",
+      "#FFD647",
+      "#FF66B3",
+      "#8C1220",
+      "#FFF4D9"
+    ],
+    "fx": [
+      "#FFF8DB",
+      "#FFD647",
+      "#C41F3B",
+      "#420814",
+      "#66E8FF"
+    ],
+    "model_glb": "crownfall/skins/bombabeetle.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 38,
+    "champion": "whipviper",
+    "champion_name": "Whipviper",
+    "slot": 1,
+    "slug": "jade-silk",
+    "product_id": "tawkathon-skin-gossamer-jade-silk",
+    "name": "Jade Weaver Whipviper",
+    "tier": "signature",
+    "price": 4,
+    "icon": "layers",
+    "description": "Celadon imperial silk and bamboo-green web threads shimmering with morning dew.",
+    "rig": [
+      "#66D4A6",
+      "#1E4D42",
+      "#102B26",
+      "#FFE078",
+      "#2B8C6E",
+      "#EBFFF6"
+    ],
+    "fx": [
+      "#E6FFF4",
+      "#5CE8AE",
+      "#1B8A68",
+      "#093328",
+      "#FFE680"
+    ],
+    "model_glb": "crownfall/skins/whipviper.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 38,
+    "champion": "whipviper",
+    "champion_name": "Whipviper",
+    "slot": 2,
+    "slug": "starlight-lace",
+    "product_id": "tawkathon-skin-gossamer-starlight-lace",
+    "name": "Starlight Lace Whipviper",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige midnight-indigo gossamer spun from silver moonbeams and violet starlight.",
+    "rig": [
+      "#E6E3FF",
+      "#1D1B47",
+      "#0D0B26",
+      "#9E85FF",
+      "#38328C",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#F3F0FF",
+      "#A894FF",
+      "#3F2EB8",
+      "#140D47",
+      "#FFE680"
+    ],
+    "model_glb": "crownfall/skins/whipviper.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 39,
+    "champion": "loommoth",
+    "champion_name": "Loommoth",
+    "slot": 1,
+    "slug": "solar-monarch",
+    "product_id": "tawkathon-skin-loommoth-solar-monarch",
+    "name": "Solar Monarch Loommoth",
+    "tier": "signature",
+    "price": 4,
+    "icon": "star",
+    "description": "Stained-amber monarch wings radiating warm tangerine sunlight and honey pollen.",
+    "rig": [
+      "#FF9A2E",
+      "#2B1810",
+      "#170C08",
+      "#FFE266",
+      "#C94E14",
+      "#FFF5D9"
+    ],
+    "fx": [
+      "#FFF7D6",
+      "#FFA838",
+      "#BD3E0D",
+      "#401204",
+      "#FFE87A"
+    ],
+    "model_glb": "crownfall/skins/loommoth_luna.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 39,
+    "champion": "loommoth",
+    "champion_name": "Loommoth",
+    "slot": 2,
+    "slug": "lunar-luna",
+    "product_id": "tawkathon-skin-loommoth-lunar-luna",
+    "name": "Celestial Luna Loommoth",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "moon",
+    "description": "Prestige pale seafoam-and-silver luna moth wings dusted with glowing pearl moonfire.",
+    "rig": [
+      "#C7FFE8",
+      "#24475E",
+      "#122638",
+      "#E3F6FF",
+      "#47B8A8",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#EBFFF8",
+      "#75FFD1",
+      "#267A9E",
+      "#0C2B3D",
+      "#FFF2B3"
+    ]
+  },
+  {
+    "champion_index": 40,
+    "champion": "clockowl",
+    "champion_name": "Clockowl",
+    "slot": 1,
+    "slug": "grandfather-oak",
+    "product_id": "tawkathon-skin-clockowl-grandfather-oak",
+    "name": "Grandfather Oak Clockowl",
+    "tier": "signature",
+    "price": 4,
+    "icon": "clock",
+    "description": "Carved walnut plumage, antique ivory clockface, and gleaming brass pendulum arcs.",
+    "rig": [
+      "#7A4E2B",
+      "#F2E6CC",
+      "#2E1C10",
+      "#E8B442",
+      "#4F3119",
+      "#FFF8E8"
+    ],
+    "fx": [
+      "#FFF8E0",
+      "#F0BE4A",
+      "#8F521B",
+      "#331B08",
+      "#8CE8FF"
+    ],
+    "model_glb": "crownfall/skins/clockowl_watcher.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 40,
+    "champion": "clockowl",
+    "champion_name": "Clockowl",
+    "slot": 2,
+    "slug": "chrono-astral",
+    "product_id": "tawkathon-skin-clockowl-chrono-astral",
+    "name": "Astral Horologe Clockowl",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "alarm-clock",
+    "description": "Prestige sapphire-and-gold celestial astrolabe rings bending cobalt timefields.",
+    "rig": [
+      "#1F3570",
+      "#F5F7FF",
+      "#0E193B",
+      "#FFD647",
+      "#365CC2",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#E8F4FF",
+      "#59A8FF",
+      "#1D44B8",
+      "#0A1747",
+      "#FFE270"
+    ]
+  },
+  {
+    "champion_index": 41,
+    "champion": "chompjet",
+    "champion_name": "Chompjet",
+    "slot": 1,
+    "slug": "tidepool-neon",
+    "product_id": "tawkathon-skin-spitjet-tidepool-neon",
+    "name": "Tidepool Neon Chompjet",
+    "tier": "signature",
+    "price": 4,
+    "icon": "waves",
+    "description": "Electric coral-orange and lagoon-cyan reef markings blasting pressurized seafoam.",
+    "rig": [
+      "#FF6B3D",
+      "#125E70",
+      "#09303B",
+      "#4DF2FF",
+      "#C93E1E",
+      "#FFF0E8"
+    ],
+    "fx": [
+      "#E3FCFF",
+      "#42EDFF",
+      "#167A9E",
+      "#072B3B",
+      "#FF8559"
+    ]
+  },
+  {
+    "champion_index": 41,
+    "champion": "chompjet",
+    "champion_name": "Chompjet",
+    "slot": 2,
+    "slug": "hydro-jet-prime",
+    "product_id": "tawkathon-skin-spitjet-hydro-jet-prime",
+    "name": "Supersonic Jet Chompjet",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "plane",
+    "description": "Prestige pearl-white aerodynamic fuselage with cobalt-gold afterburner water streams.",
+    "rig": [
+      "#F0F5FA",
+      "#1B3B78",
+      "#0E1F42",
+      "#FFD64F",
+      "#2E62C4",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#E8F7FF",
+      "#52C4FF",
+      "#1B52BD",
+      "#091C4A",
+      "#FFE475"
+    ]
+  },
+  {
+    "champion_index": 42,
+    "champion": "pengupop",
+    "champion_name": "Pengupop",
+    "slot": 1,
+    "slug": "gold-nugget",
+    "product_id": "tawkathon-skin-pebblepop-gold-nugget",
+    "name": "Gold Rush Pengupop",
+    "tier": "signature",
+    "price": 4,
+    "icon": "hand-coins",
+    "description": "Pyrite-studded prospector boulders bursting into sparkling golden dust clouds.",
+    "rig": [
+      "#D9A434",
+      "#5C3C24",
+      "#2E1E12",
+      "#FFF08A",
+      "#9E6E1E",
+      "#FFF8DB"
+    ],
+    "fx": [
+      "#FFF9DB",
+      "#FFD647",
+      "#A86910",
+      "#3B2204",
+      "#FFF2A6"
+    ],
+    "model_glb": "crownfall/skins/pebblepop_penguin.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 42,
+    "champion": "pengupop",
+    "champion_name": "Pengupop",
+    "slot": 2,
+    "slug": "geode-amethyst",
+    "product_id": "tawkathon-skin-pebblepop-geode-amethyst",
+    "name": "Crystal Geode Pengupop",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkle",
+    "description": "Prestige split basalt shell exposing dazzling glowing violet-and-cyan amethyst cores.",
+    "rig": [
+      "#383347",
+      "#8C47E6",
+      "#1C1826",
+      "#66F5FF",
+      "#5926A8",
+      "#F3E8FF"
+    ],
+    "fx": [
+      "#F5EAFF",
+      "#B066FF",
+      "#541EB8",
+      "#1A0842",
+      "#66F5FF"
+    ]
+  },
+  {
+    "champion_index": 43,
+    "champion": "crabulb",
+    "champion_name": "Crabulb",
+    "slot": 1,
+    "slug": "railgun-cobalt",
+    "product_id": "tawkathon-skin-snapclaw-railgun-cobalt",
+    "name": "Railgun Shrimp Crabulb",
+    "tier": "signature",
+    "price": 4,
+    "icon": "crosshair",
+    "description": "Tactical gunmetal shell fitted with a glowing electric-blue magnetic rail claw.",
+    "rig": [
+      "#3B4B61",
+      "#1B2433",
+      "#0E141F",
+      "#45EEFF",
+      "#28384F",
+      "#E6FCFF"
+    ],
+    "fx": [
+      "#E3FCFF",
+      "#40EEFF",
+      "#1A5EC4",
+      "#081E47",
+      "#FF9E47"
+    ]
+  },
+  {
+    "champion_index": 43,
+    "champion": "crabulb",
+    "champion_name": "Crabulb",
+    "slot": 2,
+    "slug": "crimson-shogun",
+    "product_id": "tawkathon-skin-snapclaw-crimson-shogun",
+    "name": "Crimson Shogun Crabulb",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "swords",
+    "description": "Prestige lacquered samurai-red carapace edged in gleaming katana gold.",
+    "rig": [
+      "#B81E2B",
+      "#1A161F",
+      "#0D0B12",
+      "#FFD84D",
+      "#85121E",
+      "#FFF2E6"
+    ],
+    "fx": [
+      "#FFF0D9",
+      "#FF5242",
+      "#9E1220",
+      "#38050B",
+      "#FFE266"
+    ]
+  },
+  {
+    "champion_index": 44,
+    "champion": "triggerfin",
+    "champion_name": "Triggerfin",
+    "slot": 1,
+    "slug": "fugu-lantern",
+    "product_id": "tawkathon-skin-puffguard-fugu-lantern",
+    "name": "Lantern Fugu Triggerfin",
+    "tier": "signature",
+    "price": 4,
+    "icon": "lightbulb",
+    "description": "Warm paper-lantern tangerine and cream stripes glowing softly on every swell.",
+    "rig": [
+      "#FF8C42",
+      "#FFF2D9",
+      "#8C2B1B",
+      "#FFE066",
+      "#D44D24",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF5D9",
+      "#FFA647",
+      "#B83B17",
+      "#3D1206",
+      "#FFE880"
+    ],
+    "model_glb": "crownfall/skins/puffguard_fishie.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 44,
+    "champion": "triggerfin",
+    "champion_name": "Triggerfin",
+    "slot": 2,
+    "slug": "spiked-mine",
+    "product_id": "tawkathon-skin-puffguard-spiked-mine",
+    "name": "Abyssal Mine Triggerfin",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "shield",
+    "description": "Prestige riveted sea-iron hull with glowing turquoise sonar spikes.",
+    "rig": [
+      "#2A3542",
+      "#17202B",
+      "#0C121A",
+      "#4AF7E0",
+      "#3F5166",
+      "#E3FFFC"
+    ],
+    "fx": [
+      "#E0FFFC",
+      "#45F5DE",
+      "#18708C",
+      "#082836",
+      "#FF784D"
+    ]
+  },
+  {
+    "champion_index": 45,
+    "champion": "scrapclaw",
+    "champion_name": "Scrapclaw",
+    "slot": 1,
+    "slug": "coral-fortress",
+    "product_id": "tawkathon-skin-bunkercrab-coral-fortress",
+    "name": "Junkyard Colossus Scrapclaw",
+    "tier": "signature",
+    "price": 4,
+    "icon": "house",
+    "description": "Salvaged dumpster steel, coiled hydraulic cables, a shoulder mortar, and an arcade crane claw.",
+    "model_glb": "crownfall/skins/scrapclaw_golem.glb",
+    "preserve_pbr": true,
+    "rig": [
+      "#8CA0B8",
+      "#2D5E82",
+      "#1E2936",
+      "#F0B232",
+      "#D94336",
+      "#52D9FF"
+    ],
+    "fx": [
+      "#FFF3CC",
+      "#FFA833",
+      "#C95C18",
+      "#2E1B10",
+      "#47D4FF"
+    ]
+  },
+  {
+    "champion_index": 45,
+    "champion": "scrapclaw",
+    "champion_name": "Scrapclaw",
+    "slot": 2,
+    "slug": "dreadnought-gold",
+    "product_id": "tawkathon-skin-bunkercrab-dreadnought-gold",
+    "name": "Gilded Dreadnought Scrapclaw",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "building-2",
+    "description": "Prestige armored obsidian-and-brass juggernaut firing molten-gold scrap broadsides.",
+    "rig": [
+      "#21252E",
+      "#383F4D",
+      "#10131A",
+      "#FFD647",
+      "#B88420",
+      "#FFF7D9"
+    ],
+    "fx": [
+      "#FFF8D6",
+      "#FFCC42",
+      "#AD5D0E",
+      "#3B1C04",
+      "#66E3FF"
+    ]
+  },
+  {
+    "champion_index": 46,
+    "champion": "tuskram",
+    "champion_name": "Tuskram",
+    "slot": 1,
+    "slug": "corsair-tusk",
+    "product_id": "tawkathon-skin-tuskram-corsair-tusk",
+    "name": "Frost Corsair Tuskram",
+    "tier": "signature",
+    "price": 4,
+    "icon": "flag",
+    "description": "Sea-captain crimson greatcoat, brass shoulder cannons, and scrimshaw ivory tusks.",
+    "rig": [
+      "#4F5D6B",
+      "#9E1F2E",
+      "#1F191C",
+      "#F5E9CE",
+      "#2A333D",
+      "#FFF6E6"
+    ],
+    "fx": [
+      "#FFF0E6",
+      "#FF5E52",
+      "#991A2B",
+      "#36070E",
+      "#FFE070"
+    ],
+    "model_glb": "crownfall/skins/tuskram_mammoth.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 46,
+    "champion": "tuskram",
+    "champion_name": "Tuskram",
+    "slot": 2,
+    "slug": "golden-mammoth",
+    "product_id": "tawkathon-skin-tuskram-golden-mammoth",
+    "name": "Gilded Mammoth Tuskram",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "trophy",
+    "description": "Prestige ivory-white frost fur plated in ornate golden cathedral barding.",
+    "rig": [
+      "#F2EFE6",
+      "#B8821E",
+      "#2E2212",
+      "#FFE678",
+      "#D9A436",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFFCE3",
+      "#FFE066",
+      "#B06D10",
+      "#3B2204",
+      "#99E8FF"
+    ]
+  },
+  {
+    "champion_index": 47,
+    "champion": "hamchime",
+    "champion_name": "Hamchime",
+    "slot": 1,
+    "slug": "cloudbell",
+    "product_id": "tawkathon-skin-chinchime-cloudbell",
+    "name": "Cloudbell Hamchime",
+    "tier": "signature",
+    "price": 4,
+    "icon": "cloud",
+    "description": "Sky-blue cumulus fluff and rainbow-pastel wind chimes tinkling with gentle breeze.",
+    "rig": [
+      "#A8DCFF",
+      "#FFFFFF",
+      "#5C8FD6",
+      "#FFE066",
+      "#78B8F2",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#F0FAFF",
+      "#7AD0FF",
+      "#387AD6",
+      "#132E5E",
+      "#FFE680"
+    ],
+    "model_glb": "crownfall/skins/hamchime.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 47,
+    "champion": "hamchime",
+    "champion_name": "Hamchime",
+    "slot": 2,
+    "slug": "starlight-harp",
+    "product_id": "tawkathon-skin-chinchime-starlight-harp",
+    "name": "Starlight Harp Hamchime",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "music",
+    "description": "Prestige twilight-lilac velvet fur strung with luminous golden harp chords.",
+    "rig": [
+      "#C7B0FF",
+      "#2B1D52",
+      "#150D2E",
+      "#FFE066",
+      "#7A54D6",
+      "#F7F2FF"
+    ],
+    "fx": [
+      "#F5EEFF",
+      "#B88FFF",
+      "#5429B8",
+      "#1A0A42",
+      "#FFE678"
+    ],
+    "model_glb": "crownfall/skins/hamchime.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 48,
+    "champion": "salabloom",
+    "champion_name": "Salabloom",
+    "slot": 1,
+    "slug": "sakura-lotus",
+    "product_id": "tawkathon-skin-axlbloom-sakura-lotus",
+    "name": "Sakura Lotus Salabloom",
+    "tier": "signature",
+    "price": 4,
+    "icon": "heart",
+    "description": "Soft blossom-pink gills and jade lilypad cape blooming with drifting petals.",
+    "rig": [
+      "#FFB0CC",
+      "#2E8C62",
+      "#164A36",
+      "#FFE88A",
+      "#FF75A6",
+      "#FFF2F7"
+    ],
+    "fx": [
+      "#FFF0F6",
+      "#FF87B5",
+      "#238C64",
+      "#0C3829",
+      "#FFE885"
+    ],
+    "model_glb": "crownfall/skins/salabloom.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 48,
+    "champion": "salabloom",
+    "champion_name": "Salabloom",
+    "slot": 2,
+    "slug": "celestial-koi",
+    "product_id": "tawkathon-skin-axlbloom-celestial-koi",
+    "name": "Celestial Koi Salabloom",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "sparkles",
+    "description": "Prestige pearl-white koi scales splashed with vermilion-gold celestial calligraphy.",
+    "rig": [
+      "#F7F5F0",
+      "#E64526",
+      "#1C2438",
+      "#FFD647",
+      "#FF6E38",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#FFF8E3",
+      "#FF8547",
+      "#C42914",
+      "#400A05",
+      "#FFE266"
+    ],
+    "model_glb": "crownfall/skins/salabloom.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 49,
+    "champion": "portalduck",
+    "champion_name": "Portalduck",
+    "slot": 1,
+    "slug": "steampunk-bill",
+    "product_id": "tawkathon-skin-quirkybill-steampunk-bill",
+    "name": "Brass Inventor Portalduck",
+    "tier": "signature",
+    "price": 4,
+    "icon": "wrench",
+    "description": "Copper flight goggles, mahogany waistcoat, and sputtering teal ether-packs.",
+    "rig": [
+      "#8F5934",
+      "#2E473E",
+      "#1C1410",
+      "#E8B042",
+      "#5C351E",
+      "#FFF0D6"
+    ],
+    "fx": [
+      "#E3FFF9",
+      "#42E8D0",
+      "#B86E22",
+      "#3D220A",
+      "#FFE066"
+    ],
+    "model_glb": "crownfall/skins/portalduck.glb",
+    "preserve_pbr": true
+  },
+  {
+    "champion_index": 49,
+    "champion": "portalduck",
+    "champion_name": "Portalduck",
+    "slot": 2,
+    "slug": "cosmic-platypus",
+    "product_id": "tawkathon-skin-quirkybill-cosmic-platypus",
+    "name": "Astral Oddity Portalduck",
+    "tier": "prestige",
+    "price": 8,
+    "icon": "rocket",
+    "description": "Prestige pearlescent star-suit with holographic magenta-cyan portal ripples.",
+    "rig": [
+      "#241C47",
+      "#E6EEF7",
+      "#FF54B8",
+      "#5CF2FF",
+      "#4B329E",
+      "#FFFFFF"
+    ],
+    "fx": [
+      "#F0FAFF",
+      "#59F0FF",
+      "#9926C4",
+      "#2A0A42",
+      "#FF6EC7"
+    ],
+    "model_glb": "crownfall/skins/portalduck.glb",
+    "preserve_pbr": true
+  }
+]

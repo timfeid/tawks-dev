@@ -1,0 +1,30 @@
+[package]
+name = "tawks-rich-presence"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+default = []
+# The local receivers the desktop app runs: Discord's IPC pipes, the
+# first-party loopback port and the arRPC bridge.
+receiver = ["dep:tokio", "dep:tokio-util", "dep:tokio-tungstenite", "dep:futures"]
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+specta = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt"], optional = true }
+tokio-tungstenite = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+tawks-game-detect = { path = "../game-detect" }
+tawks-game-model = { path = "../game-model" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "macros", "rt-multi-thread"] }
+tokio-tungstenite = { workspace = true }
+futures = { workspace = true }
+
+[[example]]
+name = "relay"
+required-features = ["receiver"]

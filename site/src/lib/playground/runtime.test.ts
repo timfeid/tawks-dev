@@ -137,6 +137,24 @@ test('a dropdown takes its choices and refuses anything else, like the engine', 
   assert.match(blank.log[0].text, /Pick a value for Stake/);
 });
 
+test('a date takes a real day inside its bounds and refuses anything else, like the engine', async () => {
+  const def: any = {
+    id: 'd',
+    name: 'd',
+    nodes: { main: { title: 'd', visuals: [{ id: 'v', display: { Block: { content: [{ type: { Input: { id: 'log.played_on', input: { type: { Date: { label: 'Played on', min: '2026-10-01', max: '{season.ends}' } }, required: true } } } }] } } }] } },
+    actions: [{ id: 'send', action_type: 'Noop' }],
+    responses: { season: { ends: '2026-11-30' } },
+    context: {},
+  };
+  const send = async (day: unknown) => (await act(def, start(def, user), 'send', { log: { played_on: day } }, {})).log[0];
+  assert.equal((await send('2026-11-03')).kind, 'action');
+  assert.match((await send('2026-02-30')).text, /That is not a real day for Played on/);
+  assert.match((await send('')).text, /Pick a day for Played on/);
+  assert.match((await send(20261103)).text, /That is not a real day for Played on/);
+  assert.match((await send('2026-09-30')).text, /Pick a day on or after Oct 1, 2026 for Played on/);
+  assert.match((await send('2026-12-01')).text, /Pick a day on or before Nov 30, 2026 for Played on/);
+});
+
 test('a dropdown of rows reads its choices from the responses', async () => {
   const def = dropdownPage({ label: 'Game', items_key: 'games', as: 'g', value: '{g.id}', option_label: '{g.name}' });
   def.responses.games = [{ id: 'a', name: 'A' }];

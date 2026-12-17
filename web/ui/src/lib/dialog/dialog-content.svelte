@@ -19,9 +19,9 @@
     children: Snippet;
   } = $props();
   const classes = [
-    'fixed z-50 flex flex-col gap-4 bg-background shadow-lg duration-200 focus:outline-0',
+    'fixed z-50 flex flex-col gap-4 bg-background p-6 shadow-lg duration-200 focus:outline-0',
     'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
-    'left-0 top-[env(safe-area-inset-top)] w-full max-h-3/4 overflow-y-auto rounded-lg',
+    'left-0 top-[calc(env(safe-area-inset-top)+var(--viewport-top,0px))] w-full max-h-3/4 overflow-y-auto rounded-lg',
     'max-md:!max-h-none max-md:!max-w-none max-md:!w-full max-md:!rounded-none',
     'md:left-[50%] md:top-[50%] md:!h-auto md:max-w-3xl md:translate-x-[-50%] md:translate-y-[-50%] md:overflow-hidden',
     'md:data-[state=closed]:zoom-out-95 md:data-[state=open]:zoom-in-95 md:data-[state=closed]:slide-out-to-left-1/2 md:data-[state=closed]:slide-out-to-top-[48%] md:data-[state=open]:slide-in-from-left-1/2 md:data-[state=open]:slide-in-from-top-[48%]',
@@ -45,7 +45,7 @@
     class={cn(classes, className)}
     {...restProps}
     onOpenAutoFocus={restProps.onOpenAutoFocus ?? focusTextField}
-    style="height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom))"
+    style="height: calc(100dvh - env(safe-area-inset-top) - var(--safe-bottom, env(safe-area-inset-bottom)) - var(--keyboard-inset, 0px))"
   >
     {@render children?.()}
     {#if closeButton}

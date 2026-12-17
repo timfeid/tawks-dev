@@ -491,7 +491,12 @@ impl World {
                     + b1.inv_inertia * (r1.dot(r1) - rt1 * rt1)
                     + b2.inv_inertia * (r2.dot(r2) - rt2 * rt2);
                 c.mass_t = 1.0 / kt;
-                c.bias = -BIAS_FACTOR * inv_dt * (c.separation + ALLOWED_PENETRATION).min(0.0);
+                let rv = b2.vel + spin(b2.spin, r2) - b1.vel - spin(b1.spin, r1);
+                let vn = rv.dot(c.normal);
+                let pos_bias = -BIAS_FACTOR * inv_dt * (c.separation + ALLOWED_PENETRATION).min(0.0);
+                // Subtle impact restitution gated above 2.0 so resting stacks stay at 0.0.
+                let bounce_bias = if vn < -2.0 { -0.11 * vn } else { 0.0 };
+                c.bias = pos_bias.max(bounce_bias);
             }
             let (ia, ib) = (arb.a, arb.b);
             for i in 0..self.arbiters[k].contacts.len() {
@@ -623,5 +628,17 @@ mod tests {
         assert!(b.top_at(0.7).is_none());
         b.angle = std::f32::consts::FRAC_PI_4;
         assert!((b.top_at(0.0).unwrap() - (1.0 + 0.5f32 * 2f32.sqrt())).abs() < 1e-4);
+    }
+
+    #[test]
+    fn fast_impact_has_subtle_rebound() {
+        let mut w = World::new(10);
+        w.bodies.push(floor());
+        let mut box_body = crate_at(0.0, 0.55);
+        box_body.vel.y = -6.0;
+        w.bodies.push(box_body);
+        w.step(1.0 / 120.0);
+        w.step(1.0 / 120.0);
+        assert!(w.bodies[1].vel.y > 0.2, "fast drop should subtly rebound: {}", w.bodies[1].vel.y);
     }
 }

@@ -25,45 +25,52 @@ fn primary(v: &CityView) -> Option<TargetKind> {
 }
 
 #[test]
-fn spare_robber_covers_a_jailed_post_without_moving_the_other_posts() {
+fn posts_go_to_the_free_robbers_in_order_and_a_spare_fills_a_jailed_post() {
+    // Two officers and five robbers: three posts and two spares.
+    let seats: Vec<(u8, bool)> = (0..7).map(|seat| (seat, true)).collect();
     let mut g = CityGame::seeded(
-        &[(0, true), (1, true), (2, true), (3, true), (4, true)],
+        &seats,
         CityConfig {
-            police: 1,
+            police: 2,
             ..Default::default()
         },
         true,
         42,
     );
-    assert_eq!(g.crew_post(1), hud::Post::Vault);
-    assert_eq!(g.crew_post(2), hud::Post::Power);
-    assert_eq!(g.crew_post(3), hud::Post::Cameras);
-    assert_eq!(g.crew_post(4), hud::Post::Lure);
-    for (jailed, replacement) in [
-        (1, hud::Post::Vault),
-        (2, hud::Post::Power),
-        (3, hud::Post::Cameras),
-    ] {
-        g.actors
-            .iter_mut()
-            .find(|a| a.seat == jailed)
-            .unwrap()
-            .jailed = true;
-        assert_eq!(g.crew_post(4), replacement);
-        for (seat, post) in [
-            (1, hud::Post::Vault),
-            (2, hud::Post::Power),
-            (3, hud::Post::Cameras),
-        ] {
-            if seat != jailed {
-                assert_eq!(g.crew_post(seat), post);
-            }
-        }
-        g.actors
-            .iter_mut()
-            .find(|a| a.seat == jailed)
-            .unwrap()
-            .jailed = false;
+    let crew: Vec<u8> = g
+        .actors
+        .iter()
+        .filter(|a| a.side == Side::Crew)
+        .map(|a| a.seat)
+        .collect();
+    let posts = |g: &CityGame| -> Vec<hud::Post> { crew.iter().map(|s| g.crew_post(*s)).collect() };
+    use hud::Post::{Cameras, Lure, Power, Vault};
+    assert_eq!(posts(&g), [Vault, Power, Cameras, Lure, Lure]);
+    g.actors
+        .iter_mut()
+        .find(|a| a.seat == crew[1])
+        .unwrap()
+        .jailed = true;
+    assert_eq!(posts(&g), [Vault, Lure, Power, Cameras, Lure]);
+}
+
+#[test]
+fn four_robbers_hold_two_posts_and_keep_two_spares_in_either_format() {
+    use hud::Post::{Lure, Power, Vault};
+    for police in [1u8, 2] {
+        let seats: Vec<(u8, bool)> = (0..police + 4).map(|seat| (seat, true)).collect();
+        let config = CityConfig {
+            police,
+            ..Default::default()
+        };
+        let g = CityGame::seeded(&seats, config, true, 42);
+        let posts: Vec<hud::Post> = g
+            .actors
+            .iter()
+            .filter(|a| a.side == Side::Crew)
+            .map(|a| g.crew_post(a.seat))
+            .collect();
+        assert_eq!(posts, [Vault, Power, Lure, Lure], "{police}v4");
     }
 }
 

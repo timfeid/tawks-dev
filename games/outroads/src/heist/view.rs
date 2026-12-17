@@ -4,9 +4,10 @@
 
 use serde_json::{Value, json};
 
-use super::game::{Audience, Heist, Kind, Phase, Place, Role};
+use super::game::{Audience, Heist, Kind, Phase, Place, Role, RouteAsk};
 use super::map::dist;
-use super::rules::{GATE, GATE_RADIUS, TOWNS};
+use super::rules::{GATE, GATE_RADIUS, Length, TOWNS};
+use super::tuning;
 
 /// Thieves and cops see each other's moving parts only this close, unless in a chase.
 const SEE_FAR: f64 = 650.0;
@@ -29,6 +30,20 @@ fn phase(heist: &Heist, now: f64) -> Value {
     }
 }
 
+/// How far around the last sighting the police comb while they search.
+const SEARCH_RADIUS: f64 = 260.0;
+
+/// Where the police are looking, told to both sides once a chase is on or a search is under way.
+fn search_area(heist: &Heist) -> Value {
+    use super::pursuit::Phase as Chase;
+    match (heist.pursuit.phase, heist.pursuit.last_known) {
+        (Chase::Pursuit { .. } | Chase::Search { .. }, Some((x, z))) => {
+            json!({ "x": x, "z": z, "r": SEARCH_RADIUS })
+        }
+        _ => Value::Null,
+    }
+}
+
 pub fn view(heist: &Heist, user: &str, now: f64) -> Value {
     let me = heist.players.get(user);
     let role = me.and_then(|p| p.role);
@@ -44,7 +59,7 @@ pub fn view(heist: &Heist, user: &str, now: f64) -> Value {
         .map(|v| {
             json!({
                 "id": v.id, "kind": v.kind, "class": v.class, "colour": v.colour, "x": v.x, "z": v.z, "h": v.h,
-                "damage": v.damage, "handling": v.damage.handling(), "driver": v.driver, "riders": v.riders, "owner": v.owner,
+                "damage": v.damage, "handling": v.damage.handling(), "limp": v.damage.limp(), "driver": v.driver, "riders": v.riders, "owner": v.owner,
                 "siren": v.siren, "spotlight": v.spotlight,
             })
         })
@@ -79,8 +94,16 @@ pub fn view(heist: &Heist, user: &str, now: f64) -> Value {
         "spikes": heist.spikes,
         "world": heist.world_version,
         "gate": { "x": GATE.0, "z": GATE.1, "r": GATE_RADIUS },
+        "search": search_area(heist),
         "dev": heist.dev,
+        "lengths": lengths(),
     });
+    if matches!(me.map(|p| p.place), Some(Place::Seat { driver: true, .. })) && heist.running() {
+        out["respawn"] = json!({
+            "seconds": tuning::RESPAWN_CLOCK, "heat": tuning::RESPAWN_HEAT, "clear": tuning::RESPAWN_CLEAR,
+            "costs": role == Some(Role::Thief), "blocked": heist.respawn_refusal(user, now),
+        });
+    }
     match role {
         Some(Role::Thief) => {
             if let Some(c) = &heist.contract {
@@ -95,6 +118,9 @@ pub fn view(heist: &Heist, user: &str, now: f64) -> Value {
                 out["contract"] = json!({ "class": c.class, "shade": c.shade, "text": c.describe(), "towns": towns });
             }
             out["heat"] = json!(heist.crew_heat());
+            let (limit, why) = heist.crew_driving(now);
+            out["limit"] = json!(limit);
+            out["heat_why"] = json!(why);
             out["reported"] = json!(heist.reported);
             if let Some(t) = &heist.take {
                 out["take"] = json!({ "car": t.car, "thief": t.thief, "stage": t.stage, "alarm": t.alarm, "mine": t.thief == user, "elapsed": t.stage_elapsed(now) });
@@ -104,10 +130,38 @@ pub fn view(heist: &Heist, user: &str, now: f64) -> Value {
             if heist.reported {
                 out["wanted"] = json!(heist.description());
             }
+            out["spikes_left"] = json!(heist.spikes_left(user));
+            if let Some(tip) = heist.tip() {
+                let towns: Vec<Value> = tip
+                    .iter()
+                    .map(|&t| {
+                        let (x, z) = heist.frame.to_world(TOWNS[t].centre.into());
+                        json!({ "name": TOWNS[t].name, "x": x, "z": z, "r": TOWNS[t].radius })
+                    })
+                    .collect();
+                out["tip"] = json!(towns);
+            }
         }
         None => {}
     }
     out
+}
+
+/// What each run length means, for the setup screen: its clock, its towns and how far out they are by road.
+fn lengths() -> Value {
+    let rows: Vec<Value> = Length::ALL
+        .iter()
+        .map(|l| {
+            let towns = l.towns();
+            let km: Vec<f64> = towns.iter().map(|&t| TOWNS[t].road_km).collect();
+            json!({
+                "length": l, "minutes": l.minutes(), "least": l.least_minutes(),
+                "towns": towns.iter().map(|&t| TOWNS[t].name).collect::<Vec<_>>(),
+                "km": [km.iter().copied().fold(f64::INFINITY, f64::min), km.iter().copied().fold(0.0, f64::max)],
+            })
+        })
+        .collect();
+    json!(rows)
 }
 
 /// The parked cars and fixed spots, sent when they change.
@@ -119,7 +173,25 @@ pub fn world(heist: &Heist) -> Value {
         .map(|v| json!({ "id": v.id, "class": v.class, "colour": v.colour, "x": v.x, "z": v.z, "h": v.h }))
         .collect();
     let readers: Vec<Value> = heist.readers.iter().map(|r| json!({ "x": r.0, "z": r.1 })).collect();
-    json!({ "version": heist.world_version, "parked": parked, "readers": readers })
+    let towns: Vec<Value> = TOWNS
+        .iter()
+        .map(|t| {
+            let (x, z) = heist.frame.to_world(t.centre.into());
+            json!({ "name": t.name, "x": x, "z": z, "r": t.radius })
+        })
+        .collect();
+    json!({ "version": heist.world_version, "parked": parked, "readers": readers, "towns": towns })
+}
+
+/// The answer to a route request: the line to follow, or null when there is none to give.
+pub fn route(heist: &Heist, ask: RouteAsk) -> Value {
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    let found = heist.route(ask.from, ask.to);
+    let points = found
+        .as_ref()
+        .map(|(line, _)| line.iter().map(|p| [round(p.0), round(p.1)]).collect::<Vec<_>>());
+    let complete = found.is_some_and(|(_, c)| c);
+    json!({ "to": "you", "event": "route", "target": [ask.to.0, ask.to.1], "points": points, "complete": complete })
 }
 
 /// Moving cars, AI cops and people on foot this player can see.

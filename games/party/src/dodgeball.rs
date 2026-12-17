@@ -17,9 +17,17 @@ pub const BALL_COUNT: usize = 5;
 pub const THROW_SPEED: f32 = 22.0;
 pub const LIVE_SECONDS: f32 = 2.2;
 pub const PICKUP_RANGE: f32 = 1.3;
-pub const CATCH_RANGE: f32 = 2.6;
+pub const CATCH_RANGE: f32 = 2.8;
+pub const CATCH_WINDOW: f32 = 0.34;
+pub const CATCH_COOLDOWN: f32 = 0.85;
+pub const DIVE_SECONDS: f32 = 0.42;
+pub const DIVE_IFRAMES: f32 = 0.28;
+pub const DIVE_COOLDOWN: f32 = 1.25;
+pub const DIVE_SPEED: f32 = 13.5;
+pub const DIVE_HOP: f32 = 2.9;
+pub const DIVE_HEIGHT: f32 = 0.78;
 pub const OUT_SECONDS: f32 = 4.0;
-pub const ROUND_SECONDS: f32 = 75.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 
 const BALL_GRAVITY: f32 = 9.0;
 const BALL_BOUNCE: f32 = 0.45;
@@ -58,6 +66,12 @@ pub struct Player {
     pub outs: u32,
     pub out_for: f32,
     pub cooldown: f32,
+    pub catch_for: f32,
+    pub catch_cd: f32,
+    catch_held: bool,
+    pub dive_for: f32,
+    pub dive_cd: f32,
+    dive_held: bool,
     pub end: f32,
 }
 
@@ -105,6 +119,7 @@ pub struct Dodgeball {
     pub players: Vec<Player>,
     pub balls: Vec<Ball>,
     pub time: f32,
+    limit: f32,
     blocks: Vec<Block>,
     rng: StdRng,
     brains: HashMap<u8, BotBrain>,
@@ -140,6 +155,12 @@ impl Dodgeball {
                     outs: 0,
                     out_for: 0.0,
                     cooldown: 0.0,
+                    catch_for: 0.0,
+                    catch_cd: 0.0,
+                    catch_held: false,
+                    dive_for: 0.0,
+                    dive_cd: 0.0,
+                    dive_held: false,
                     end,
                 };
                 player.body.x = spread;
@@ -167,6 +188,7 @@ impl Dodgeball {
             // More players get more balls, and the court grows to fit the line.
             balls: line_of_balls(crate::bout::crowd_count(BALL_COUNT, contestants.len())),
             time: 0.0,
+            limit: ROUND_SECONDS,
             blocks: crate::shooter::stretch(court(), size),
             rng: StdRng::seed_from_u64(seed),
             brains,
@@ -250,6 +272,83 @@ impl Dodgeball {
                             ball.vz *= keep;
                         }
                     }
+                    for block in &self.blocks {
+                        let min_x = block.x - block.hx;
+                        let max_x = block.x + block.hx;
+                        let min_y = block.bottom;
+                        let max_y = block.top;
+                        let min_z = block.z - block.hz;
+                        let max_z = block.z + block.hz;
+
+                        let cx = ball.x.clamp(min_x, max_x);
+                        let cy = ball.y.clamp(min_y, max_y);
+                        let cz = ball.z.clamp(min_z, max_z);
+
+                        let dx = ball.x - cx;
+                        let dy = ball.y - cy;
+                        let dz = ball.z - cz;
+                        let dist_sq = dx * dx + dy * dy + dz * dz;
+                        if dist_sq >= BALL_RADIUS * BALL_RADIUS {
+                            continue;
+                        }
+                        if dist_sq > 1e-8 {
+                            let dist = dist_sq.sqrt();
+                            let (nx, ny, nz) = (dx / dist, dy / dist, dz / dist);
+                            let push = BALL_RADIUS - dist;
+                            ball.x += nx * push;
+                            ball.y += ny * push;
+                            ball.z += nz * push;
+                            let vn = ball.vx * nx + ball.vy * ny + ball.vz * nz;
+                            if vn < 0.0 {
+                                let bounce = if ny > 0.7 && vn > -0.5 { 0.0 } else { BALL_BOUNCE };
+                                ball.vx -= (1.0 + bounce) * vn * nx;
+                                ball.vy -= (1.0 + bounce) * vn * ny;
+                                ball.vz -= (1.0 + bounce) * vn * nz;
+                                if vn < -0.5 {
+                                    events.push(json!({ "kind": "bounce", "id": ball.id, "x": round(ball.x), "z": round(ball.z) }));
+                                }
+                            }
+                        } else {
+                            let left = (ball.x - min_x).abs();
+                            let right = (max_x - ball.x).abs();
+                            let down = (ball.y - min_y).abs();
+                            let up = (max_y - ball.y).abs();
+                            let back = (ball.z - min_z).abs();
+                            let front = (max_z - ball.z).abs();
+                            let least = left.min(right).min(down).min(up).min(back).min(front);
+                            if least == up {
+                                ball.y = max_y + BALL_RADIUS;
+                                if ball.vy < 0.0 {
+                                    ball.vy = -ball.vy * BALL_BOUNCE;
+                                }
+                            } else if least == down {
+                                ball.y = min_y - BALL_RADIUS;
+                                if ball.vy > 0.0 {
+                                    ball.vy = -ball.vy * BALL_BOUNCE;
+                                }
+                            } else if least == left {
+                                ball.x = min_x - BALL_RADIUS;
+                                if ball.vx > 0.0 {
+                                    ball.vx = -ball.vx * BALL_BOUNCE;
+                                }
+                            } else if least == right {
+                                ball.x = max_x + BALL_RADIUS;
+                                if ball.vx < 0.0 {
+                                    ball.vx = -ball.vx * BALL_BOUNCE;
+                                }
+                            } else if least == back {
+                                ball.z = min_z - BALL_RADIUS;
+                                if ball.vz > 0.0 {
+                                    ball.vz = -ball.vz * BALL_BOUNCE;
+                                }
+                            } else {
+                                ball.z = max_z + BALL_RADIUS;
+                                if ball.vz < 0.0 {
+                                    ball.vz = -ball.vz * BALL_BOUNCE;
+                                }
+                            }
+                        }
+                    }
                     let bound_x = self.half_x - BALL_RADIUS;
                     let bound_z = self.half_z - BALL_RADIUS;
                     if ball.x.abs() > bound_x {
@@ -265,7 +364,8 @@ impl Dodgeball {
         }
     }
 
-    /// A live ball meeting someone knocks them out and dies where it lands.
+    /// A live ball meeting someone knocks them out and dies where it lands,
+    /// unless they are in dive i-frames or ducking cleanly underneath it.
     fn resolve_hits(&mut self, events: &mut Vec<Value>) {
         let mut knocked: Vec<(u8, u8, u8)> = Vec::new();
         for ball in self.balls.iter_mut() {
@@ -276,6 +376,10 @@ impl Dodgeball {
                 if player.seat == thrower || !player.playing() {
                     continue;
                 }
+                // Brief evasion invulnerability at the start of a dodge-dive.
+                if player.dive_for > DIVE_SECONDS - DIVE_IFRAMES {
+                    continue;
+                }
                 // A partner's ball goes straight past.
                 if crate::bout::allied(self.allies.get(&thrower).copied(), self.allies.get(&player.seat).copied()) {
                     continue;
@@ -283,8 +387,9 @@ impl Dodgeball {
                 let dx = ball.x - player.body.x;
                 let dz = ball.z - player.body.z;
                 let reach = BALL_RADIUS + PLAYER_RADIUS * BodyProfile::new(player.body_width).radius;
+                let h = if player.dive_for > 0.0 { DIVE_HEIGHT } else { PLAYER_HEIGHT };
                 let low = player.body.y - BALL_RADIUS;
-                let high = player.body.y + PLAYER_HEIGHT + BALL_RADIUS;
+                let high = player.body.y + h + BALL_RADIUS;
                 if dx * dx + dz * dz <= reach * reach && ball.y >= low && ball.y <= high {
                     ball.state = BallState::Idle;
                     ball.vx *= 0.1;
@@ -340,15 +445,68 @@ impl Dodgeball {
         }
     }
 
-    /// Throw what you are holding, or reach for a ball flying at you.
+    /// Checks if a player in their timed catch window can snatch an incoming live ball.
+    fn try_catch(&mut self, seat: u8, events: &mut Vec<Value>) -> bool {
+        if self.held_by(seat).is_some() {
+            return false;
+        }
+        let Some(player) = self.player(seat).cloned() else {
+            return false;
+        };
+        if !player.playing() || player.catch_for <= 0.0 {
+            return false;
+        }
+        let catchable = self
+            .balls
+            .iter()
+            .enumerate()
+            .filter_map(|(i, ball)| match ball.state {
+                BallState::Live(by) if by != seat => {
+                    if crate::bout::allied(
+                        self.allies.get(&by).copied(),
+                        self.allies.get(&seat).copied(),
+                    ) {
+                        return None;
+                    }
+                    let dx = ball.x - player.body.x;
+                    let dz = ball.z - player.body.z;
+                    let distance = (dx * dx + dz * dz).sqrt();
+                    let closing = ball.vx * -dx + ball.vz * -dz > 0.0 || distance < 1.35;
+                    if distance <= CATCH_RANGE * BodyProfile::new(player.body_width).reach
+                        && closing
+                    {
+                        Some((i, by, distance))
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+        if let Some((index, thrower, _)) = catchable {
+            self.balls[index].state = BallState::Held(seat);
+            if let Some(catcher) = self.players.iter_mut().find(|p| p.seat == seat) {
+                catcher.cooldown = THROW_COOLDOWN;
+                catcher.catch_for = 0.0;
+                catcher.catch_cd = 0.0;
+            }
+            let id = self.balls[index].id;
+            events.push(json!({ "kind": "catch", "seat": seat, "off": thrower, "id": id }));
+            self.knock_out(thrower, seat, id, events);
+            return true;
+        }
+        false
+    }
+
+    /// Throw what you are holding, or open a timed catch window for incoming throws.
     fn use_ball(&mut self, seat: u8, events: &mut Vec<Value>) {
         let Some(player) = self.player(seat).cloned() else {
             return;
         };
-        if player.cooldown > 0.0 {
-            return;
-        }
         if let Some(index) = self.held_by(seat) {
+            if player.cooldown > 0.0 {
+                return;
+            }
             let (ox, oy, oz) = player.eye();
             let (dx, dy, dz) = fpmove::look(player.yaw, player.pitch);
             let ball = &mut self.balls[index];
@@ -367,34 +525,14 @@ impl Dodgeball {
             events.push(json!({ "kind": "throw", "seat": seat, "id": id }));
             return;
         }
-        // Empty handed: try to take one out of the air.
-        let catchable = self
-            .balls
-            .iter()
-            .enumerate()
-            .filter_map(|(i, ball)| match ball.state {
-                BallState::Live(by) if by != seat => {
-                    let dx = ball.x - player.body.x;
-                    let dz = ball.z - player.body.z;
-                    let distance = (dx * dx + dz * dz).sqrt();
-                    let closing = ball.vx * -dx + ball.vz * -dz > 0.0;
-                    if distance <= CATCH_RANGE * BodyProfile::new(player.body_width).reach && closing {
-                        Some((i, by, distance))
-                    } else {
-                        None
-                    }
-                }
-                _ => None,
-            })
-            .min_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
-        if let Some((index, thrower, _)) = catchable {
-            self.balls[index].state = BallState::Held(seat);
+        // Empty-handed: open a timed catch window (with a cooldown so timing matters).
+        if player.catch_cd <= 0.0 && player.catch_for <= 0.0 {
             if let Some(catcher) = self.players.iter_mut().find(|p| p.seat == seat) {
-                catcher.cooldown = THROW_COOLDOWN;
+                catcher.catch_for = CATCH_WINDOW;
+                catcher.catch_cd = CATCH_COOLDOWN;
             }
-            let id = self.balls[index].id;
-            events.push(json!({ "kind": "catch", "seat": seat, "off": thrower, "id": id }));
-            self.knock_out(thrower, seat, id, events);
+            events.push(json!({ "kind": "catch_try", "seat": seat }));
+            self.try_catch(seat, events);
         }
     }
 
@@ -443,7 +581,7 @@ impl Dodgeball {
     }
 
     fn settle(&mut self) {
-        if self.placements.is_some() || self.time < ROUND_SECONDS {
+        if self.placements.is_some() || self.time < self.limit {
             return;
         }
         let mut rows: Vec<(u32, i64, u8)> = self
@@ -520,10 +658,20 @@ impl Bout for Dodgeball {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, ROUND_SECONDS);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
 
         for index in 0..self.players.len() {
@@ -535,20 +683,64 @@ impl Bout for Dodgeball {
                 .unwrap_or_default();
             let player = &mut self.players[index];
             player.cooldown = (player.cooldown - dt).max(0.0);
+            player.catch_for = (player.catch_for - dt).max(0.0);
+            player.catch_cd = (player.catch_cd - dt).max(0.0);
+            player.dive_for = (player.dive_for - dt).max(0.0);
+            player.dive_cd = (player.dive_cd - dt).max(0.0);
             player.yaw = input.yaw;
             player.pitch = input.pitch.clamp(-1.4, 1.4);
             if !player.playing() {
                 player.out_for -= dt;
+                player.catch_for = 0.0;
+                player.dive_for = 0.0;
+                player.catch_held = input.fire;
+                player.dive_held = input.jump && input.crouch;
                 if player.out_for <= 0.0 {
                     self.respawn(seat, events);
                 }
                 continue;
             }
+
+            // Directional dodge-dive on fresh `jump && crouch` press (Shift/E/C/East).
+            let dive_pressed = input.jump && input.crouch;
+            if dive_pressed
+                && !player.dive_held
+                && player.dive_cd <= 0.0
+                && player.body.on_ground
+            {
+                let stick = input.stick.clamped();
+                let (sy, cy) = input.yaw.sin_cos();
+                let wx = -sy * -stick.z + cy * stick.x;
+                let wz = -cy * -stick.z - sy * stick.x;
+                let wlen = wx.hypot(wz);
+                let (dx, dz) = if wlen > 0.1 {
+                    (wx / wlen, wz / wlen)
+                } else {
+                    (-sy, -cy)
+                };
+                let speed = DIVE_SPEED * BodyProfile::new(player.body_width).speed;
+                player.body.vx = dx * speed;
+                player.body.vz = dz * speed;
+                player.body.vy = DIVE_HOP;
+                player.body.on_ground = false;
+                player.dive_for = DIVE_SECONDS;
+                player.dive_cd = DIVE_COOLDOWN;
+                events.push(json!({ "kind": "dive", "seat": seat }));
+            }
+            player.dive_held = dive_pressed;
+
             let blocks = self.blocks.clone();
             let player = &mut self.players[index];
+            let mut move_input = input;
+            if player.dive_for > 0.0 {
+                // Keep gliding low along the dive arc without braking to crouch speed.
+                move_input.crouch = false;
+                move_input.jump = false;
+                move_input.stick = Stick::default();
+            }
             fpmove::step_body_profile(
                 &mut player.body,
-                input,
+                move_input,
                 dt,
                 &blocks,
                 self.half_x,
@@ -556,12 +748,25 @@ impl Bout for Dodgeball {
                 BodyProfile::new(player.body_width),
             );
             self.pick_up(seat, events);
-            if input.fire {
+            let fire_pressed = input.fire;
+            let was_held = self.players[index].catch_held;
+            self.players[index].catch_held = fire_pressed;
+            if fire_pressed && (self.held_by(seat).is_some() || !was_held) {
                 self.use_ball(seat, events);
             }
         }
 
         self.step_balls(dt, events);
+        // Active timed catch windows snatch incoming balls BEFORE hit resolution!
+        let seats: Vec<u8> = self
+            .players
+            .iter()
+            .filter(|p| p.playing() && p.catch_for > 0.0)
+            .map(|p| p.seat)
+            .collect();
+        for seat in seats {
+            self.try_catch(seat, events);
+        }
         self.resolve_hits(events);
         self.settle();
     }
@@ -669,11 +874,21 @@ impl Bout for Dodgeball {
                     x: if brain.strafe >= 0.0 { 1.0 } else { -1.0 },
                     z: 0.0,
                 };
-                // The catch window is only a few frames, so timing skill
-                // needs a steep curve to separate reliable from lucky catches.
-                let catch_odds = 0.01 + self.skill(seat).level().powi(5) as f64 * 0.10;
-                if !holding && distance < CATCH_RANGE * 0.8 && self.rng.random_bool(catch_odds) {
+                // Bots either dive sideways or time a catch against incoming throws.
+                let catch_odds = 0.03 + self.skill(seat).level().powi(4) as f64 * 0.14;
+                if !holding
+                    && distance < CATCH_RANGE * 1.15
+                    && me.catch_cd <= 0.0
+                    && self.rng.random_bool(catch_odds)
+                {
                     input.fire = true;
+                } else if distance < 5.5
+                    && me.dive_cd <= 0.0
+                    && me.body.on_ground
+                    && self.rng.random_bool(0.06 + self.skill(seat).level() as f64 * 0.08)
+                {
+                    input.jump = true;
+                    input.crouch = true;
                 }
             }
         }
@@ -685,7 +900,7 @@ impl Bout for Dodgeball {
         json!({
             "game": "dodgeball",
             "time": round(self.time),
-            "limit": ROUND_SECONDS,
+            "limit": self.limit,
             "players": self.players.iter().map(|p| json!({
                 "seat": p.seat,
                 "x": round(p.body.x),
@@ -698,6 +913,10 @@ impl Bout for Dodgeball {
                 "out": !p.playing(),
                 "back_in": round(p.out_for.max(0.0)),
                 "holding": self.held_by(p.seat).is_some(),
+                "diving": p.dive_for > 0.0,
+                "dive_cd": round(p.dive_cd),
+                "catching": p.catch_for > 0.0,
+                "catch_cd": round(p.catch_cd),
                 "hits": p.hits,
                 "outs": p.outs,
                 "ground": p.body.on_ground,
@@ -765,5 +984,90 @@ mod tests {
         let broad_out = game.player(1).unwrap().out_for;
         assert!(broad_out < narrow_out);
         assert!(BodyProfile::new(1.4).radius > BodyProfile::new(0.7).radius);
+    }
+
+    #[test]
+    fn thrown_ball_bounces_off_cover_crates() {
+        let mut game = Dodgeball::new(&players(2), 4);
+        let crate_block = game.blocks[0];
+        game.balls[0].state = BallState::Live(0);
+        game.balls[0].live_for = LIVE_SECONDS;
+        game.balls[0].x = crate_block.x - crate_block.hx - BALL_RADIUS - 0.1;
+        game.balls[0].y = 0.5;
+        game.balls[0].z = crate_block.z;
+        game.balls[0].vx = THROW_SPEED;
+        game.balls[0].vy = 0.0;
+        game.balls[0].vz = 0.0;
+        let mut events = Vec::new();
+        for _ in 0..3 {
+            game.step(&[], 1.0 / 60.0, &mut events);
+        }
+        assert!(game.balls[0].vx < 0.0, "ball should bounce off crate: vx={}", game.balls[0].vx);
+        assert!(events.iter().any(|e| e["kind"] == "bounce"), "crate impact emits bounce");
+    }
+
+    #[test]
+    fn timed_catch_snatches_incoming_ball_and_knocks_out_thrower() {
+        let mut game = Dodgeball::new(&players(2), 5);
+        game.players[0].body.x = 0.0;
+        game.players[0].body.z = 6.0;
+        game.players[1].body.x = 0.0;
+        game.players[1].body.z = -6.0;
+        // Put a live ball thrown by seat 1 flying directly toward seat 0, 3.8m away.
+        game.balls[0].state = BallState::Live(1);
+        game.balls[0].live_for = LIVE_SECONDS;
+        game.balls[0].x = 0.0;
+        game.balls[0].y = 1.0;
+        game.balls[0].z = 2.2;
+        game.balls[0].vx = 0.0;
+        game.balls[0].vy = 0.0;
+        game.balls[0].vz = THROW_SPEED;
+        let mut events = Vec::new();
+        // Seat 0 taps catch slightly early; the timed window stays open as the ball arrives.
+        let catch_press = Input {
+            fire: true,
+            ..Default::default()
+        };
+        game.step(&[(0, catch_press)], 1.0 / 60.0, &mut events);
+        for _ in 0..12 {
+            game.step(&[], 1.0 / 60.0, &mut events);
+        }
+        assert!(events.iter().any(|e| e["kind"] == "catch_try" && e["seat"] == 0));
+        assert!(events.iter().any(|e| e["kind"] == "catch" && e["seat"] == 0 && e["off"] == 1));
+        assert_eq!(game.balls[0].state, BallState::Held(0));
+        assert!(!game.players[1].playing(), "thrower should be knocked out by catch");
+        assert!(game.players[0].playing(), "catcher should stay in play");
+    }
+
+    #[test]
+    fn dodge_dive_launches_player_with_brief_evasion_and_cooldown() {
+        let mut game = Dodgeball::new(&players(2), 6);
+        game.players[0].body.x = 0.0;
+        game.players[0].body.z = 5.0;
+        game.players[0].yaw = 0.0;
+        // Live ball right next to seat 0 while seat 0 dives sideways.
+        game.balls[0].state = BallState::Live(1);
+        game.balls[0].live_for = LIVE_SECONDS;
+        game.balls[0].x = 0.0;
+        game.balls[0].y = 1.0;
+        game.balls[0].z = 4.6;
+        game.balls[0].vx = 0.0;
+        game.balls[0].vy = 0.0;
+        game.balls[0].vz = THROW_SPEED;
+        let dive = Input {
+            stick: Stick { x: 1.0, z: 0.0 },
+            jump: true,
+            crouch: true,
+            ..Default::default()
+        };
+        let mut events = Vec::new();
+        game.step(&[(0, dive)], 1.0 / 60.0, &mut events);
+        for _ in 0..8 {
+            game.step(&[], 1.0 / 60.0, &mut events);
+        }
+        assert!(events.iter().any(|e| e["kind"] == "dive" && e["seat"] == 0));
+        assert!(game.players[0].playing(), "dive i-frames should evade incoming throw");
+        assert!(game.players[0].body.x > 0.8, "dive should carry player sideways");
+        assert!(game.players[0].dive_cd > 0.0, "dive must go on cooldown");
     }
 }

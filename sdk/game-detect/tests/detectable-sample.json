@@ -1,0 +1,221 @@
+[
+ {
+  "id": "356877880938070016",
+  "name": "Rocket League",
+  "icon_hash": "a74899a5190c48a3e6ce9f8d2eaff348",
+  "executables": [
+   {
+    "is_launcher": false,
+    "name": "rocketleague.exe",
+    "os": "win32"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "Rocket League"
+  ]
+ },
+ {
+  "id": "356879032584896512",
+  "name": "Garry's Mod",
+  "icon_hash": "ade1008d735a1a134693b15ce02d79a8",
+  "executables": [
+   {
+    "arguments": "-game garrysmod",
+    "is_launcher": false,
+    "name": ">hl2_osx",
+    "os": "darwin"
+   },
+   {
+    "arguments": "-game garrysmod",
+    "is_launcher": false,
+    "name": "hl2.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "win64/gmod.exe",
+    "os": "win32"
+   },
+   {
+    "arguments": "-game garrysmod",
+    "is_launcher": false,
+    "name": ">hl2.exe",
+    "os": "win32"
+   },
+   {
+    "arguments": "-game garrysmod",
+    "is_launcher": false,
+    "name": "garrysmod/hl2.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "bin/gmad.exe",
+    "os": "win32"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "Garry's Mod"
+  ]
+ },
+ {
+  "id": "358422126602223616",
+  "name": "Factorio",
+  "icon_hash": "7624a1d91d9828ed2f2dc3510bbe09e6",
+  "executables": [
+   {
+    "is_launcher": false,
+    "name": "factorio.app",
+    "os": "darwin"
+   },
+   {
+    "is_launcher": false,
+    "name": "factorio.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "factorio",
+    "os": "linux"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "Factorio: Space Age"
+  ]
+ },
+ {
+  "id": "1158877933042143272",
+  "name": "Counter-Strike 2",
+  "icon_hash": "558f5a26ecb3b17c3dea3d15c1df537a",
+  "executables": [
+   {
+    "is_launcher": false,
+    "name": "win64/cs2.exe",
+    "os": "win32"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "Counter-Strike 2"
+  ]
+ },
+ {
+  "id": "1402418344912752671",
+  "name": "Terraria",
+  "icon_hash": "4c3c185abc0dfb4cb1ec5612de4d7366",
+  "executables": [
+   {
+    "is_launcher": false,
+    "name": "terraria/terraria.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "terraria.app",
+    "os": "darwin"
+   },
+   {
+    "is_launcher": false,
+    "name": "terraria.bin.x86",
+    "os": "linux"
+   },
+   {
+    "is_launcher": false,
+    "name": "terraria.exe",
+    "os": "win32"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "Terraria"
+  ]
+ },
+ {
+  "id": "1402418491272986635",
+  "name": "Minecraft",
+  "icon_hash": "166fbad351ecdd02d11a3b464748f66b",
+  "executables": [
+   {
+    "arguments": "net.minecraft.client.main.Main",
+    "is_launcher": false,
+    "name": ">javaw.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "content/minecraft.exe",
+    "os": "win32"
+   },
+   {
+    "arguments": "net.minecraft.client.main.Main",
+    "is_launcher": false,
+    "name": ">java",
+    "os": "darwin"
+   },
+   {
+    "is_launcher": false,
+    "name": "minecraft/runtime/jre-x64/1.8.0_25/bin/javaw.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "minecraft.windows.exe",
+    "os": "win32"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "Minecraft Launcher",
+   "Minecraft Windows 10 Edition"
+  ]
+ },
+ {
+  "id": "1402418696126992445",
+  "name": "League of Legends",
+  "icon_hash": "7c99428541032ac02ec6981d88b78fb7",
+  "executables": [
+   {
+    "is_launcher": false,
+    "name": "leagueoflegends.app",
+    "os": "darwin"
+   },
+   {
+    "is_launcher": false,
+    "name": "garenalolth/gamedata/apps/lolth/lolex.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "lollauncher.app",
+    "os": "darwin"
+   },
+   {
+    "is_launcher": false,
+    "name": "league of legends.app",
+    "os": "darwin"
+   },
+   {
+    "is_launcher": true,
+    "name": "leagueclientux.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "league of legends.exe",
+    "os": "win32"
+   },
+   {
+    "is_launcher": false,
+    "name": "garenaloltw/gamedata/apps/loltw/lol.exe",
+    "os": "win32"
+   }
+  ],
+  "hook": true,
+  "aliases": [
+   "League of Legends (TW)"
+  ]
+ }
+]

@@ -12,11 +12,13 @@
   let largest = $derived(values.reduce((most, v) => Math.max(most, Math.abs(v)), 0));
   let whole = $derived(values.every(Number.isInteger));
 
+  let sparse = $derived(type !== 'Bar' && chart.points.some((p) => p.absent?.length));
   let series = $derived(
     chart.series.map((s) => ({
       key: s.key,
       label: s.label,
       color: s.color,
+      ...(sparse ? { value: s.key, data: chart.points.filter((p) => !p.absent?.includes(s.key)) } : {}),
       props: type === 'Bar' ? {} : { defined: (p: Point) => p[s.key] !== null },
     })),
   );

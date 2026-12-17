@@ -15,6 +15,10 @@ pub trait TableGame: Send {
     fn bot_act(&mut self) {
         self.hurry();
     }
+    /// A dev stack's shortcut for setting the table up to try something.
+    fn rig(&mut self, _seat: u8, _setup: Value) -> Result<(), String> {
+        Err("This game has no dev shortcuts.".into())
+    }
     fn pending_actors(&self) -> Vec<u8>;
     fn view_for(&self, seat: Option<u8>) -> Value;
     fn log_len(&self) -> usize;
@@ -48,7 +52,10 @@ pub const TABLE_SPECS: &[TableSpec] = &[
 ];
 
 /// Key and name pairs for the room view, in the same order as the specs.
-pub const TABLE_GAMES: &[(&str, &str)] = &[(crate::coven::KEY, "Coven"), (crate::landlord::KEY, "Landlord")];
+pub const TABLE_GAMES: &[(&str, &str)] = &[
+    (crate::coven::KEY, "Coven"),
+    (crate::landlord::KEY, "Landlord"),
+];
 
 pub fn spec(key: &str) -> Option<&'static TableSpec> {
     TABLE_SPECS.iter().find(|s| s.key == key)

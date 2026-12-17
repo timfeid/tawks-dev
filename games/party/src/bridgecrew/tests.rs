@@ -575,7 +575,7 @@ fn seeded_bot_bouts_finish_in_time_and_either_side_can_win() {
         );
         assert_eq!(tally.rounds, tally.bouts * ROUNDS as u32);
         assert!(
-            (40.0..=100.0).contains(&bout),
+            (40.0..=240.0).contains(&bout),
             "{players}@{skill}: a bout lasts {bout:.1}s"
         );
         assert!(

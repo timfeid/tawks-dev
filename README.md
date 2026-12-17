@@ -22,6 +22,10 @@ SDKs, examples and docs for building bots and games on [tawks](https://tawks.app
 | `games/party` | The party games: Tawkathon, a board game with a bout after every round, and the table games Coven and Landlord |
 | `games/canvases` | `@tawks/game-canvases`, the canvases that draw Cards, Tracklines and the party games |
 | `sdk/data` | `tawks-data`, small Postgres helpers for cursor pagination |
+| `sdk/game-model` | shared game & activity metadata types |
+| `sdk/game-detect` | cross-platform running game process detector |
+| `sdk/rich-presence` | local rich-presence receivers (Discord IPC, first-party loopback, arRPC bridge) |
+| `forma` | **Forma** — native Rust GPU UI framework (`.forma` DSL compiler, wgpu renderer, workflow engine) and the native Forma Tawks desktop client (`forma-tawks-preview`) |
 | `tools/devhost` | a stand-in for tawks: run your bot and play your game as several fake players, on your machine or as the hosted sandbox |
 | `tools/gen-types` | generates `web/workflow-types` and the playground's templates from the Rust model |
 | `web` | the workflow renderer, UI kit and editor that tawks draws pages with |
@@ -51,6 +55,17 @@ To build a page from workflow displays, open the [playground](https://docs.tawks
 ## Running the games
 
 `games/cards` and `games/trivia` each run as a bot of their own (`cards-bot`, `trivia-bot`) with a Postgres database, against tawks or devhost. Their READMEs list the settings. CI builds both databases from scratch in a throwaway Postgres, so a pull request is tested the same way. `games/Dockerfile` builds an image with both bots.
+
+## Running Forma & the native Tawks desktop client
+
+`forma/` is a self-contained Rust workspace containing the **Forma** GPU UI framework and the native **Tawks** desktop client (`forma-tawks-preview`). See [forma/README.md](forma/README.md) for architecture details and platform dependencies.
+
+```sh
+cd forma
+cargo test -p forma-core -p forma-compiler -p forma-check -p forma-workflow
+cargo run -p forma-counter              # minimal .forma counter example
+cargo run --release -p forma-tawks-preview   # native Tawks desktop client
+```
 
 ## Contributing
 

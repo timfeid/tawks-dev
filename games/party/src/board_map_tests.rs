@@ -782,3 +782,90 @@ fn upgrades_are_bought_at_the_shop_and_kept() {
     };
     assert!(upgrades.iter().all(|offer| offer.upgrade != Upgrade::Turbo), "what you own is not sold again");
 }
+
+#[test]
+fn vacuum_can_suck_and_blow_traps_crates_barricades_and_rivals_and_unique_items_work() {
+    let layout = Map::Island.layout();
+    // 1. Blowing a crate launches it into a barricade ahead; blowing a barricade shatters it.
+    let (mut board, me) = blowing_board();
+    let crate_at = ahead_of(me, 2);
+    board.crate_for_test(crate_at);
+    board.suck(0).unwrap();
+    for _ in 0..120 {
+        blow_at(&mut board, 0, crate_at, 1.0 / 30.0);
+        if !board.view().crates.contains(&crate_at) {
+            break;
+        }
+    }
+    assert!(!board.view().crates.contains(&crate_at), "crate blown off its space");
+    assert!(!board.view().blockades.is_empty(), "blown crate became a barricade down the route");
+    let blockade_at = board.view().blockades[0];
+    blow_at(&mut board, 0, blockade_at, 2.5);
+    assert!(board.view().blockades.is_empty(), "blowing a barricade shatters it");
+
+    // 2. SuperVac opens an overcharged vacuum even if already sucked, knocks blown rivals 2 spaces,
+    //    and yanks sucked rivals closer!
+    let (mut board, me) = blowing_board();
+    let them = ahead_of(me, 2);
+    board.place_for_test(1, them, 0);
+    board.suck(0).unwrap();
+    board.stow_vacuum(0).unwrap();
+    assert!(board.suck(0).is_err(), "regular vacuum is once per turn");
+    board.give_for_test(0, Item::SuperVac);
+    board.use_item(0, Item::SuperVac, None).unwrap();
+    assert!(board.view().vacuum.as_ref().is_some_and(|v| v.supercharged));
+    let (a, b) = (&layout[me as usize], &layout[them as usize]);
+    for _ in 0..120 {
+        board.aim_vacuum(0, (b.x - a.x).atan2(b.z - a.z), true).unwrap();
+        board.vacuum_tick(1.0 / 60.0);
+    }
+    assert_eq!(space_of(&board, 1), ahead_of(me, 1), "sucking with SuperVac yanks rival closer");
+
+    // 3. CoinMagnet & Whirlwind unique items resolve via skill check.
+    let (mut board, me) = blowing_board();
+    let them = ahead_of(me, 2);
+    board.place_for_test(1, them, 12);
+    board.loose_for_test(ahead_of(me, 1), 5);
+    board.give_for_test(0, Item::CoinMagnet);
+    board.use_item(0, Item::CoinMagnet, None).unwrap();
+    board.check(0, 0.5).unwrap();
+    assert_eq!(coins_of(&board, 0), 20 + 5 + 4, "coin magnet collected loose + rival coins");
+    assert_eq!(coins_of(&board, 1), 8);
+
+    board.give_for_test(0, Item::Whirlwind);
+    board.use_item(0, Item::Whirlwind, None).unwrap();
+    board.check(0, 0.5).unwrap();
+    assert_ne!(space_of(&board, 1), them, "whirlwind knocked rival back");
+
+    // 4. Minigame reward preview matches the exact item awarded on finish_round.
+    let placements = vec![vec![0], vec![1]];
+    let preview = board.minigame_rewards(&placements, false);
+    assert!(preview.iter().all(|r| r.item.is_some() && r.item_label.is_some()));
+    board.finish_round(&placements);
+    for r in &preview {
+        let token = board.view().tokens.into_iter().find(|t| t.seat == r.seat).unwrap();
+        assert!(token.items.contains(&r.item.unwrap()), "seat {} got promised minigame item", r.seat);
+    }
+}
+
+#[test]
+fn ballots_always_offer_team_minigames_for_party_and_city_modes() {
+    use crate::bout::{self, Format};
+    use crate::room::{Phase, Room};
+    // 4-player party board ballot guarantees a team minigame option.
+    let mut room = Room::new("team-ballot-board", 17);
+    room.connect("host", "Host", "").unwrap();
+    for _ in 0..3 {
+        room.add_bot("host").unwrap();
+    }
+    room.start_party("host").unwrap();
+    let Phase::Vote { options, .. } = &room.phase else {
+        panic!("expected opening vote");
+    };
+    assert!(
+        options
+            .iter()
+            .any(|k| bout::find(k).is_some_and(|s| s.format == Format::Teams)),
+        "board vote must include a team minigame: {options:?}"
+    );
+}

@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { Share2 } from '@lucide/svelte';
+  import { Download, ExternalLink, Image, Link, Share2 } from '@lucide/svelte';
+  import * as DropdownMenu from '@tawks/ui/dropdown-menu/index.js';
+  import * as look from '../../look';
   import { getContext } from 'svelte';
   import { toast } from 'svelte-sonner';
   import { getNestedValue } from '../../utils';
   import type { Props } from '../workflow-display.svelte';
   import type { WorkflowStateProvider } from '../../workflow';
 
-  type Share = { path: string; title: string; text: string };
+  type Share = { path: string; title: string; text: string; image?: string };
 
   let { display, inputs, workflow }: Props = $props();
 
@@ -74,9 +76,86 @@
       toast.error('Could not copy the result');
     }
   }
+
+  // A page shared with its picture: the link is the page's own address, which
+  // previews as that picture, so nothing here shortens it.
+  const pageUrl = $derived(share ? webUrl(share.path) : '');
+  const imageUrl = $derived(share?.image ? webUrl(share.image) : '');
+  const canCopyImage = typeof ClipboardItem !== 'undefined' && !!navigator.clipboard?.write;
+  const hasShareSheet = !!navigator.share && matchMedia('(pointer: coarse)').matches;
+
+  function openOutside(url: string) {
+    const opener = (window as unknown as { tawksOpenExternal?: (url: string) => void }).tawksOpenExternal;
+    if (opener) opener(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  function postOnX() {
+    if (!share) return;
+    const intent = new URL('https://twitter.com/intent/tweet');
+    intent.searchParams.set('text', share.text);
+    intent.searchParams.set('url', pageUrl);
+    openOutside(intent.toString());
+  }
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(pageUrl);
+      toast.success('Link copied');
+    } catch {
+      toast.error('Could not copy the link');
+    }
+  }
+
+  async function copyImage() {
+    try {
+      // The picture is handed over as a promise: Safari only lets a press copy if nothing is awaited first.
+      const picture = fetch(imageUrl).then((res) => {
+        if (!res.ok) throw new Error('no picture');
+        return res.blob();
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': picture })]);
+      toast.success('Image copied');
+    } catch {
+      toast.error('Could not copy the image');
+    }
+  }
+
+  function saveImage() {
+    if (!share) return;
+    if (new URL(imageUrl).origin !== window.location.origin) return openOutside(imageUrl);
+    const link = document.createElement('a');
+    link.href = imageUrl;
+    link.download = `${share.path.split('/').filter(Boolean).pop() || 'card'}.png`;
+    link.click();
+  }
+
+  async function openShareSheet() {
+    if (!share) return;
+    await navigator.share({ title: share.title, text: share.text, url: pageUrl }).catch(() => {});
+  }
 </script>
 
-{#if share?.path}
+{#if share?.path && share.image}
+  <DropdownMenu.Root>
+    <DropdownMenu.Trigger class={look.action.Secondary}>
+      <Share2 class={look.iconSize.Small} />
+      {spec?.label || 'Share'}
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content align="end" class={look.shareMenu}>
+      <DropdownMenu.Item onclick={postOnX}><ExternalLink />Share on X</DropdownMenu.Item>
+      <DropdownMenu.Item onclick={copyLink}><Link />Copy link</DropdownMenu.Item>
+      {#if canCopyImage}
+        <DropdownMenu.Item onclick={copyImage}><Image />Copy image</DropdownMenu.Item>
+      {/if}
+      <DropdownMenu.Item onclick={saveImage}><Download />Save image</DropdownMenu.Item>
+      {#if hasShareSheet}
+        <DropdownMenu.Separator />
+        <DropdownMenu.Item onclick={openShareSheet}><Share2 />More ways to share</DropdownMenu.Item>
+      {/if}
+    </DropdownMenu.Content>
+  </DropdownMenu.Root>
+{:else if share?.path}
   <button
     type="button"
     class={'bg-primary text-primary-foreground inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold'}

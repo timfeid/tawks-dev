@@ -90,7 +90,7 @@ A display gets data out of `responses` in two ways:
 
 ### Inputs
 
-`DisplayType::Input { id, input }` draws a form control. `id` is the response key the value is written to. `WorkflowInput` carries the `InputType` (text, number, [dropdown](05-displays.md#dropdowns) and so on), `required`, an optional `readonly` condition, an optional `default_value` and an optional `on_change_action`. An input's value reaches your bot in one of two ways: from inside a `Form`, or through `on_change_action` for the controls that support it. The [Display reference](05-displays.md#input) has the details per input.
+`DisplayType::Input { id, input }` draws a form control. `id` is the response key the value is written to. `WorkflowInput` carries the `InputType` (text, number, [dropdown](05-displays.md#dropdowns), [date](05-displays.md#dates) and so on), `required`, an optional `readonly` condition, an optional `default_value` and an optional `on_change_action`. An input's value reaches your bot in one of two ways: from inside a `Form`, or through `on_change_action` for the controls that support it. The [Display reference](05-displays.md#input) has the details per input.
 
 ### Actions
 

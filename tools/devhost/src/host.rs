@@ -450,6 +450,7 @@ impl Host {
                 &instance.responses,
                 &instance.context,
             )?;
+            workflow_model::date::check_submitted(&nodes, &mut inputs, &instance.responses)?;
             instance.responses.extend(inputs);
             match (&action.action_type, &action.target) {
                 (ActionType::RunServerAction, Some(target)) => Some(target.clone()),

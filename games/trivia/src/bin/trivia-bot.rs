@@ -48,9 +48,10 @@ async fn register(
         bot.register_activity(
             &Activity::workflow(workflow_id, "Trivia")
                 .source("https://github.com/timfeid/tawks-dev/tree/main/games/trivia")
-                .description("Race your lobby to the right answer")
+                .description("Race each other to the right answer")
                 .icon("brain")
-                .players(1, 16),
+                .players(1, 16)
+                .plays_in_channels(),
         )
         .await?;
     }

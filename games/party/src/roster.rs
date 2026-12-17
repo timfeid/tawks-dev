@@ -128,8 +128,6 @@ pub struct Costume {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub reaction: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] pub shuffle_reactions: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")] pub reaction_pool: Vec<String>,
-    /// The pet out beside the character and what it wears. Checked by Tawks.
-    #[serde(default, skip_serializing_if = "PetLook::is_plain")] pub pet: PetLook,
     /// A palette colour per slot, in place of each item's own main colour. Checked by Tawks.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub tints: std::collections::BTreeMap<String, String>,
 }
@@ -140,25 +138,6 @@ pub fn tint_palette() -> &'static [String] {
     static COLORS: OnceLock<Vec<String>> = OnceLock::new();
     COLORS.get_or_init(|| serde_json::from_str::<Vec<Tint>>(include_str!("../../canvases/src/party/costumes/tints.json")).expect("tint palette").into_iter().map(|tint| tint.color).collect())
 }
-/// Pet store item ids; `id` is an adopted pet shown in place of the hatched one.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PetLook {
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub coat: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub hat: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub neck: Option<String>,
-    /// What its owner calls it, and its growth stage. Filled by Tawks.
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")] pub stage: Option<u8>,
-    /// The pet effect each pet wears, by pet id. Checked by Tawks.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] pub effects: std::collections::BTreeMap<String, String>,
-}
-impl PetLook {
-    pub fn is_plain(&self) -> bool { *self == Self::default() }
-    fn slots(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        [("pet", &self.id), ("pet-coat", &self.coat), ("pet-hat", &self.hat), ("pet-neck", &self.neck)].into_iter().filter_map(|(slot, id)| id.as_deref().map(|id| (slot, id)))
-    }
-}
 /// A list, or the single id (or null) older outfits saved.
 fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
     #[derive(Deserialize)]
@@ -167,7 +146,7 @@ fn one_or_many<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<
     Ok(match OneOrMany::deserialize(deserializer)? { OneOrMany::One(one) => one.into_iter().collect(), OneOrMany::Many(many) => many })
 }
 #[derive(Clone, Debug, Deserialize)]
-pub struct Wardrobe { pub costume: Costume, pub owned: Vec<String>, #[serde(default)] pub set_up: bool, #[serde(default)] pub jersey: Option<serde_json::Value> }
+pub struct Wardrobe { pub costume: Costume, pub owned: Vec<String>, #[serde(default)] pub set_up: bool, #[serde(default)] pub jersey: Option<serde_json::Value>, #[serde(default)] pub tickets: i32 }
 #[derive(Debug, Deserialize)]
 pub struct Cosmetic {pub id:String,pub slot:String,pub name:String,pub price:i32,pub icon:String,#[serde(default)] pub included_with:Option<String>,#[serde(default)] pub unlocked_by:Option<String>}
 impl Cosmetic {
@@ -192,14 +171,6 @@ pub fn reactions() -> &'static [Reaction] {
     ITEMS.get_or_init(|| serde_json::from_str(include_str!("../../canvases/src/party/reactions/catalog.json")).expect("reaction catalog"))
 }
 
-/// Pets to adopt, and coats and gear for them, sold through the same bot as clothing.
-#[derive(Debug, Deserialize)]
-pub struct PetItem {pub id:String,pub slot:String,pub name:String,pub price:i32,pub icon:String,pub description:String}
-pub fn pet_items() -> &'static [PetItem] {
-    static ITEMS: OnceLock<Vec<PetItem>>=OnceLock::new();
-    ITEMS.get_or_init(|| serde_json::from_str(include_str!("../../canvases/src/party/pets/store.json")).expect("pet store catalog"))
-}
-
 /// Comes with PuckLab, never sold; shows the owner's Lab club jersey.
 pub const PUCKLAB_JERSEY: &str = "shirt-pucklab";
 
@@ -219,8 +190,6 @@ pub fn validate_sandbox_costume(costume: &Costume, wardrobe: Option<&Wardrobe>) 
     }
     if costume.extras.iter().enumerate().any(|(i, id)| costume.extras[..i].contains(id)) { return Err("Each extra goes on once."); }
     if costume.reaction.iter().chain(&costume.reaction_pool).any(|id| !reactions().iter().any(|reaction| reaction.id == *id)) { return Err("Choose a reaction from the catalog."); }
-    if costume.pet.slots().any(|(slot, id)| !pet_items().iter().any(|item| item.id == id && item.slot == slot)) { return Err("Choose pet gear from the catalog."); }
-    if costume.pet.effects.values().any(|id| !pet_items().iter().any(|item| item.id == *id && item.slot == "pet-effect")) { return Err("Choose a pet effect from the catalog."); }
     if costume.tints.iter().any(|(slot, color)| !TINT_SLOTS.contains(&slot.as_str()) || !tint_palette().contains(color)) { return Err("Choose a colour from the palette."); }
     if let Some(id) = costume.model_id.as_deref() {
         // A bag is carried, not worn, so it goes with any character.
@@ -266,10 +235,6 @@ mod cosmetic_catalog_tests {
         let earned: Vec<_> = cosmetics().iter().filter(|item| item.unlocked_by.is_some()).map(|item| item.id.as_str()).collect();
         assert_eq!(earned, ["hat-crown", "hat-wizard", "extra-medal", "extra-halo"]);
         assert!(cosmetics().iter().filter(|item| !item.for_sale()).all(|item| item.included_with.is_some() || earned.contains(&item.id.as_str())));
-        for item in pet_items() {
-            assert!(ids.insert(item.id.as_str()), "duplicate store product {}", item.id);
-            assert_eq!(item.price, if item.slot == "pet" { 8 } else { 2 });
-        }
         let source: Vec<Cosmetic> = serde_json::from_str(include_str!("../../canvases/src/party/costumes/catalog.json")).unwrap();
         assert_eq!(cosmetics().len(), source.len() + 6);
     }

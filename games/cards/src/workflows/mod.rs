@@ -20,7 +20,8 @@ pub async fn register(bot: &TawksBot, actions: &CardGameActionIds) -> Result<()>
             .source("https://github.com/timfeid/tawks-dev/tree/main/games/cards")
             .description("Mana Clash, the collectible card game")
             .icon("layers")
-            .players(1, 4),
+            .players(1, 4)
+            .plays_in_channels(),
     )
     .await?;
     Ok(())

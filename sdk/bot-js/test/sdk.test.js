@@ -41,6 +41,16 @@ test('ui.dropdown carries its options, default and required', () => {
   assert.equal(rows.type.Input.input.type.Select.option_label, '{g.name}');
 });
 
+test('ui.dateInput carries its label, bounds, default and required', () => {
+  const played = ui.dateInput('log_game.played_on', 'Played on', { min: 'today-30', max: 'today', placeholder: 'Pick a day', default: 'today', required: true });
+  const input = played.type.Input.input;
+  assert.equal(played.type.Input.id, 'log_game.played_on');
+  assert.deepEqual(input.type.Date, { label: 'Played on', placeholder: 'Pick a day', min: 'today-30', max: 'today' });
+  assert.equal(input.required, true);
+  assert.equal(input.default_value, 'today');
+  assert.deepEqual(ui.dateInput('d', 'Day').type.Input.input.type.Date, { label: 'Day', placeholder: null, min: null, max: null });
+});
+
 test('ui.dialog defaults to a modal and takes its options', () => {
   const plain = ui.dialog('Open', 'A task', [ui.body('Hi')]).type.Dialog;
   assert.equal(plain.style, 'Modal');

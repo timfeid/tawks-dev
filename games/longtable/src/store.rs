@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::postgres::PgPool;
 
 #[async_trait]
 pub trait Store: Send + Sync {
@@ -34,7 +34,12 @@ pub struct PgStore {
 
 impl PgStore {
     pub async fn connect(url: &str) -> anyhow::Result<PgStore> {
-        let pool = PgPoolOptions::new().max_connections(4).connect(url).await?;
+        let pool = tawks_data::database::connect(
+            "longtable",
+            tawks_data::database::PoolRole::Secondary,
+            url,
+        )
+        .await?;
         sqlx::query(SCHEMA).execute(&pool).await?;
         Ok(PgStore { pool })
     }

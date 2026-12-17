@@ -157,3 +157,49 @@ input {
     box-shadow: 0 0 0 14px transparent;
   }
 }
+
+.target-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  will-change: transform;
+  z-index: 4;
+}
+
+.target-marker i {
+  width: 14px;
+  height: 14px;
+  background: var(--tag);
+  border: 2px solid #05080c;
+  transform: rotate(45deg);
+  box-shadow: 0 0 12px var(--tag);
+}
+
+.target-marker.edge i {
+  width: 0;
+  height: 0;
+  background: none;
+  border: none;
+  border-left: 10px solid transparent;
+  border-right: 10px solid transparent;
+  border-bottom: 16px solid var(--tag);
+  transform: rotate(var(--turn));
+  filter: drop-shadow(0 0 6px var(--tag));
+  box-shadow: none;
+}
+
+.target-marker span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(5, 8, 12, 0.82);
+  border: 1px solid color-mix(in srgb, var(--tag) 70%, transparent);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}

@@ -1,0 +1,514 @@
+// BuilderPane.forma — 1:1 Web `/builder` Hub Builder & Made Activities Studio + `/sim/[code]` Shared Sim Viewer
+// Backed by `hub_builder_*`, `activity_*`, and `made_shared` (NOT `bot_list_mine`!).
+
+use crate::shell_data::{BuilderCardEntry, BuilderHubEntry, BuilderReleaseEntry, MadeActivityEntry};
+
+props {
+    bind show_userlist: bool,
+    bind active_hub: String,
+    bind active_channel: String,
+}
+
+state {
+    hubs_list: Vec<BuilderHubEntry> = Vec::new(),
+    selected_niche_id: String = String::new(),
+    tab: String = "build".to_string(),
+    cards: Vec<BuilderCardEntry> = Vec::new(),
+    releases: Vec<BuilderReleaseEntry> = Vec::new(),
+    pages_list: Vec<String> = Vec::new(),
+    datasets_list: Vec<String> = Vec::new(),
+    hosts_list: Vec<String> = Vec::new(),
+    activities: Vec<MadeActivityEntry> = Vec::new(),
+    ask_draft: String = String::new(),
+    activity_draft: String = String::new(),
+    access_note: String = String::new(),
+    sim_title: String = String::new(),
+    sim_desc: String = String::new(),
+    sim_activity_id: String = String::new(),
+    reload_rev: u64 = 0,
+}
+
+effect {
+    let _rev = reload_rev;
+    let ch = active_channel;
+    let cur_nid = selected_niche_id.get_untracked();
+    let sim_code = if ch == "Sim" { crate::sim_target_code() } else { String::new() };
+    forma_core::spawn_bg(move || {
+        if !sim_code.is_empty() {
+            if let Some(sv) = crate::stack::fetch_made_shared(&sim_code) {
+                let st = sv.get("name").or_else(|| sv.get("title")).and_then(|v| v.as_str()).unwrap_or("Shared Simulation").to_string();
+                let sd = sv.get("description").and_then(|v| v.as_str()).unwrap_or("Shared Tawks Builder simulation.").to_string();
+                let aid = sv.get("activity_id").or_else(|| sv.get("id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                forma_core::post_ui_task(move || {
+                    sim_title = st;
+                    sim_desc = sd;
+                    sim_activity_id = aid;
+                });
+            }
+            return;
+        }
+        let bh = crate::shell_data::load_builder_hubs();
+        let acts = crate::shell_data::load_my_made_activities();
+        let chosen = if !cur_nid.is_empty() && bh.iter().any(|h| h.niche_id == cur_nid) {
+            cur_nid
+        } else {
+            bh.first().map(|h| h.niche_id.clone()).unwrap_or_default()
+        };
+        let (c, r) = if !chosen.is_empty() {
+            crate::shell_data::load_builder_state_cards(&chosen)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let pgs: Vec<String> = if !chosen.is_empty() {
+            crate::stack::fetch_builder_pages(&chosen)
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|p| p.get("title").or_else(|| p.get("slug")).and_then(|v| v.as_str()).map(str::to_string))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let dts: Vec<String> = if !chosen.is_empty() {
+            crate::stack::fetch_builder_datasets(&chosen)
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|d| d.get("name").or_else(|| d.get("key")).and_then(|v| v.as_str()).map(str::to_string))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let hts: Vec<String> = if !chosen.is_empty() {
+            crate::stack::fetch_builder_hosts(&chosen)
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|h| h.get("host").or_else(|| h.get("domain")).and_then(|v| v.as_str()).map(str::to_string))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        forma_core::post_ui_task(move || {
+            hubs_list = bh;
+            selected_niche_id = chosen;
+            cards = c;
+            releases = r;
+            pages_list = pgs;
+            datasets_list = dts;
+            hosts_list = hts;
+            activities = acts;
+        });
+    });
+}
+
+fn submit_builder_ask() {
+    let txt = ask_draft.trim().to_string();
+    let nid = selected_niche_id.get_untracked();
+    if txt.is_empty() || nid.is_empty() {
+        return;
+    }
+    ask_draft = String::new();
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::post_builder_message(&nid, &txt, None, false);
+        forma_core::post_ui_task(move || match res {
+            Ok(_) => {
+                reload_rev.update(|r| *r = r.wrapping_add(1));
+                crate::tawks_runtime::toast_success("Sent to Hub Builder");
+            }
+            Err(e) => crate::tawks_runtime::toast_error(&e),
+        });
+    });
+}
+
+fn submit_new_activity() {
+    let desc = activity_draft.trim().to_string();
+    if desc.is_empty() {
+        return;
+    }
+    activity_draft = String::new();
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::create_made_activity(&desc);
+        forma_core::post_ui_task(move || match res {
+            Ok(_) => {
+                reload_rev.update(|r| *r = r.wrapping_add(1));
+                crate::tawks_runtime::toast_success("Activity workshop created!");
+            }
+            Err(e) => crate::tawks_runtime::toast_error(&e),
+        });
+    });
+}
+
+fn submit_request_access() {
+    let note = access_note.trim().to_string();
+    let nid = crate::niche_uuid_for_hub("tawks").unwrap_or_else(|| "tawks".into());
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::builder_request_access(&nid, &note);
+        forma_core::post_ui_task(move || match res {
+            Ok(_) => {
+                access_note = String::new();
+                crate::tawks_runtime::toast_success("Builder access request sent");
+            }
+            Err(e) => crate::tawks_runtime::toast_error(&e),
+        });
+    });
+}
+
+view {
+    Col .pane {
+        Row .header {
+            Row .header_left {
+                Icon("sparkles") .header_icon
+                Text(if active_channel == "Sim" { "Shared Simulation".to_string() } else { "Builder".to_string() }) .title
+            }
+            Row .header_right {
+                if active_channel == "Sim" {
+                    Row(on_press: || {
+                        let code = crate::sim_target_code();
+                        forma_core::write_clipboard(&format!("{}/sim/{code}", crate::stack::PROD_WEB_URL));
+                        crate::tawks_runtime::toast_info("Copied simulation link");
+                    }) .tab_btn {
+                        Text("Copy link") .tab_lbl
+                    }
+                    Row(on_press: || active_channel = "Builder".into()) .tab_btn {
+                        Text("Open Builder") .tab_lbl
+                    }
+                } else {
+                    Row(on_press: || reload_rev = reload_rev.wrapping_add(1)) .ghost_btn {
+                        Icon("refresh-cw") .btn_icon
+                    }
+                }
+            }
+        }
+        Col .divider
+
+        Scroll .scroll {
+            Col .container {
+                if active_channel == "Sim" {
+                    Col .card_col {
+                        Text("SHARED SIMULATION") .eyebrow
+                        Text(if sim_title.is_empty() { format!("Simulation {}", crate::sim_target_code()) } else { sim_title.clone() }) .hero_title
+                        Text(sim_desc.clone()) .card_desc
+                        Row .act_row {
+                            if !sim_activity_id.is_empty() && !crate::stack::is_guest_session() {
+                                Button("Fork into my Builder", on_press: || {
+                                    let aid = sim_activity_id.clone();
+                                    forma_core::spawn_bg(move || {
+                                        let res = crate::stack::fork_made_activity(&aid);
+                                        forma_core::post_ui_task(move || match res {
+                                            Ok(_) => {
+                                                active_channel = "Builder".into();
+                                                reload_rev.update(|r| *r = r.wrapping_add(1));
+                                                crate::tawks_runtime::toast_success("Forked into your Builder!");
+                                            }
+                                            Err(e) => crate::tawks_runtime::toast_error(&e),
+                                        });
+                                    });
+                                }) .primary_btn
+                            }
+                            Button("Open in Browser", on_press: || {
+                                let code = crate::sim_target_code();
+                                crate::open_external_url(&format!("{}/sim/{code}", crate::stack::PROD_WEB_URL));
+                            }) .open_btn
+                        }
+                    }
+                } else {
+                    if hubs_list.is_empty() && activities.is_empty() {
+                    Col .card_col {
+                        Text("HUB BUILDER & ACTIVITIES") .eyebrow
+                        Text("Build pages, programs, and lobby games") .hero_title
+                        Text("You don't have Builder access to a hub yet. Request access or create a Made Activity below.") .card_desc
+                        if !crate::stack::is_guest_session() {
+                            Row .in_row {
+                                Input(bind value: access_note, placeholder: "What would you like to build?", on_submit: submit_request_access) .text_in
+                                Button("Request access", on_press: submit_request_access) .primary_btn
+                            }
+                            Row .in_row {
+                                Input(bind value: activity_draft, placeholder: "Describe a lobby game or sim to create…", on_submit: submit_new_activity) .text_in
+                                Button("New Activity", on_press: submit_new_activity) .open_btn
+                            }
+                        }
+                    }
+                    } else {
+                    // Hub Switcher + 4 Tabs (`Build` | `In this hub` | `Board` | `History` | `Activities`)
+                    Row .tabs_row {
+                        for h in hubs_list {
+                            Row(on_press: || {
+                                selected_niche_id = h.niche_id.clone();
+                                reload_rev = reload_rev.wrapping_add(1);
+                            }) .tab_btn [active: selected_niche_id == h.niche_id] {
+                                Text(h.name.clone()) .tab_lbl [active: selected_niche_id == h.niche_id]
+                            }
+                        }
+                    }
+
+                    Row .tabs_row {
+                        Row(on_press: || tab = "build".into()) .tab_btn [active: tab == "build"] {
+                            Text("Build") .tab_lbl [active: tab == "build"]
+                        }
+                        Row(on_press: || tab = "hub".into()) .tab_btn [active: tab == "hub"] {
+                            Text("In this hub") .tab_lbl [active: tab == "hub"]
+                        }
+                        Row(on_press: || tab = "board".into()) .tab_btn [active: tab == "board"] {
+                            Text(format!("Board ({})", cards.len())) .tab_lbl [active: tab == "board"]
+                        }
+                        Row(on_press: || tab = "history".into()) .tab_btn [active: tab == "history"] {
+                            Text(format!("History ({})", releases.len())) .tab_lbl [active: tab == "history"]
+                        }
+                        Row(on_press: || tab = "activities".into()) .tab_btn [active: tab == "activities"] {
+                            Text(format!("Activities ({})", activities.len())) .tab_lbl [active: tab == "activities"]
+                        }
+                    }
+
+                    if tab == "build" || tab == "board" {
+                        if !selected_niche_id.is_empty() {
+                            Row .in_row {
+                                Input(
+                                    bind value: ask_draft,
+                                    placeholder: "Ask Hub Builder to create or change a page…",
+                                    on_submit: submit_builder_ask,
+                                ) .text_in
+                                Button("Send", on_press: submit_builder_ask) .primary_btn
+                            }
+                        }
+                        if cards.is_empty() {
+                            Col .card_col {
+                                Text("No active Builder cards in this hub yet.") .card_desc
+                            }
+                        } else {
+                            for c in cards {
+                                Col .card_col {
+                                    Row .top_row {
+                                        Text(c.title.clone()) .card_title
+                                        Text(c.status.clone()) .status_pill
+                                    }
+                                    if !c.body.is_empty() && c.body != c.title {
+                                        Text(c.body.clone()) .card_desc
+                                    }
+                                    Row .act_row {
+                                        if !c.change_id.is_empty() {
+                                            Row(on_press: || {
+                                                let cid = c.change_id.clone();
+                                                forma_core::spawn_bg(move || {
+                                                    let res = crate::stack::builder_publish(&cid);
+                                                    forma_core::post_ui_task(move || match res {
+                                                        Ok(_) => {
+                                                            reload_rev.update(|r| *r = r.wrapping_add(1));
+                                                            crate::tawks_runtime::toast_success("Published change!");
+                                                        }
+                                                        Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                    });
+                                                });
+                                            }) .tab_btn {
+                                                Text("Publish") .tab_lbl
+                                            }
+                                        }
+                                        Row(on_press: || {
+                                            let cid = c.id.clone();
+                                            crate::shift_confirm::confirm(
+                                                "Dismiss this card?",
+                                                "This removes the builder card from the feed.",
+                                                "Dismiss",
+                                                true,
+                                                move || {
+                                                    forma_core::spawn_bg(move || {
+                                                        let res = crate::stack::builder_card_action("hub_builder_dismiss", "card_id", &cid);
+                                                        forma_core::post_ui_task(move || match res {
+                                                            Ok(_) => {
+                                                                reload_rev.update(|r| *r = r.wrapping_add(1));
+                                                                crate::tawks_runtime::toast_info("Card dismissed");
+                                                            }
+                                                            Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                        });
+                                                    });
+                                                },
+                                            );
+                                        }) .tab_btn {
+                                            Text("Dismiss") .tab_lbl
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if tab == "hub" {
+                        Col .card_col {
+                            Text(format!("PAGES ({})", pages_list.len())) .eyebrow
+                            if pages_list.is_empty() {
+                                Text("No builder pages in this hub yet.") .card_desc
+                            } else {
+                                for p in pages_list {
+                                    Text(format!("• {p}")) .card_desc
+                                }
+                            }
+                        }
+                        Col .card_col {
+                            Text(format!("DATASETS ({})", datasets_list.len())) .eyebrow
+                            if datasets_list.is_empty() {
+                                Text("No datasets.") .card_desc
+                            } else {
+                                for d in datasets_list {
+                                    Text(format!("• {d}")) .card_desc
+                                }
+                            }
+                        }
+                        Col .card_col {
+                            Text(format!("OUTSIDE HOSTS ({})", hosts_list.len())) .eyebrow
+                            if hosts_list.is_empty() {
+                                Text("No outside hosts configured.") .card_desc
+                            } else {
+                                for h in hosts_list {
+                                    Text(format!("• {h}")) .card_desc
+                                }
+                            }
+                        }
+                        } else {
+                            if tab == "history" {
+                        if releases.is_empty() {
+                            Col .card_col {
+                                Text("No releases published yet.") .card_desc
+                            }
+                        } else {
+                            for rel in releases {
+                                Row .card {
+                                    Col .card_body {
+                                        Text(rel.summary.clone()) .card_title
+                                        Text(rel.at.clone()) .handle
+                                    }
+                                    Row(on_press: || {
+                                        let rid = rel.id.clone();
+                                        let rsum = rel.summary.clone();
+                                        crate::shift_confirm::confirm(
+                                            "Roll back release?",
+                                            format!("Restore this hub back to \"{rsum}\"?"),
+                                            "Roll back",
+                                            true,
+                                            move || {
+                                                forma_core::spawn_bg(move || {
+                                                    let res = crate::stack::builder_card_action("hub_builder_rollback", "release_id", &rid);
+                                                    forma_core::post_ui_task(move || match res {
+                                                        Ok(_) => {
+                                                            reload_rev.update(|r| *r = r.wrapping_add(1));
+                                                            crate::tawks_runtime::toast_info("Rolled back release");
+                                                        }
+                                                        Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                    });
+                                                });
+                                            },
+                                        );
+                                    }) .open_btn {
+                                        Text("Roll back") .open_txt
+                                    }
+                                }
+                            }
+                        }
+                            } else {
+                        Row .in_row {
+                            Input(
+                                bind value: activity_draft,
+                                placeholder: "Describe a new lobby game or simulation…",
+                                on_submit: submit_new_activity,
+                            ) .text_in
+                            Button("Create", on_press: submit_new_activity) .primary_btn
+                        }
+                        if activities.is_empty() {
+                            Col .card_col {
+                                Text("No Made Activities yet.") .card_desc
+                            }
+                        } else {
+                            for a in activities {
+                                Row .card {
+                                    Col .card_body {
+                                        Row .top_row {
+                                            Text(a.name.clone()) .card_title
+                                            Text(a.status.clone()) .status_pill
+                                        }
+                                        if !a.share_code.is_empty() {
+                                            Text(format!("Share code: {}", a.share_code)) .handle
+                                        }
+                                    }
+                                    if !a.share_code.is_empty() {
+                                        Row(on_press: || {
+                                            crate::set_sim_target_code(&a.share_code);
+                                            active_channel = "Sim".into();
+                                        }) .open_btn {
+                                            Text("View Sim") .open_txt
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                            }
+                        }
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .pane { w: fill; h: fill; bg: @tawks.bg; radius: (0, 8, 0, 0); overflow: clip }
+    .header { w: fill; h: 48; pad: (0, 16); align: center; justify: between }
+    .header_left { gap: 8; align: center }
+    .header_right { gap: 6; align: center }
+    .header_icon { w: 16; h: 16; color: @tawks.primary }
+    .title { size: 14; weight: 600; color: @tawks.fg }
+    .divider { w: fill; h: 1; bg: @tawks.border }
+    .ghost_btn {
+        w: 32; h: 32; radius: 6; align: center; justify: center; color: @tawks.muted
+        :hover { bg: @tawks.hover; color: @tawks.fg }
+    }
+    .btn_icon { w: 16; h: 16 }
+
+    .scroll { w: fill; h: fill; pad: (20, 24); align: center }
+    .container { w: fill; gap: 12 }
+    .eyebrow { size: 11; weight: 700; tracking: 1.2; color: @tawks.primary }
+    .hero_title { size: 22; weight: 700; color: #ffffff }
+
+    .tabs_row { w: fill; gap: 6; wrap: true; align: center }
+    .tab_btn {
+        h: 30; pad: (0, 12); radius: 8; bg: #ffffff0e; border: 1 #ffffff18; align: center; justify: center
+        :hover { bg: #ffffff1a }
+        [active] { bg: #39ff1420; border: 1 #39ff1466 }
+    }
+    .tab_lbl {
+        size: 12; weight: 600; color: #d4d4d8
+        [active] { color: @tawks.primary }
+    }
+    .in_row { w: fill; gap: 8; align: center }
+    .text_in {
+        w: fill; h: 36; pad: (0, 12); radius: 8
+        bg: #00000066; border: 1 #ffffff1a; size: 13; color: #ffffff
+    }
+    .primary_btn {
+        h: 36; pad: (0, 16); radius: 8; bg: @tawks.primary; color: @tawks.primary_fg
+        size: 12.5; weight: 700; align: center; justify: center
+        :hover { bg: #52ff33 }
+    }
+    .act_row { gap: 8; align: center }
+
+    .card {
+        w: fill; pad: 16; gap: 14; radius: 12
+        bg: #ffffff08; border: 1 #ffffff14; align: center
+    }
+    .card_col {
+        w: fill; pad: 16; gap: 10; radius: 12
+        bg: #ffffff08; border: 1 #ffffff14
+    }
+    .card_body { w: fill; gap: 4 }
+    .top_row { w: fill; gap: 8; align: center; justify: between }
+    .card_title { size: 15; weight: 700; color: #fafafa }
+    .handle { size: 12; font: mono; color: @tawks.dim }
+    .status_pill {
+        pad: (2, 8); radius: 999; size: 10; weight: 700
+        bg: #39ff141f; color: @tawks.primary
+    }
+    .card_desc { w: fill; size: 13; color: #d4d4d8; wrap: true }
+    .open_btn {
+        pad: (7, 12); radius: 8; bg: #ffffff12; border: 1 #ffffff20; align: center
+        :hover { bg: #ffffff20 }
+    }
+    .open_txt { size: 12; weight: 600; color: #fafafa }
+}

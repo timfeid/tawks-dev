@@ -3,14 +3,19 @@
   import Hls from 'hls.js';
 
   import { onDestroy } from 'svelte';
-  import { interpolate } from '../../utils.js';
+  import { getNestedValue, interpolate } from '../../utils.js';
+  import * as look from '../../look';
   import type { Props } from '../workflow-display.svelte';
+  import { isHubVideo, readCaptions, sameOrigin, type Chapter, chaptersFrom, chapterAt, clock } from './video-source';
 
   let { display, inputs }: Props = $props();
 
   let videoElement = $state<HTMLVideoElement>();
   let hls: Hls | null = null;
   let loaded = $state(false);
+  let now = $state(0);
+  let captionsUrl = $state<string | null>(null);
+  let lastRecovery = 0;
 
   let video = $derived.by(() => {
     if (typeof display.type === 'string' || !('Video' in display.type)) {
@@ -31,6 +36,12 @@
 
   let resolvedSrc = $derived(safeInterpolate(video?.src));
   let posterSrc = $derived(mediaUrl(safeInterpolate(video?.poster_src)));
+  let captionsSrc = $derived(safeInterpolate(video?.captions_src));
+  let chapters = $derived<Chapter[]>(
+    video?.chapters_key ? chaptersFrom(getNestedValue(inputs, video.chapters_key)) : [],
+  );
+  let current = $derived(chapterAt(chapters, now));
+  let hubVideo = $derived(isHubVideo(resolvedSrc));
 
   let isDirectVideo = $derived.by(() => {
     const lower = resolvedSrc.toLowerCase();
@@ -45,9 +56,32 @@
     );
   });
 
+  $effect(() => {
+    const src = captionsSrc;
+    if (!src || !loaded) return;
+    let cancelled = false;
+    let url: string | null = null;
+    readCaptions(src).then((text) => {
+      if (cancelled || text === null) return;
+      url = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
+      captionsUrl = url;
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+      captionsUrl = null;
+    };
+  });
+
+  function showCaptions(event: Event) {
+    const track = (event.currentTarget as HTMLTrackElement).track;
+    if (track) track.mode = 'showing';
+  }
+
   let singleClickTimer: ReturnType<typeof setTimeout> | null = null;
   const SEEK_SECONDS = 10;
   const DOUBLE_CLICK_MS = 250;
+  const RECOVER_AFTER_MS = 30_000;
 
   // Visual cue state
   let cuePlayPause = $state<'play' | 'pause' | null>(null);
@@ -116,17 +150,65 @@
     }
   }
 
-  function loadAndPlay(e: MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!video || loaded) return;
+  function seekOnceReady(element: HTMLVideoElement, at: number) {
+    if (at <= 0) return;
+    if (element.readyState >= 1) element.currentTime = at;
+    else element.addEventListener('loadedmetadata', () => (element.currentTime = at), { once: true });
+  }
+
+  /** A hub's playlists come from the API with the viewer's cookie; its media from signed CDN links, without. */
+  function attachHubVideo(element: HTMLVideoElement, at: number, play: boolean) {
+    if (Hls.isSupported()) {
+      const src = resolvedSrc;
+      hls = new Hls({
+        startPosition: at > 0 ? at : -1,
+        xhrSetup: (xhr, url) => {
+          xhr.withCredentials = sameOrigin(url, src);
+        },
+      });
+      hls.on(Hls.Events.ERROR, (_event, data) => {
+        if (data.fatal) recover();
+      });
+      hls.loadSource(src);
+      hls.attachMedia(element);
+    } else {
+      element.src = resolvedSrc;
+      seekOnceReady(element, at);
+    }
+    if (play) element.play().catch(() => {});
+  }
+
+  /** Signed links run out on a long pause; a fresh playlist signs them again. */
+  function recover() {
+    const element = videoElement;
+    if (!element || Date.now() - lastRecovery < RECOVER_AFTER_MS) return;
+    lastRecovery = Date.now();
+    const at = element.currentTime;
+    const play = !element.paused;
+    hls?.destroy();
+    hls = null;
+    attachHubVideo(element, at, play);
+  }
+
+  function start(at = 0) {
+    if (!video) return;
+    if (loaded) {
+      if (videoElement) {
+        videoElement.currentTime = at;
+        videoElement.play().catch(() => {});
+      }
+      return;
+    }
     loaded = true;
 
     // Wait a tick for the <video> element to mount
     queueMicrotask(() => {
       if (!videoElement) return;
 
-      if (isDirectVideo) {
+      if (hubVideo) {
+        attachHubVideo(videoElement, at, true);
+        return;
+      } else if (isDirectVideo) {
         videoElement.src = resolvedSrc;
       } else if (Hls.isSupported()) {
         hls = new Hls();
@@ -142,8 +224,15 @@
         videoElement.src = resolvedSrc;
       }
 
+      seekOnceReady(videoElement, at);
       videoElement.play().catch(() => {});
     });
+  }
+
+  function loadAndPlay(e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    start();
   }
 
   onDestroy(() => {
@@ -151,7 +240,7 @@
   });
 </script>
 
-{#if video}
+{#snippet player()}
   {#if !loaded && posterSrc}
     <button
       type="button"
@@ -194,8 +283,13 @@
         controls
         playsinline
         class="w-full h-auto rounded-md"
+        ontimeupdate={() => (now = videoElement?.currentTime ?? 0)}
       >
-        <track kind="captions" />
+        {#if captionsUrl}
+          <track kind="captions" srclang="en" label="English" src={captionsUrl} default onload={showCaptions} />
+        {:else}
+          <track kind="captions" />
+        {/if}
       </video>
 
       <!-- Click overlay covers the video except the bottom controls bar -->
@@ -246,6 +340,33 @@
         </div>
       {/if}
     </div>
+  {/if}
+{/snippet}
+
+{#if video}
+  {#if chapters.length}
+    <div class={look.videoChapters.block}>
+      {@render player()}
+      <div class="@container w-full min-w-0">
+        <ol class={look.videoChapters.list} aria-label="Chapters">
+          {#each chapters as chapter (chapter.start)}
+            <li class="min-w-0">
+              <button
+                type="button"
+                class={[look.videoChapters.item, 'w-full', look.choiceState[current === chapter ? 'Selected' : 'Default']]}
+                aria-current={current === chapter ? 'true' : undefined}
+                onclick={() => start(chapter.start)}
+              >
+                <span class={look.videoChapters.time}>{clock(chapter.start)}</span>
+                <span class={look.videoChapters.title}>{chapter.title}</span>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      </div>
+    </div>
+  {:else}
+    {@render player()}
   {/if}
 {/if}
 

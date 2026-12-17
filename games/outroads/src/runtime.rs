@@ -42,7 +42,7 @@ pub fn definition(join_action_id: &str) -> CreateWorkflowDefinition {
         )
         .build();
     WorkflowDefinitionBuilder::new(WORKFLOW_ID, "Outroads")
-        .description("Drive real streets anywhere in the world with your lobby.")
+        .description("Drive real streets anywhere in the world with friends.")
         .starting_server_action(join_action_id)
         .response("outroads", json!(null))
         .add_actions(vec![join])
@@ -61,7 +61,7 @@ impl crate::server::Reports for BotReports {
         let web = self.web.clone();
         let report = json!({ "lobby_id": lobby_id, "game_key": GAME_KEY, "event": "started", "players": players });
         tokio::spawn(async move {
-            if let Err(error) = web.mutate::<_, ()>("game_stake_report", &report).await {
+            if let Err(error) = web.mutate::<_, ()>("prediction_game_report", &report).await {
                 tracing::warn!(%error, "a Port Run start did not reach predictions");
             }
         });
@@ -85,7 +85,7 @@ impl crate::server::Reports for BotReports {
             "meta": { "outcome": results.outcome, "payout": results.payout },
         });
         tokio::spawn(async move {
-            if let Err(error) = web.mutate::<_, ()>("game_stake_report", &stake).await {
+            if let Err(error) = web.mutate::<_, ()>("prediction_game_report", &stake).await {
                 tracing::warn!(%error, "a Port Run result did not reach predictions");
             }
             match web.mutate::<_, serde_json::Value>("game_award", &award).await {
@@ -113,9 +113,10 @@ pub async fn register(bot: &TawksBot, server: &OutroadsServer) -> Result<()> {
     bot.register_activity(
         &Activity::new(workflow_id, "Outroads", client_url)
             .source(SOURCE_URL)
-            .description("Drive real streets anywhere in the world with your lobby")
+            .description("Drive real streets anywhere in the world with friends")
             .icon("car")
-            .players(1, 16),
+            .players(1, 16)
+            .plays_in_channels(),
     )
     .await?;
     Ok(())

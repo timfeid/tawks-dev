@@ -93,6 +93,11 @@ function inputType(t: J, depth: number, im: Imports): string {
         return `${I()}.dropdownFrom(${str(v.label ?? '')}, ${str(v.items_key)}, ${str(v.as)}, ${str(v.value)}, ${str(v.option_label)}${hint})`;
       return lit(t, depth);
     }
+    case 'Date': {
+      const given = [v.min, v.max, v.placeholder].map((x: J) => opt(x));
+      while (given.length && given[given.length - 1] === 'null') given.pop();
+      return `${I()}.date(${[str(v.label ?? ''), ...given].join(', ')})`;
+    }
     case 'Checkbox':
       return `${I()}.checkbox(${str(v.label)})`;
     case 'Switch':

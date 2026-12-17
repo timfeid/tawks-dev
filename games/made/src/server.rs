@@ -25,6 +25,10 @@ use made_protocol::sim::MadeKind;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// A socket that falls this far behind on frames is dropped rather than buffered.
 const MAX_QUEUED: usize = 256;
+/// Each viewer of a share link runs a sim of their own, so a popular link
+/// must not take the sandbox's rooms from lobbies.
+const MAX_SHARE_ROOMS: usize = 24;
+const SHARE_ROOM: &str = "share:";
 
 /// The API, through the games bot's web client once it connects.
 #[derive(Default)]
@@ -68,7 +72,7 @@ impl Backend for ApiBackend {
             .await
             .ok()?
             .ok()
-            .filter(|v| !v.is_null())
+            .and_then(worn_look)
         })
     }
 
@@ -92,10 +96,22 @@ impl Backend for ApiBackend {
         })
     }
 
+    fn round(&self, args: serde_json::Value) -> Fut<'_, ()> {
+        Box::pin(async move {
+            let Some(web) = self.web() else { return };
+            if let Err(error) = web.mutate::<_, ()>("made_round", &args).await {
+                tracing::warn!(%error, "made_round failed");
+            }
+        })
+    }
+
     fn award(&self, args: serde_json::Value) -> Fut<'_, ()> {
         Box::pin(async move {
             let Some(web) = self.web() else { return };
-            if let Err(error) = web.mutate::<_, serde_json::Value>("game_award", &args).await {
+            if let Err(error) = web
+                .mutate::<_, serde_json::Value>("game_award", &args)
+                .await
+            {
                 tracing::warn!(%error, "made game_award failed");
             }
         })
@@ -186,6 +202,25 @@ impl MadeServer {
             .with_state(self.clone())
     }
 
+    /// Whether a new share viewer's room would pass the cap; an open room of theirs always does.
+    fn share_room_free(&self, lobby_id: &str) -> bool {
+        if self
+            .inner
+            .rooms
+            .get(&format!("{lobby_id}#sim"))
+            .is_some_and(|tx| !tx.is_closed())
+        {
+            return true;
+        }
+        let open = self
+            .inner
+            .rooms
+            .iter()
+            .filter(|entry| entry.key().starts_with(SHARE_ROOM) && !entry.value().is_closed())
+            .count();
+        open < MAX_SHARE_ROOMS
+    }
+
     /// A lobby's room; a sim and a game in the same lobby are kept apart by kind.
     fn room(&self, lobby_id: &str, kind: MadeKind) -> mpsc::UnboundedSender<RoomCmd> {
         let key = match kind {
@@ -253,6 +288,15 @@ async fn serve(server: MadeServer, socket: WebSocket) {
             .await;
         return;
     };
+    if claims.lobby_id.starts_with(SHARE_ROOM) && !server.share_room_free(&claims.lobby_id) {
+        let _ = sink
+            .send(send_now(&RelayMsg::Error {
+                message: "A lot of people are watching shared simulations right now. Try again in a few minutes.".into(),
+                fatal: true,
+            }))
+            .await;
+        return;
+    }
     let conn = server.inner.next_conn.fetch_add(1, Ordering::Relaxed);
     let room = server.room(&claims.lobby_id, claims.kind);
     let (out, mut outbox) = mpsc::unbounded_channel::<String>();
@@ -299,4 +343,26 @@ async fn serve(server: MadeServer, socket: WebSocket) {
     }
     let _ = room.send(RoomCmd::Leave { conn });
     writer.abort();
+}
+
+/// `party_wardrobe_for` answers with the whole wardrobe; a seat wears its costume.
+fn worn_look(wardrobe: serde_json::Value) -> Option<serde_json::Value> {
+    match wardrobe {
+        serde_json::Value::Object(mut fields) => fields.remove("costume").filter(|c| c.is_object()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::worn_look;
+    use serde_json::json;
+
+    #[test]
+    fn a_seat_wears_the_wardrobe_costume() {
+        let wardrobe = json!({ "costume": { "color": "bolt", "hat": "hat-horns" }, "owned": ["hat-horns"], "set_up": true });
+        assert_eq!(worn_look(wardrobe), Some(json!({ "color": "bolt", "hat": "hat-horns" })));
+        assert_eq!(worn_look(json!(null)), None);
+        assert_eq!(worn_look(json!({ "owned": [] })), None);
+    }
 }

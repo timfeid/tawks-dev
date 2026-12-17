@@ -1,0 +1,7 @@
+[package]
+name = "forma-check"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+forma-compiler = { path = "../forma-compiler" }

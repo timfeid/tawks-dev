@@ -71,8 +71,8 @@ fn run(players: u8, police: u8, seed: u64) -> Run {
     };
     let mut seen_impacts = std::collections::HashSet::new();
     for tick in 0..60 * 420 {
-        let world = game.time_scale() / 60.;
-        if world < 1. / 60. {
+        let world = 1. / 60.;
+        if game.focus_scale() < 1. {
             record.slow_seconds += 1. / 60.;
         }
         board.traffic_tick_city(world, &game.patrol_traffic_obstacles(), &game.patrol_sirens());
@@ -120,7 +120,7 @@ fn run(players: u8, police: u8, seed: u64) -> Run {
     }
     let view = game.view_for(Some(police));
     record.winner = game.resolved;
-    record.draw = view.draw;
+    record.draw = view.tiebreak;
     record.night_score = view.night_score;
     record.reason = view.reason.map(str::to_owned);
     record.seconds = game.time;

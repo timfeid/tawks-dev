@@ -15,17 +15,18 @@ pub const MAX_HP: i16 = 150;
 pub const SHOT_DAMAGE: i16 = 25;
 pub const SHOT_RANGE: f32 = 60.0;
 pub const FIRE_COOLDOWN: f32 = 0.22;
-/// Paintballs travel quickly, but far shots need a little elevation.
-pub const PAINTBALL_SPEED: f32 = 48.0;
+/// Paintballs travel at ~275 fps (~84 m/s), crisp up close with subtle arc at long range.
+pub const PAINTBALL_SPEED: f32 = 84.0;
 pub const PAINTBALL_GRAVITY: f32 = 9.8;
 pub const RESPAWN_SECONDS: f32 = 2.5;
-pub const ROUND_SECONDS: f32 = 90.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 pub const SERIES_ROUND_SECONDS: f32 = 25.0;
 pub const SERIES_BREAK_SECONDS: f32 = 2.5;
 pub const DIVE_SECONDS: f32 = 0.38;
 pub const DIVE_COOLDOWN: f32 = 3.0;
 
-/// Mirrored speedball lanes with inflatable bunkers and open flanks.
+/// Mirrored tournament speedball field with rounded inflatable bunkers:
+/// center 50-yard cake, home bricks, tall temples, round cans, snake beams, and doritos.
 fn arena_layout() -> (Vec<Block>, Vec<&'static str>) {
     let mut blocks = Vec::new();
     let mut kinds = Vec::new();
@@ -40,15 +41,19 @@ fn arena_layout() -> (Vec<Block>, Vec<&'static str>) {
         });
         kinds.push(kind);
     };
-    // Square midfield cover and round wing cans make the speedball lanes readable.
-    bunker("square", 0.0, 0.0, 1.8, 1.8, 2.2);
+    // Center 50-yard inflatable cake anchors midfield.
+    bunker("cake", 0.0, 0.0, 1.85, 1.85, 2.25);
     for sign in [-1.0f32, 1.0] {
-        bunker("brick", 0.0, sign * 9.5, 2.8, 0.9, 1.5);
+        // Center-lane rounded air-wall and back-center home cover off the break box.
+        bunker("brick", 0.0, sign * 9.5, 2.8, 0.9, 1.55);
+        bunker("brick", 0.0, sign * 18.8, 1.9, 0.85, 1.5);
+        // Low rounded snake tubes along the west flank and puffy doritos along the east flank.
+        bunker("snake", -20.5, sign * 3.0, 0.9, 2.75, 1.15);
+        bunker("dorito", 20.0, sign * 3.8, 1.45, 1.45, 1.85);
         for wing in [-1.0f32, 1.0] {
-            bunker("brick", wing * 9.0, sign * 6.0, 1.1, 2.5, 2.0);
-            bunker("round", wing * 16.5, sign * 13.0, 1.6, 1.6, 1.65);
-            bunker("brick", wing * 9.5, sign * 19.5, 2.1, 0.85, 1.4);
-            bunker("brick", wing * 20.5, sign * 2.0, 0.8, 2.6, 1.8);
+            bunker("temple", wing * 9.0, sign * 6.0, 1.15, 2.2, 2.05);
+            bunker("can", wing * 16.2, sign * 13.5, 1.5, 1.5, 1.85);
+            bunker("brick", wing * 9.8, sign * 19.2, 2.0, 0.85, 1.45);
         }
     }
     (blocks, kinds)
@@ -79,17 +84,30 @@ pub fn spread(spots: &[(f32, f32)], size: f32) -> Vec<(f32, f32)> {
     spots.iter().map(|&(x, z)| (x * size, z * size)).collect()
 }
 
+/// Pro speedball break-box starting slots: teammates line up shoulder-to-shoulder
+/// centered on each back endline, ready to break off the buzzer.
 pub fn spawn_points() -> Vec<(f32, f32)> {
-    vec![
-        (-22.0, -22.0),
-        (22.0, 22.0),
-        (22.0, -22.0),
-        (-22.0, 22.0),
-        (0.0, -23.0),
-        (0.0, 23.0),
-        (-14.0, -23.0),
-        (14.0, 23.0),
-    ]
+    const START_Z: f32 = ARENA_HALF - 1.4;
+    const OFFSETS: [f32; 5] = [0.0, -1.35, 1.35, -2.7, 2.7];
+    let mut points = Vec::with_capacity(OFFSETS.len() * 2);
+    for x in OFFSETS {
+        points.push((x, -START_Z));
+        points.push((x, START_Z));
+    }
+    points
+}
+
+fn team_start_pose(team: u8, slot: usize, half_x: f32, half_z: f32) -> (f32, f32, f32) {
+    const OFFSETS: [f32; 7] = [0.0, -1.35, 1.35, -2.7, 2.7, -4.05, 4.05];
+    let x = OFFSETS[slot % OFFSETS.len()].clamp(-(half_x - 2.0), half_x - 2.0);
+    let start_z = (half_z - 1.4).max(2.0);
+    if team == 0 {
+        // North start box (-z) facing straight downfield (+z)
+        (x, -start_z, std::f32::consts::PI)
+    } else {
+        // South start box (+z) facing straight downfield (-z)
+        (x, start_z, 0.0)
+    }
 }
 
 pub fn target_lane_centers(count: usize) -> Vec<f32> {
@@ -449,6 +467,7 @@ pub struct PaintBlasters {
     half_z: f32,
     player_damage: bool,
     allow_movement: bool,
+    gravity: f32,
     teams: HashMap<u8, u8>,
     /// Partners, when played in pairs: shots pass through them.
     allies: HashMap<u8, u8>,
@@ -463,17 +482,38 @@ impl PaintBlasters {
     pub fn new(contestants: &[Contestant], seed: u64) -> Self {
         let size = crate::bout::crowd_scale(contestants.len());
         let (blocks, block_kinds) = arena_layout();
+        let half_x = ARENA_HALF * size;
+        let half_z = ARENA_HALF * size;
         let spawns = spread(&spawn_points(), size);
-        let fighters = contestants
+        let assigned_sides =
+            contestants.iter().any(|c| c.team == 0) && contestants.iter().any(|c| c.team == 1);
+        let teams: HashMap<u8, u8> = contestants
             .iter()
             .enumerate()
-            .map(|(i, c)| {
-                let (x, z) = spawns[i % spawns.len()];
+            .map(|(index, c)| {
+                (
+                    c.seat,
+                    if assigned_sides {
+                        c.team.min(1)
+                    } else {
+                        (index % 2) as u8
+                    },
+                )
+            })
+            .collect();
+        let mut team_slots = [0usize; 2];
+        let fighters = contestants
+            .iter()
+            .map(|c| {
+                let team = teams.get(&c.seat).copied().unwrap_or(0);
+                let slot = team_slots[team as usize];
+                team_slots[team as usize] += 1;
+                let (x, z, yaw) = team_start_pose(team, slot, half_x, half_z);
                 let mut fighter = blank(c.seat);
                 fighter.body_width = c.body_width;
                 fighter.x = x;
                 fighter.z = z;
-                fighter.yaw = facing_center(x, z);
+                fighter.yaw = yaw;
                 fighter
             })
             .collect();
@@ -497,22 +537,6 @@ impl PaintBlasters {
             break_left: 0.0,
             last_winner: None,
         });
-        let assigned_sides =
-            contestants.iter().any(|c| c.team == 0) && contestants.iter().any(|c| c.team == 1);
-        let teams = contestants
-            .iter()
-            .enumerate()
-            .map(|(index, c)| {
-                (
-                    c.seat,
-                    if assigned_sides {
-                        c.team.min(1)
-                    } else {
-                        (index % 2) as u8
-                    },
-                )
-            })
-            .collect();
         PaintBlasters {
             fighters,
             time: 0.0,
@@ -537,6 +561,7 @@ impl PaintBlasters {
             half_z: ARENA_HALF * size,
             player_damage: true,
             allow_movement: true,
+            gravity: PAINTBALL_GRAVITY,
             teams,
             allies: contestants
                 .iter()
@@ -587,6 +612,7 @@ impl PaintBlasters {
         self.half_z = 36.0;
         self.player_damage = false;
         self.allow_movement = false;
+        self.gravity = 0.0;
         for (index, fighter) in self.fighters.iter_mut().enumerate() {
             let (x, z) = self.spawns[index % self.spawns.len()];
             fighter.x = x;
@@ -613,6 +639,7 @@ impl PaintBlasters {
         self.damage = MAX_HP;
         self.respawn_seconds = f32::INFINITY;
         self.round_seconds = f32::INFINITY;
+        self.gravity = 0.0;
         for (index, fighter) in self.fighters.iter_mut().enumerate() {
             let (x, z) = self.spawns[index % self.spawns.len()];
             fighter.x = x;
@@ -630,6 +657,7 @@ impl PaintBlasters {
         self.teams.clear();
         self.damage = SHOT_DAMAGE;
         self.respawn_seconds = RESPAWN_SECONDS;
+        self.gravity = 0.0;
         let (blocks, mut spawns) = ricochet_table();
         // Six spots seat six; any more get the middle of each short end
         // rather than doubling up on a corner.
@@ -672,6 +700,7 @@ impl PaintBlasters {
         self.damage = 50;
         self.respawn_seconds = f32::INFINITY;
         self.round_seconds = f32::INFINITY;
+        self.gravity = 0.0;
         self.teams.clear();
         // On your own you get the retake, so there is a bomb to defuse.
         let solo = self.fighters.len() == 1;
@@ -713,6 +742,7 @@ impl PaintBlasters {
         self.damage = MAX_HP;
         self.respawn_seconds = f32::INFINITY;
         self.round_seconds = f32::INFINITY;
+        self.gravity = PAINTBALL_GRAVITY;
         self.teams.clear();
     }
 
@@ -787,9 +817,9 @@ impl PaintBlasters {
         };
         let mut movement = input;
         if diving {
-            let (dx, _, dz) = fpmove::look(fighter.yaw, 0.0);
-            body.vx = dx * 12.5;
-            body.vz = dz * 12.5;
+            let glide = (-1.5 * dt).exp();
+            body.vx *= glide;
+            body.vz *= glide;
             movement.stick = Default::default();
             movement.jump = false;
             movement.crouch = true;
@@ -818,15 +848,25 @@ impl PaintBlasters {
         };
         let (ox, oy, oz) = shooter.eye();
         let (dx, dy, dz) = shooter.look();
-        let (hit, endpoint, flight, gravity) = if self.player_damage {
-            let (hit, endpoint, flight) = self.paintball_path(seat, (ox, oy, oz), (dx, dy, dz));
-            (hit, endpoint, flight, PAINTBALL_GRAVITY)
+        let (hit, endpoint, normal, flight, gravity) = if self.gravity > 0.0 {
+            let (hit, endpoint, normal, flight) =
+                self.paintball_path(seat, (ox, oy, oz), (dx, dy, dz));
+            (hit, endpoint, normal, flight, self.gravity)
         } else {
-            // Target Frenzy's wall targets score against a straight shot ray.
-            let distance = self.wall_distance((ox, oy, oz), (dx, dy, dz));
+            // Straight-shooting modes cast a single ray against walls and rivals.
+            let (wall, wall_normal) = self.wall_hit((ox, oy, oz), (dx, dy, dz));
+            let (hit, distance, normal) = if self.player_damage {
+                match self.first_target(seat, (ox, oy, oz), (dx, dy, dz), wall) {
+                    Some((target, distance)) => (Some(target), distance, None),
+                    None => (None, wall, wall_normal),
+                }
+            } else {
+                (None, wall, wall_normal)
+            };
             (
-                None,
+                hit,
                 (ox + dx * distance, oy + dy * distance, oz + dz * distance),
+                normal,
                 distance / PAINTBALL_SPEED,
                 0.0,
             )
@@ -836,6 +876,7 @@ impl PaintBlasters {
             "seat": seat,
             "from": [round(ox), round(oy), round(oz)],
             "to": [round(endpoint.0), round(endpoint.1), round(endpoint.2)],
+            "normal": normal.map(|(nx, ny, nz)| [round(nx), round(ny), round(nz)]),
             "flight": round(flight),
             "gravity": gravity,
             "hit": hit.is_some(),
@@ -880,12 +921,17 @@ impl PaintBlasters {
         seat: u8,
         origin: (f32, f32, f32),
         direction: (f32, f32, f32),
-    ) -> (Option<u8>, (f32, f32, f32), f32) {
+    ) -> (
+        Option<u8>,
+        (f32, f32, f32),
+        Option<(f32, f32, f32)>,
+        f32,
+    ) {
         let at = |travel: f32| {
             let seconds = travel / PAINTBALL_SPEED;
             (
                 origin.0 + direction.0 * travel,
-                origin.1 + direction.1 * travel - 0.5 * PAINTBALL_GRAVITY * seconds * seconds,
+                origin.1 + direction.1 * travel - 0.5 * self.gravity * seconds * seconds,
                 origin.2 + direction.2 * travel,
             )
         };
@@ -897,7 +943,8 @@ impl PaintBlasters {
             let delta = (end.0 - start.0, end.1 - start.1, end.2 - start.2);
             let length = (delta.0 * delta.0 + delta.1 * delta.1 + delta.2 * delta.2).sqrt();
             let ray = (delta.0 / length, delta.1 / length, delta.2 / length);
-            let wall = self.wall_distance(start, ray).min(length);
+            let (raw_wall, raw_normal) = self.wall_hit(start, ray);
+            let wall = raw_wall.min(length);
             // Target Frenzy shares the blaster, but contestants cannot be hit.
             if self.player_damage {
                 if let Some((target, distance)) = self.first_target(seat, start, ray, wall) {
@@ -910,6 +957,7 @@ impl PaintBlasters {
                     return (
                         Some(target),
                         hit,
+                        None,
                         (travel + (next - travel) * fraction) / PAINTBALL_SPEED,
                     );
                 }
@@ -923,17 +971,27 @@ impl PaintBlasters {
                         start.1 + delta.1 * fraction,
                         start.2 + delta.2 * fraction,
                     ),
+                    raw_normal,
                     (travel + (next - travel) * fraction) / PAINTBALL_SPEED,
                 );
             }
             travel = next;
         }
-        (None, at(self.shot_range), self.shot_range / PAINTBALL_SPEED)
+        (
+            None,
+            at(self.shot_range),
+            None,
+            self.shot_range / PAINTBALL_SPEED,
+        )
     }
 
-    /// How far a shot travels before a block or a wall stops it.
-    fn wall_distance(&self, origin: (f32, f32, f32), dir: (f32, f32, f32)) -> f32 {
-        fpmove::clear_distance(
+    /// How far a shot travels before a block or a wall stops it, plus the hit surface normal.
+    fn wall_hit(
+        &self,
+        origin: (f32, f32, f32),
+        dir: (f32, f32, f32),
+    ) -> (f32, Option<(f32, f32, f32)>) {
+        fpmove::clear_hit(
             origin,
             dir,
             &self.blocks,
@@ -992,8 +1050,12 @@ impl PaintBlasters {
         series.round += 1;
         series.left = SERIES_ROUND_SECONDS;
         series.break_left = 0.0;
-        for (index, fighter) in self.fighters.iter_mut().enumerate() {
-            let (x, z) = self.spawns[index % self.spawns.len()];
+        let mut team_slots = [0usize; 2];
+        for fighter in &mut self.fighters {
+            let team = self.teams.get(&fighter.seat).copied().unwrap_or(0);
+            let slot = team_slots[team as usize];
+            team_slots[team as usize] += 1;
+            let (x, z, yaw) = team_start_pose(team, slot, self.half_x, self.half_z);
             let (seat, kills, deaths, body_width) = (
                 fighter.seat,
                 fighter.kills,
@@ -1003,7 +1065,7 @@ impl PaintBlasters {
             *fighter = Fighter {
                 x,
                 z,
-                yaw: facing_center(x, z),
+                yaw,
                 kills,
                 deaths,
                 body_width,
@@ -1184,10 +1246,16 @@ impl Bout for PaintBlasters {
                 && !fighter.dive_held
                 && fighter.dive_cooldown <= 0.0
                 && fighter.alive()
-                && fighter.on_ground
+                && (fighter.on_ground || fighter.dive_for > 0.0)
             {
                 fighter.dive_for = DIVE_SECONDS;
                 fighter.dive_cooldown = DIVE_COOLDOWN;
+                let (dx, _, dz) = fpmove::look(input.yaw, 0.0);
+                let speed = crate::bout::BodyProfile::new(fighter.body_width).speed;
+                fighter.vx = dx * 12.5 * speed;
+                fighter.vz = dz * 12.5 * speed;
+                fighter.vy = 2.2;
+                fighter.on_ground = false;
                 events.push(json!({"kind":"dive","seat":seat}));
             }
             fighter.dive_held = dive_pressed;
@@ -1291,7 +1359,7 @@ impl Bout for PaintBlasters {
             let want_yaw = (-dx).atan2(-dz) + brain.aim_error.0;
             let flight = distance / PAINTBALL_SPEED;
             let rise = (target.y + PLAYER_HEIGHT * 0.55) - (me.y + EYE_HEIGHT)
-                + 0.5 * PAINTBALL_GRAVITY * flight * flight;
+                + 0.5 * self.gravity * flight * flight;
             let want_pitch = (rise / distance).atan() + brain.aim_error.1;
             // Swing toward the mark rather than snapping onto it.
             let track = self.skill(seat).tracking();
@@ -1318,7 +1386,16 @@ impl Bout for PaintBlasters {
                 0.0
             };
             input.stick = crate::bout::Stick {
-                x: brain.strafe * if visible { 0.9 } else { 0.3 },
+                x: if visible {
+                    brain.strafe * 0.9
+                } else {
+                    let flank = if brain.strafe == 0.0 {
+                        if seat % 2 == 0 { -1.0 } else { 1.0 }
+                    } else {
+                        brain.strafe
+                    };
+                    flank * 0.75
+                },
                 z: -toward,
             }
             .clamped();
@@ -1451,6 +1528,11 @@ mod tests {
         game.step(&[], 0.016, &mut events);
         game.step(&[(0, input)], 0.016, &mut events);
         assert_eq!(events.iter().filter(|e| e["kind"] == "dive").count(), 1);
+        for _ in 0..6 {
+            game.step(&[], 0.016, &mut events);
+        }
+        assert!(game.fighters[0].y > 0.0, "dive performs a brief hop");
+        assert!(game.fighters[0].z < -1.0, "dive glides cleanly across the floor: {}", game.fighters[0].z);
     }
 
     #[test]
@@ -1513,7 +1595,8 @@ mod tests {
             .find(|event| event["kind"] == "splat")
             .unwrap();
         assert_eq!(shot["hit"], true);
-        assert!(shot["flight"].as_f64().unwrap() > 0.3);
+        let flight = shot["flight"].as_f64().unwrap();
+        assert!(flight > 0.15 && flight < 0.3, "unexpected flight time {flight}");
         assert!(shot["to"][1].as_f64().unwrap() < EYE_HEIGHT as f64);
         assert_eq!(shot["to"][0], splat["x"]);
         assert_eq!(shot["to"][1], splat["y"]);
@@ -1543,6 +1626,112 @@ mod tests {
                 .filter(|fighter| fighter.z > 0.0)
                 .count(),
             2
+        );
+    }
+
+    #[test]
+    fn only_paintball_modes_apply_gravity_drop() {
+        let assert_arcing_mode = |configure: fn(&mut PaintBlasters)| {
+            let mut game = PaintBlasters::new(&players(2), 11);
+            configure(&mut game);
+            game.blocks.clear();
+            game.fighters[0].x = 0.0;
+            game.fighters[0].y = 0.0;
+            game.fighters[0].z = 0.0;
+            game.fighters[0].yaw = 0.0;
+            game.fighters[0].pitch = 0.0;
+            game.fighters[1].x = 0.0;
+            game.fighters[1].y = 0.0;
+            game.fighters[1].z = -24.0;
+            let mut events = Vec::new();
+            game.fire(0, &mut events);
+            let shot = events.iter().find(|e| e["kind"] == "shot").unwrap();
+            assert!((shot["gravity"].as_f64().unwrap() - PAINTBALL_GRAVITY as f64).abs() < 1e-4);
+            assert!(
+                shot["to"][1].as_f64().unwrap() < EYE_HEIGHT as f64 - 0.3,
+                "paintball should drop noticeably over 24m"
+            );
+        };
+        assert_arcing_mode(|_| {});
+        assert_arcing_mode(|g| {
+            g.use_team_field(Vec::new(), Vec::new(), 30.0, 30.0);
+            g.set_team(0, 0);
+            g.set_team(1, 1);
+        });
+
+        let assert_straight_combat = |configure: fn(&mut PaintBlasters)| {
+            let mut game = PaintBlasters::new(&players(2), 12);
+            configure(&mut game);
+            game.blocks.clear();
+            game.fighters[0].x = 0.0;
+            game.fighters[0].y = 0.0;
+            game.fighters[0].z = 0.0;
+            game.fighters[0].yaw = 0.0;
+            game.fighters[0].pitch = 0.0;
+            game.fighters[1].x = 0.0;
+            game.fighters[1].y = 0.0;
+            game.fighters[1].z = -20.0;
+            let mut events = Vec::new();
+            game.fire(0, &mut events);
+            let shot = events.iter().find(|e| e["kind"] == "shot").unwrap();
+            assert_eq!(shot["gravity"].as_f64().unwrap(), 0.0);
+            assert_eq!(shot["hit"], true);
+            assert!(
+                (shot["to"][1].as_f64().unwrap() - EYE_HEIGHT as f64).abs() < 1e-3,
+                "straight shot should hit at eye height with zero drop"
+            );
+        };
+        assert_straight_combat(PaintBlasters::use_popgun_knockout);
+        assert_straight_combat(PaintBlasters::use_ricochet_table);
+        assert_straight_combat(PaintBlasters::use_retake_site);
+
+        let mut target = PaintBlasters::new(&players(2), 13);
+        target.use_target_range();
+        target.fighters[0].yaw = 0.0;
+        target.fighters[0].pitch = 0.0;
+        let mut events = Vec::new();
+        target.fire(0, &mut events);
+        let shot = events.iter().find(|e| e["kind"] == "shot").unwrap();
+        assert_eq!(shot["gravity"].as_f64().unwrap(), 0.0);
+        assert_eq!(shot["hit"], false);
+        assert!(
+            (shot["to"][1].as_f64().unwrap() - EYE_HEIGHT as f64).abs() < 1e-3,
+            "target range should shoot straight at eye height"
+        );
+    }
+
+    #[test]
+    fn speedball_teams_start_in_pro_break_boxes_and_misses_report_surface_normal() {
+        let mut contestants = players(4);
+        contestants[0].team = 0;
+        contestants[1].team = 0;
+        contestants[2].team = 1;
+        contestants[3].team = 1;
+        let mut game = PaintBlasters::new(&contestants, 29);
+        // Team 0 lines up tight at the north start box facing downfield (+z, yaw = PI).
+        for seat in [0u8, 1] {
+            let f = game.fighters.iter().find(|f| f.seat == seat).unwrap();
+            assert!(f.z < -(ARENA_HALF - 2.0), "team 0 starts on north endline: {}", f.z);
+            assert!(f.x.abs() <= 2.0, "team 0 clustered in start box: {}", f.x);
+            assert!((f.yaw - std::f32::consts::PI).abs() < 1e-3);
+        }
+        // Team 1 lines up tight at the south start box facing downfield (-z, yaw = 0).
+        for seat in [2u8, 3] {
+            let f = game.fighters.iter().find(|f| f.seat == seat).unwrap();
+            assert!(f.z > ARENA_HALF - 2.0, "team 1 starts on south endline: {}", f.z);
+            assert!(f.x.abs() <= 2.0, "team 1 clustered in start box: {}", f.x);
+            assert!(f.yaw.abs() < 1e-3);
+        }
+        // Firing straight into the center home brick reports an outward surface normal for splatter decals.
+        let mut events = Vec::new();
+        game.fire(0, &mut events);
+        let shot = events.iter().find(|e| e["kind"] == "shot").unwrap();
+        assert_eq!(shot["hit"], false);
+        let normal = shot["normal"].as_array().expect("surface hit includes normal");
+        assert_eq!(normal.len(), 3);
+        assert!(
+            normal[2].as_f64().unwrap() < -0.5,
+            "north-side face of home bunker has -z normal, got {normal:?}"
         );
     }
 }

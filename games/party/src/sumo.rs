@@ -17,7 +17,7 @@ pub const ARENA_RADIUS: f32 = 11.0;
 pub const ARENA_MIN_RADIUS: f32 = 2.9;
 pub const SHRINK_FROM: f32 = 14.0;
 pub const SHRINK_UNTIL: f32 = 58.0;
-pub const ROUND_SECONDS: f32 = 75.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 /// A touch closing slower than this just moves the two of them apart.
 pub const SHOVE_FLOOR: f32 = 1.4;
 /// What the speed you ran in with is worth to whoever takes it.

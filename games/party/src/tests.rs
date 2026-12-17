@@ -150,6 +150,7 @@ fn join_passes_are_signed_and_expire() {
     let secret = [7u8; 32];
     let claims = Claims {
         game: None,
+        pinned: false,
         match_id: "m".into(),
         user_id: "u".into(),
         name: "U".into(),
@@ -159,6 +160,7 @@ fn join_passes_are_signed_and_expire() {
         guest: false,
         drives: Vec::new(),
         owner: false,
+        library: false,
     };
     let token = auth::sign(&claims, &secret);
     assert_eq!(auth::verify(&token, &secret, 999), Some(claims));
@@ -1783,7 +1785,7 @@ fn the_hill_is_won_by_whoever_holds_the_top_longest() {
     assert!(game.placements().is_none());
 
     // Seat 0 walks in while the rest stand still.
-    for _ in 0..(60 * 61) {
+    for _ in 0..(60 * 212) {
         let stick = Stick { x: 0.0, z: 0.0 };
         let input = crate::bout::Input::from_stick(stick);
         let bot = game.bot_input(0, TICK_DT);
@@ -2488,12 +2490,12 @@ fn every_registered_minigame_has_a_live_bot_simulation_and_result() {
     // fails one test instead of silently shipping a dead selection.
     assert_eq!(
         BOUTS.len(),
-        74,
+        87,
         "the registry holds every implemented bout"
     );
     for (index, spec) in BOUTS.iter().enumerate() {
         let key = spec.key;
-        let seats = contestants(u8::try_from(spec.min_players.max(4)).unwrap(), true);
+        let seats = contestants(u8::try_from(spec.min_players.max(4).min(spec.max_players)).unwrap(), true);
         let mut game =
             create(key, &seats, 900 + index as u64).expect("registered game has a factory");
         assert_eq!(game.key(), key);
@@ -2503,12 +2505,14 @@ fn every_registered_minigame_has_a_live_bot_simulation_and_result() {
             "{key} reports its own snapshot kind"
         );
         let mut events = Vec::new();
-        // Speedball can play all seven rounds. Crownfall has a draft and a
-        // ten-minute Crown objective; other bouts keep the 100-second bound.
+        // Speedball can play all seven rounds. A Crownfall Clash may run from
+        // its draft to the hard stop; standalone minigames run 3-5 minutes.
         let max_ticks = match key {
-            "shooter" => 12_000,
-            "pet_teamfight" => 41_000,
-            _ => 6_000,
+            "shooter" => 24_000,
+            "pet_teamfight" | "pet_yuletide" | "pet_summit" | "pet_crowntrain" => 180_000,
+            "pet_crownrush" => 120_000,
+            "pet_crownduel" => 120_000,
+            _ => 18_000,
         };
         for _ in 0..max_ticks {
             let inputs: Vec<(u8, Input)> = seats
@@ -3160,99 +3164,6 @@ fn tank_bots_trade_shots_and_the_round_is_scored_on_wrecks() {
     );
 }
 
-#[test]
-fn the_titan_only_takes_hits_while_it_is_winded() {
-    use crate::titan::{CORE_RANGE, TITAN_HEALTH, TITAN_RADIUS, TitanSiege};
-    let mut game = TitanSiege::new(&contestants(2, false), 7);
-    game.raiders[0].run = crate::ground::Runner::at(0.0, TITAN_RADIUS + CORE_RANGE - 1.0);
-    let swing = Input {
-        fire: true,
-        ..Default::default()
-    };
-    let mut events = Vec::new();
-    game.step(&[(0, swing)], TICK_DT, &mut events);
-    assert_eq!(
-        game.health, TITAN_HEALTH,
-        "swinging at a guarded titan does nothing"
-    );
-    assert!(events.iter().any(|e| e["kind"] == "swing"));
-
-    // Wait for it to swing and be caught out, then hit the core.
-    let mut steps = 0;
-    while !game.open() && steps < (20.0 / TICK_DT) as usize {
-        game.step(&[], TICK_DT, &mut events);
-        steps += 1;
-    }
-    assert!(game.open(), "the titan wound up and got winded");
-    game.raiders[0].run = crate::ground::Runner::at(game.x, game.z + TITAN_RADIUS + 1.0);
-    game.raiders[0].cooldown = 0.0;
-    // They may have been floored while waiting for the opening.
-    game.raiders[0].down_for = 0.0;
-    // A swing off the core's throb glances off.
-    while game.on_beat() {
-        game.step(&[], TICK_DT, &mut events);
-    }
-    game.step(&[(0, swing)], TICK_DT, &mut events);
-    assert_eq!(game.health, TITAN_HEALTH, "an off-beat swing glances off");
-    assert!(events.iter().any(|e| e["kind"] == "glance"));
-    game.raiders[0].cooldown = 0.0;
-    while !game.on_beat() {
-        game.step(&[], TICK_DT, &mut events);
-    }
-    game.raiders[0].run = crate::ground::Runner::at(game.x, game.z + TITAN_RADIUS + 1.0);
-    game.raiders[0].down_for = 0.0;
-    game.step(&[(0, swing)], TICK_DT, &mut events);
-    assert_eq!(
-        game.health,
-        TITAN_HEALTH - crate::titan::CRITICAL_DAMAGE,
-        "a strike on the throb is a critical"
-    );
-    assert!(
-        events
-            .iter()
-            .any(|e| e["kind"] == "strike_core" && e["seat"] == 0)
-    );
-    assert_eq!(game.raiders[0].hits, 1);
-}
-
-#[test]
-fn the_titan_floors_anyone_who_stands_in_its_attack() {
-    use crate::titan::TitanSiege;
-    let mut game = TitanSiege::new(&contestants(2, false), 3);
-    game.raiders[0].run = crate::ground::Runner::at(0.0, 4.0);
-    game.raiders[1].run = crate::ground::Runner::at(0.0, 5.0);
-    let mut events: Vec<Value> = Vec::new();
-    let mut steps = 0;
-    while !events.iter().any(|e| e["kind"] == "floored") && steps < (25.0 / TICK_DT) as usize {
-        // Stand still right next to it and take whatever comes.
-        game.raiders[0].run.x = 0.0;
-        game.raiders[0].run.z = game.z + 4.0;
-        game.step(&[], TICK_DT, &mut events);
-        steps += 1;
-    }
-    assert!(
-        events.iter().any(|e| e["kind"] == "floored"),
-        "standing in it hurts"
-    );
-    assert!(game.raiders.iter().any(|r| r.downs > 0));
-}
-
-#[test]
-fn a_siege_party_of_bots_wears_the_titan_down() {
-    use crate::titan::TitanSiege;
-    let mut game = TitanSiege::new(&contestants(4, true), 23);
-    let mut events = Vec::new();
-    run_bots(&mut game, 4, 110.0, &mut events);
-    let placements = game.placements().expect("the siege ended");
-    assert_eq!(placements.iter().map(|g| g.len()).sum::<usize>(), 4);
-    assert!(
-        events.iter().any(|e| e["kind"] == "strike_core"),
-        "they got hits in"
-    );
-    let hits: u32 = game.raiders.iter().map(|r| r.hits).sum();
-    assert!(hits >= 5, "the titan took a beating, {hits} hits");
-}
-
 fn bots_at(count: u8, skill: f32) -> Vec<Contestant> {
     (0..count)
         .map(|seat| Contestant::bot(seat, skill))
@@ -3490,7 +3401,7 @@ fn coin_scramble_rains_gold_late_and_the_lead_turns_over() {
     let mut leaders: Vec<u8> = Vec::new();
     let mut first_gold: Option<f32> = None;
     let mut steps = 0usize;
-    while game.placements().is_none() && steps < (120.0 / TICK_DT) as usize {
+    while game.placements().is_none() && steps < (240.0 / TICK_DT) as usize {
         let inputs: Vec<(u8, Input)> = (0..4).map(|s| (s, game.bot_input(s, TICK_DT))).collect();
         game.step(&inputs, TICK_DT, &mut events);
         steps += 1;
@@ -3505,8 +3416,8 @@ fn coin_scramble_rains_gold_late_and_the_lead_turns_over() {
     }
     let played = steps as f32 * TICK_DT;
     assert!(
-        (45.0..=75.0).contains(&played),
-        "a round runs about a minute, {played}"
+        (45.0..=225.0).contains(&played),
+        "a round runs inside the match clock, {played}"
     );
     assert!(
         first_gold.unwrap_or(0.0) >= SCRAMBLE_SECONDS - GOLD_FROM,
@@ -3692,7 +3603,7 @@ fn tug_of_war_bots_pull_a_round_out_and_the_rope_decides_it() {
     let mut game = TugOfWar::new(&seats, 29);
     let mut events = Vec::new();
     let mut seconds = 0.0;
-    while game.placements().is_none() && seconds < 90.0 {
+    while game.placements().is_none() && seconds < 200.0 {
         let inputs: Vec<(u8, Input)> = seats
             .iter()
             .map(|seat| (seat.seat, game.bot_input(seat.seat, TICK_DT)))
@@ -3704,8 +3615,8 @@ fn tug_of_war_bots_pull_a_round_out_and_the_rope_decides_it() {
     assert_eq!(placements.len(), 2, "a team bout ends with two sides");
     assert_eq!(placements.iter().flatten().count(), 4);
     assert!(
-        (25.0..60.0).contains(&seconds),
-        "a round of bots runs about a minute: {seconds}"
+        (25.0..=190.0).contains(&seconds),
+        "a round of bots runs inside the match clock: {seconds}"
     );
     let heaves = events.iter().filter(|e| e["kind"] == "heave").count();
     assert!(heaves > 100, "both sides keep hauling: {heaves}");
@@ -4086,7 +3997,7 @@ fn a_table_of_bots_plays_memory_out_inside_the_registry_budget() {
     for skill in [0.15, 0.4, 0.7, 1.0] {
         for seed in 0..12 {
             let (_, seconds, events) = memory_bots(&bots_at(4, skill), seed);
-            assert!(seconds < 95.0, "skill {skill} seed {seed} took {seconds}s");
+            assert!(seconds < 240.0, "skill {skill} seed {seed} took {seconds}s");
             assert!(
                 events.iter().any(|e| e["kind"] == "stomp"),
                 "skill {skill} seed {seed}: the bots walk tiles"
@@ -5253,4 +5164,38 @@ fn real_party_opening_results_show_the_exact_rewards_then_enter_round_one_once()
     assert_eq!(board.tokens.iter().map(|t|t.space).collect::<Vec<_>>(),spots);
     for reward in rewards.unwrap(){let token=board.tokens.iter().find(|t|t.seat==reward.seat).unwrap();assert_eq!(token.coins,reward.coins);assert_eq!(token.items.len(),1);}
     assert_eq!(board.log.iter().filter(|e|e["kind"]=="award").count(),4,"one draw each, once");
+}
+
+#[test]
+fn a_card_table_entry_keeps_the_room_on_its_game() {
+    let mut room = Room::new("pinned-table", 6);
+    room.connect("u0", "P0", "").unwrap();
+    room.connect("u1", "P1", "").unwrap();
+    assert!(room.view().party_mode);
+    room.pin_game(crate::landlord::KEY);
+    let view = room.view();
+    assert_eq!(view.minigame, crate::landlord::KEY);
+    assert_eq!(view.pinned, Some(crate::landlord::KEY));
+    assert!(!view.party_mode, "a card game is never a Tawkathon round");
+    assert_eq!(room.choose_mode("u0", true), Err(RoomError::Pinned));
+    assert_eq!(room.choose_game("u0", "bumper"), Err(RoomError::Pinned));
+    room.start("u0").unwrap();
+    assert_eq!(room.phase, Phase::Table);
+    room.unpin();
+    assert_eq!(room.view().pinned, None);
+}
+
+#[test]
+fn a_table_rig_is_refused_off_a_dev_stack() {
+    let mut room = Room::new("rigged-table", 5);
+    room.connect("u0", "P0", "").unwrap();
+    room.connect("u1", "P1", "").unwrap();
+    room.choose_game("u0", crate::landlord::KEY).unwrap();
+    room.start("u0").unwrap();
+    let give = serde_json::json!({"dev": {"give": [0]}});
+    assert_eq!(room.table_act("u0", give.clone()), Err(RoomError::NoDevTools));
+    room.dev_tools = true;
+    room.table_act("u0", give).unwrap();
+    let (_, view) = room.table_view(room.table_seat_of("u0")).unwrap();
+    assert!(view["hand"].as_array().unwrap().iter().any(|c| c == 0));
 }

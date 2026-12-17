@@ -34,7 +34,7 @@ fn pads_sit_away_from_every_heist_building() {
     let spots = pad_spots();
     assert!(spots.len() >= 12, "{}", spots.len());
     for p in spots {
-        for l in [BANK, POWER, ESCAPE, JAIL] {
+        for l in [BANK, POWER, JAIL].into_iter().chain(city_buildings::GARAGES.iter().map(|g| g.van)) {
             assert!(distance(p, l) > 10.);
         }
         assert!(walkable(p));
@@ -206,16 +206,75 @@ fn a_takedown_knocks_a_robber_down_and_never_arrests() {
     let mut g = game();
     put(&mut g, 0, (0., 0.));
     put(&mut g, 1, (0., 2.5));
-    assert!(!g.takedown(0, 0.), "a dive requires a callout and Clarity");
-    assert!(g.callout(0, 0.));
-    assert!(g.clarity(0, true));
+    // DbD-style officer lunge works immediately on foot without requiring Clarity first.
     assert!(g.takedown(0, 0.));
-    g.clarity(0, false);
     tick(&mut g, 0.5, &[]);
     assert!(me(&g, 1).stun > 0., "down");
     assert!(g.arrests.is_empty(), "a takedown never arrests");
     assert!(me(&g, 0).stun <= 0., "no flop on a hit");
     assert!(!g.takedown(0, 0.), "on cooldown");
+}
+
+#[test]
+fn dbd_terror_tracks_sneak_flashbang_save_and_intermission_items() {
+    let mut g = game();
+    put(&mut g, 0, (0., 0.));
+    put(&mut g, 1, (0., 10.));
+    // Crew feels rising terror radius when officer is close.
+    let v_crew = g.view_for(Some(1));
+    assert!(v_crew.terror > 0.3 && v_crew.terror <= 1.0, "terror={}", v_crew.terror);
+    // Running crew leaves snow scratch marks visible to police; sneaking leaves none.
+    let stick = Stick { x: 0., z: 1. };
+    tick(&mut g, 0.6, &[(1, stick, 0.)]);
+    assert!(!g.view_for(Some(0)).tracks.is_empty(), "police see running tracks");
+    assert!(g.view_for(Some(1)).tracks.is_empty(), "crew do not see police track overlay");
+    g.set_crouch(1, true);
+    let before_tracks = g.view_for(Some(0)).tracks.len();
+    tick(&mut g, 0.6, &[(1, stick, 0.)]);
+    assert!(g.view_for(Some(0)).tracks.len() <= before_tracks, "sneaking leaves no new tracks");
+    g.set_crouch(1, false);
+    // Flashbang blinds & stuns nearby officer and breaks an active arrest (DbD flashlight save!).
+    put(&mut g, 0, (0., 0.));
+    put(&mut g, 1, (0., 1.2));
+    put(&mut g, 2, (0., 3.5));
+    g.start_arrest(0, 1);
+    assert!(!g.arrests.is_empty());
+    give(&mut g, 2, ItemKind::Flashbang);
+    assert!(g.use_item(2, ItemAct::Throw, std::f32::consts::PI));
+    assert!(g.arrests.is_empty(), "flashbang forces officer to drop cuffed robber");
+    assert!(me(&g, 0).blind > 0. && me(&g, 0).stun > 0., "officer blinded and stunned");
+    // Police Taser & RadarFlare & TurboSiren all fire cleanly.
+    if let Some(cop) = g.actors.iter_mut().find(|a| a.seat == 0) {
+        cop.stun = 0.;
+        cop.blind = 0.;
+    }
+    if let Some(robber) = g.actors.iter_mut().find(|a| a.seat == 1) {
+        robber.immune = 0.;
+    }
+    put(&mut g, 0, (0., 0.));
+    put(&mut g, 1, (0., 5.5));
+    put(&mut g, 2, (-12., 0.));
+    give(&mut g, 0, ItemKind::Taser);
+    assert!(g.use_item(0, ItemAct::Throw, 0.));
+    assert!(me(&g, 1).stun > 0., "taser jolts fleeing robber at range");
+    give(&mut g, 0, ItemKind::RadarFlare);
+    assert!(g.use_item(0, ItemAct::Place, 0.));
+    assert!(!g.flashes.is_empty(), "radar flare pings free crew");
+    give(&mut g, 0, ItemKind::TurboSiren);
+    g.actors.iter_mut().find(|a| a.seat == 0).unwrap().tire = 10.;
+    assert!(g.use_item(0, ItemAct::Place, 0.));
+    assert!(me(&g, 0).turbo > 0. && me(&g, 0).tire == 0., "turbo overdrive fixes flat tire");
+    // Intermission minigame placements award real items for the next night!
+    let placements = vec![vec![1], vec![0], vec![2]];
+    let preview = g.preview_intermission_rewards(&placements);
+    assert_eq!(preview.len(), 3);
+    assert!(preview.iter().find(|r| r.seat == 1).unwrap().bonus_tools);
+    g.next_job(&placements);
+    for r in &preview {
+        let a = me(&g, r.seat);
+        assert_eq!(a.item, Some(r.item), "seat {} received intermission item", r.seat);
+        assert_eq!(a.intermission_gift, Some(r.item));
+    }
 }
 
 fn landed_pin() -> CityGame {
@@ -285,21 +344,53 @@ fn a_missed_takedown_flops_and_a_dodge_makes_it_miss() {
 }
 
 #[test]
-fn clarity_requires_a_callout_and_release_starts_recharge() {
+fn clarity_marks_the_suspect_in_sight_and_release_starts_recharge() {
     let mut g = game();
     put(&mut g, 0, (0., 0.));
     put(&mut g, 1, (0., 3.));
-    assert!(!g.clarity(0, true));
-    assert!(g.callout(0, 0.));
-    assert!(g.clarity(0, true));
+    g.actors[0].yaw = std::f32::consts::PI;
+    assert!(!g.clarity(0, true), "nobody in front to mark");
+    g.actors[0].yaw = 0.;
+    assert!(g.clarity(0, true), "holding Clarity marks the robber ahead");
+    assert_eq!(g.view_for(Some(0)).callout, Some([0, 1]));
     tick(&mut g, 0.2, &[]);
-    assert!(g.time_scale() < 1.);
+    assert!(g.focus_scale() < 1.);
     assert!(g.clarity(0, false));
-    assert_eq!(g.time_scale(), 1.);
+    assert_eq!(g.focus_scale(), 1.);
     assert!(!g.clarity(0, true), "Clarity cannot restart during recharge");
     tick(&mut g, 5.1, &[]);
-    assert!(g.callout(0, 0.));
     assert!(g.clarity(0, true));
+}
+
+#[test]
+fn clarity_slows_only_the_people_near_its_officer() {
+    let mut g = CityGame::new(
+        &[(0, false), (1, false), (2, false), (3, false)],
+        CityConfig::default(),
+        false,
+    );
+    g.briefing_left = 0.;
+    g.time = 3.;
+    put(&mut g, 0, (0., 0.));
+    put(&mut g, 1, (0., 3.));
+    put(&mut g, 2, (0., 10.));
+    put(&mut g, 3, (-28., 28.));
+    assert!(g.clarity(0, true));
+    tick(&mut g, 0.3, &[]);
+    assert!(g.focus_scale() < 1.);
+    assert!(g.view_for(Some(1)).slow < 1., "the suspect feels it");
+    assert!(g.view_for(Some(2)).slow < 1., "so does a robber ten metres off");
+    assert_eq!(g.view_for(Some(3)).slow, 1., "across town nothing changes");
+    let (near, far) = (me(&g, 2).at, me(&g, 3).at);
+    let clock = g.time;
+    // Straight ahead: only sideways steps get the bubble's strafe boost.
+    let ahead = Stick { x: 0., z: 1. };
+    g.tick(DT, &[(2, ahead, 0.), (3, ahead, 0.)], &[0, 1, 2, 3], |_, _| false);
+    assert!((g.time - clock - DT).abs() < 1e-5, "the night clock keeps real time");
+    let walked = |from: (f32, f32), seat| distance(from, me(&g, seat).at);
+    assert!(walked(near, 2) < walked(far, 3) * 0.8, "only the bubble is slowed");
+    tick(&mut g, CLARITY_SECONDS, &[]);
+    assert_eq!(g.focus_scale(), 1., "one hold is short");
 }
 
 #[test]
@@ -329,7 +420,7 @@ fn both_teams_strafe_faster_during_clarity() {
             (0, Stick { x: 1., z: 0. }, 0.),
             (1, Stick { x: 1., z: 0. }, 0.),
         ]);
-        (me(&g, 0).at.0, me(&g, 1).at.0, me(&g, 1).yaw, g.time_scale())
+        (me(&g, 0).at.0, me(&g, 1).at.0, me(&g, 1).yaw, g.focus_scale())
     };
     let normal = run(false);
     let clarity = run(true);

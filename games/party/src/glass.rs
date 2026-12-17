@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::bout::{BodyProfile, Bout, Contestant, Input, Skill};
 
 pub const KEY: &str = "glass";
-pub const ROUND_SECONDS: f32 = 75.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 pub const COLS: usize = 8;
 pub const ROWS: usize = 5;
 /// A crowd of more than four gets a bigger window, so nobody waits for glass.
@@ -130,6 +130,7 @@ pub struct GlassCannon {
     pub panes: Vec<Pane>,
     pub marbles: Vec<Marble>,
     pub time: f32,
+    limit: f32,
     pub wave: u32,
     pub wave_kind: WaveKind,
     pub wave_at: f32,
@@ -241,6 +242,7 @@ impl GlassCannon {
             panes,
             marbles: Vec::new(),
             time: 0.0,
+            limit: ROUND_SECONDS,
             wave: 0,
             wave_kind: WaveKind::Shuffle,
             wave_at: -SHIFT_SECONDS,
@@ -258,7 +260,7 @@ impl GlassCannon {
 
     /// How big the window is right now, as (scale, width, height).
     pub fn window(&self) -> (f32, f32, f32) {
-        let scale = 1.0 - SHRINK * smoothstep(self.time / ROUND_SECONDS);
+        let scale = 1.0 - SHRINK * smoothstep(self.time / self.limit.max(1.0));
         (
             scale,
             self.cols as f32 * CELL * scale,
@@ -280,7 +282,7 @@ impl GlassCannon {
     }
 
     pub fn frenzy(&self) -> bool {
-        self.time >= FRENZY_FROM
+        self.time >= (self.limit - 12.0).max(0.0)
     }
 
     /// Where a pane sits right now in cells, its top-left corner, wrapped.
@@ -606,7 +608,7 @@ impl GlassCannon {
     }
 
     fn settle(&mut self) {
-        if self.placements.is_some() || self.time < ROUND_SECONDS {
+        if self.placements.is_some() || self.time < self.limit {
             return;
         }
         let mut rows: Vec<(i32, i64, u8)> = self
@@ -734,13 +736,23 @@ impl Bout for GlassCannon {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, ROUND_SECONDS);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
         self.notice_leavers(inputs);
-        if self.time - self.wave_at >= WAVE_SECONDS && self.time < ROUND_SECONDS - 2.0 {
+        if self.time - self.wave_at >= WAVE_SECONDS && self.time < self.limit - 2.0 {
             self.start_wave(events);
         }
         if self.frenzy() && !self.frenzy_announced {
@@ -842,7 +854,7 @@ impl Bout for GlassCannon {
         json!({
             "game": KEY,
             "time": round(self.time),
-            "limit": ROUND_SECONDS,
+            "limit": self.limit,
             "wave": self.wave,
             "pattern": self.wave_kind.name(),
             "shift": round(self.shift_progress()),
@@ -1295,7 +1307,7 @@ mod tests {
                 .collect();
             game.step(&inputs, TICK_DT, &mut Vec::new());
             ticks += 1;
-            assert!(ticks < 60 * 120, "a bout must end");
+            assert!(ticks < 60 * 240, "a bout must end");
         }
         ticks
     }

@@ -70,10 +70,16 @@ describe('car physics', () => {
   });
 
   it('stops at a wall instead of passing through it', () => {
-    const wall = env({ walls: (_x, _z, _r, visit) => visit(-20, -30, 20, -30) });
+    const wall = env({ walls: (_x, _z, _r, visit) => visit(-20, -30, 20, -30), road: () => null });
     const car = drive(undefined, gas, 6, wall);
     expect(car.z).toBeGreaterThan(-30);
     expect(forwardSpeed(car)).toBeLessThan(10);
+  });
+
+  it('drives through a building outline that a road runs through', () => {
+    const through = env({ walls: (_x, _z, _r, visit) => visit(-20, -30, 20, -30) }, 3.75);
+    const car = drive(undefined, gas, 6, through);
+    expect(car.z).toBeLessThan(-40);
   });
 
   it('bumps off another car', () => {
@@ -81,7 +87,11 @@ describe('car physics', () => {
     car.vz = -10;
     const result = step(car, none, 1 / 60, env({ cars: [{ x: 0, z: -3 }] }));
     expect(result.bumped).toBe(true);
+    expect(result.impact).toBeGreaterThan(5);
     expect(car.vz).toBeGreaterThan(-10);
+    const resting = step(newCar(0, 0, 0), none, 1 / 60, env({ cars: [{ x: 0, z: -3 }] }));
+    expect(resting.bumped).toBe(true);
+    expect(resting.impact).toBe(0);
     expect(Math.hypot(car.x, car.z + 3)).toBeGreaterThan(3);
   });
 

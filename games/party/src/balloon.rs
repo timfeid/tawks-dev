@@ -16,7 +16,7 @@ pub const POP_RANGE: f32 = 1.45;
 /// A breather after being hit, so one dash cannot take two balloons.
 pub const SAFE_SECONDS: f32 = 2.2;
 pub const KNOCKBACK: f32 = 9.0;
-pub const ROUND_SECONDS: f32 = 80.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 
 #[derive(Clone, Debug)]
 pub struct Brawler {
@@ -45,6 +45,7 @@ pub struct BalloonBrawl {
     allies: std::collections::HashMap<u8, u8>,
     pub players: Vec<Brawler>,
     pub time: f32,
+    limit: f32,
     /// Half the width of the pen, wider for a bigger field.
     pub half: f32,
     rng: StdRng,
@@ -74,6 +75,7 @@ impl BalloonBrawl {
             allies: contestants.iter().filter_map(|c| c.ally.map(|ally| (c.seat, ally))).collect(),
             players,
             time: 0.0,
+            limit: ROUND_SECONDS,
             half,
             rng: StdRng::seed_from_u64(seed),
             skills: contestants
@@ -101,7 +103,7 @@ impl BalloonBrawl {
             .map(|p| (p.seat, p.run.x, p.run.z, p.run.vx, p.run.vz))
             .collect();
         for (seat, x, z, vx, vz) in dashers {
-            let attacker = self.players.iter().find(|p| p.seat == seat).unwrap();
+            let Some(attacker) = self.players.iter().find(|p| p.seat == seat) else { continue };
             let reach = POP_RANGE * crate::bout::BodyProfile::new(attacker.run.width).reach;
             let hit = self
                 .players
@@ -115,10 +117,12 @@ impl BalloonBrawl {
                     )
                 })
                 .filter(|(seat, away)| {
-                    let victim = self.players.iter().find(|p| p.seat == *seat).unwrap();
+                    let Some(victim) = self.players.iter().find(|p| p.seat == *seat) else {
+                        return false;
+                    };
                     *away <= reach + ground::RUNNER_RADIUS * crate::bout::BodyProfile::new(victim.run.width).radius
                 })
-                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                .min_by(|a, b| a.1.total_cmp(&b.1));
             let Some((mark, _)) = hit else { continue };
             let time = self.time;
             let mut popped = 0;
@@ -151,7 +155,7 @@ impl BalloonBrawl {
             return;
         }
         let standing = self.players.iter().filter(|p| p.playing()).count();
-        if standing > 1 && self.time < ROUND_SECONDS {
+        if standing > 1 && self.time < self.limit {
             return;
         }
         let mut order: Vec<(u8, f32, u8)> = self
@@ -193,10 +197,20 @@ impl Bout for BalloonBrawl {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, ROUND_SECONDS);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
 
         for index in 0..self.players.len() {
@@ -314,7 +328,7 @@ impl Bout for BalloonBrawl {
         json!({
             "game": "balloon",
             "time": round(self.time),
-            "limit": ROUND_SECONDS,
+            "limit": self.limit,
             "players": self.players.iter().map(|p| json!({
                 "seat": p.seat,
                 "x": round(p.run.x),

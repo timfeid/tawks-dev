@@ -1,60 +1,165 @@
-//! The engine-facing wrapper: seats and instances, AI turns on the tick,
-//! and the effects that close everyone's workflow when the game ends.
+//! The engine-facing wrapper: seats and instances, practice AI turns at a
+//! pace a person can follow, refusals shown to the player who was refused,
+//! and the award when the game ends. A finished table stays up, with its
+//! scores, until someone asks for a new game.
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use game_framework::{GameEffect, GameLogic};
 use serde::{Deserialize, Serialize};
 
 use crate::ai;
-use crate::game::{Action, Card, Game, Stage};
+use crate::game::{Action, AiLevel, Card, Game, GameLength, LogEntry, Stage};
 use crate::view::{self, TracklinesView};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct TracklinesInitArgs {
     pub seed: Option<u64>,
+    /// How long a practice AI waits after the last move before making its own.
+    pub ai_delay: Duration,
+    /// How long a player may sit on a turn while other people wait, before
+    /// the practice AI plays it for them. None never steps in.
+    pub turn_limit: Option<Duration>,
+}
+
+impl Default for TracklinesInitArgs {
+    fn default() -> Self {
+        Self {
+            seed: None,
+            ai_delay: Duration::from_millis(900),
+            turn_limit: Some(Duration::from_secs(90)),
+        }
+    }
+}
+
+impl TracklinesInitArgs {
+    /// TRACKLINES_AI_DELAY_MS and TRACKLINES_TURN_SECONDS (0 turns it off) override the defaults.
+    pub fn from_env() -> Self {
+        let number = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        };
+        let mut args = Self::default();
+        if let Some(ms) = number("TRACKLINES_AI_DELAY_MS") {
+            args.ai_delay = Duration::from_millis(ms);
+        }
+        if let Some(seconds) = number("TRACKLINES_TURN_SECONDS") {
+            args.turn_limit = (seconds > 0).then(|| Duration::from_secs(seconds));
+        }
+        args
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum TracklinesAction {
-    View { name: String, avatar_url: String, instance_id: String },
-    Join { name: String, avatar_url: String, instance_id: String },
+    View {
+        name: String,
+        avatar_url: String,
+        instance_id: String,
+    },
+    Join {
+        name: String,
+        avatar_url: String,
+        instance_id: String,
+    },
     AddAi,
+    RemoveAi,
+    Leave,
+    SetLength {
+        length: GameLength,
+    },
     Start,
-    DrawCard { face_up: Option<usize> },
-    ClaimRoute { route: u16, color: Option<Card> },
+    DrawCard {
+        slot: Option<usize>,
+    },
+    ClaimRoute {
+        route: u16,
+        color: Option<Card>,
+    },
+    SetAiLevel {
+        level: AiLevel,
+    },
+    BuyRights {
+        route: u16,
+        color: Option<Card>,
+    },
+    Washout {
+        route: u16,
+    },
     DrawTickets,
-    KeepTickets { keep: Vec<u16> },
+    KeepTickets {
+        keep: Vec<u16>,
+    },
     Reset,
     /// A tick-driven move for a practice AI seat.
-    AiExecute { player_id: String, action: Action },
+    AiExecute {
+        player_id: String,
+        action: Action,
+    },
+    /// A tick-driven move for a player who ran out their turn clock.
+    Autoplay {
+        player_id: String,
+        turn: u32,
+        action: Action,
+    },
 }
+
+const AWAY_TURN: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub struct TracklinesState {
     pub game: Game,
     pub viewer_instances: HashMap<String, String>,
-    /// Instances that were watching when the last game finished; a view from
-    /// any other instance starts a fresh table.
-    pub finished_instances: HashSet<String>,
     pub finished_announced: bool,
     pub lobby_id: String,
+    /// The last refusal each player was given, until their next move goes through.
+    pub refusals: HashMap<String, (u64, String)>,
+    refusal_seq: u64,
+    last_move_at: Instant,
+    turn_started_at: Instant,
+    clock_turn: u32,
+    ai_delay: Duration,
+    turn_limit: Option<Duration>,
+    /// Players whose last turn the practice AI played, until they move again themselves.
+    away: HashSet<String>,
+    autoplay_noted: Option<u32>,
 }
-
-const MAX_AI_MOVES_PER_TICK: usize = 6;
 
 impl TracklinesState {
     fn is_ai(&self, id: &str) -> bool {
         self.game.player(id).map(|p| p.is_ai).unwrap_or(false)
     }
 
-    fn reset_table(&mut self) {
-        let seed = self.game.seed.wrapping_add(1);
-        self.game = Game::new(seed);
-        self.finished_instances.clear();
-        self.finished_announced = false;
+    pub fn is_away(&self, id: &str) -> bool {
+        self.away.contains(id)
+    }
+
+    /// The clock only runs when another person is waiting on this one, and
+    /// runs short for someone whose last turn already had to be played for them.
+    fn turn_clock(&self) -> Option<Duration> {
+        let active = self
+            .game
+            .active_player()
+            .filter(|_| self.game.stage == Stage::Playing)?;
+        let limit = match self.turn_limit? {
+            limit if self.is_away(&active.id) => limit.min(AWAY_TURN),
+            limit => limit,
+        };
+        let others_waiting = self
+            .game
+            .players
+            .iter()
+            .any(|p| !p.is_ai && p.id != active.id);
+        (!active.is_ai && others_waiting)
+            .then(|| limit.saturating_sub(self.turn_started_at.elapsed()))
+    }
+
+    pub fn turn_seconds_left(&self) -> Option<u64> {
+        self.turn_clock().map(|left| left.as_secs())
     }
 
     fn finish_effects(&mut self) -> Vec<GameEffect> {
@@ -62,44 +167,26 @@ impl TracklinesState {
             return Vec::new();
         }
         self.finished_announced = true;
-        self.finished_instances = self.viewer_instances.values().cloned().collect();
         self.report_award();
-        let winner = self
-            .game
-            .winner_id
-            .as_ref()
-            .and_then(|id| self.game.player(id))
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
         let mut effects = Vec::new();
         for p in &self.game.players {
-            if p.is_ai {
+            if p.is_ai || Some(&p.id) != self.game.winner_id.as_ref() {
                 continue;
             }
-            let message = if Some(&p.id) == self.game.winner_id.as_ref() {
-                format!("You win with {} points!", p.score)
-            } else {
-                format!("{winner} wins. You finished with {} points.", p.score)
-            };
-            effects.push(GameEffect::CompleteWorkflow {
+            let mut meta = HashMap::new();
+            meta.insert("won".into(), serde_json::json!(true));
+            meta.insert("score".into(), serde_json::json!(p.score()));
+            meta.insert(
+                "player_count".into(),
+                serde_json::json!(self.game.players.len()),
+            );
+            effects.push(GameEffect::MilestoneEvent {
+                game_id: "tracklines".into(),
+                event_key: "game_completed".into(),
                 user_id: p.id.clone(),
-                message,
-                responses: HashMap::new(),
-                close_active_modal: false,
+                lobby_id: String::new(),
+                meta,
             });
-            if Some(&p.id) == self.game.winner_id.as_ref() {
-                let mut meta = HashMap::new();
-                meta.insert("won".into(), serde_json::json!(true));
-                meta.insert("score".into(), serde_json::json!(p.score));
-                meta.insert("player_count".into(), serde_json::json!(self.game.players.len()));
-                effects.push(GameEffect::MilestoneEvent {
-                    game_id: "tracklines".into(),
-                    event_key: "game_completed".into(),
-                    user_id: p.id.clone(),
-                    lobby_id: String::new(),
-                    meta,
-                });
-            }
         }
         effects
     }
@@ -112,7 +199,7 @@ impl TracklinesState {
             .map(|p| crate::award::Standing {
                 id: &p.id,
                 is_ai: p.is_ai,
-                rank: (p.score, p.tickets.len()),
+                rank: (p.score(), p.tickets_done),
             })
             .collect();
         crate::award::report(serde_json::json!({
@@ -125,7 +212,31 @@ impl TracklinesState {
 
     fn apply_game(&mut self, player_id: &str, action: Action) -> Result<Vec<GameEffect>> {
         self.game.apply(player_id, action)?;
+        self.last_move_at = Instant::now();
+        // Any move by the active player shows they are here; a new turn starts a new clock.
+        self.turn_started_at = Instant::now();
+        self.clock_turn = self.game.turn;
         Ok(self.finish_effects())
+    }
+
+    /// A player's own move. A refusal is not an error to the engine: it is
+    /// written into that player's view, where they are looking.
+    fn player_move(&mut self, player_id: &str, action: Action) -> Result<Vec<GameEffect>> {
+        match self.apply_game(player_id, action) {
+            Ok(effects) => {
+                self.refusals.remove(player_id);
+                self.away.remove(player_id);
+                Ok(effects)
+            }
+            Err(refused) => {
+                self.refusal_seq += 1;
+                self.refusals.insert(
+                    player_id.to_string(),
+                    (self.refusal_seq, refused.to_string()),
+                );
+                Ok(Vec::new())
+            }
+        }
     }
 }
 
@@ -145,9 +256,17 @@ impl GameLogic for TracklinesState {
         Self {
             game: Game::new(seed),
             viewer_instances: HashMap::new(),
-            finished_instances: HashSet::new(),
             finished_announced: false,
             lobby_id: String::new(),
+            refusals: HashMap::new(),
+            refusal_seq: 0,
+            last_move_at: Instant::now(),
+            turn_started_at: Instant::now(),
+            clock_turn: 0,
+            ai_delay: args.ai_delay,
+            turn_limit: args.turn_limit,
+            away: HashSet::new(),
+            autoplay_noted: None,
         }
     }
 
@@ -172,37 +291,89 @@ impl GameLogic for TracklinesState {
     fn update(&mut self, player_id: &str, action: Self::Action) -> Result<Vec<Self::Effect>> {
         match action {
             TracklinesAction::View { instance_id, .. } => {
-                if self.game.stage == Stage::Finished && !self.finished_instances.contains(&instance_id) {
-                    self.reset_table();
-                }
-                self.viewer_instances.insert(player_id.to_string(), instance_id);
+                self.viewer_instances
+                    .insert(player_id.to_string(), instance_id);
                 Ok(Vec::new())
             }
-            TracklinesAction::Join { name, avatar_url, instance_id } => {
-                self.viewer_instances.insert(player_id.to_string(), instance_id);
-                self.apply_game(player_id, Action::Join { name, avatar_url })
+            TracklinesAction::Join {
+                name,
+                avatar_url,
+                instance_id,
+            } => {
+                self.viewer_instances
+                    .insert(player_id.to_string(), instance_id);
+                self.player_move(player_id, Action::Join { name, avatar_url })
             }
-            TracklinesAction::AddAi => self.apply_game(player_id, Action::AddAi),
-            TracklinesAction::Start => self.apply_game(player_id, Action::Start),
-            TracklinesAction::DrawCard { face_up } => self.apply_game(player_id, Action::DrawCard { face_up }),
+            TracklinesAction::AddAi => self.player_move(player_id, Action::AddAi),
+            TracklinesAction::RemoveAi => self.player_move(player_id, Action::RemoveAi),
+            TracklinesAction::Leave => self.player_move(player_id, Action::Leave),
+            TracklinesAction::SetLength { length } => {
+                self.player_move(player_id, Action::SetLength { length })
+            }
+            TracklinesAction::Start => self.player_move(player_id, Action::Start),
+            TracklinesAction::DrawCard { slot } => {
+                self.player_move(player_id, Action::DrawCard { slot })
+            }
             TracklinesAction::ClaimRoute { route, color } => {
-                self.apply_game(player_id, Action::ClaimRoute { route, color })
+                self.player_move(player_id, Action::ClaimRoute { route, color })
             }
-            TracklinesAction::DrawTickets => self.apply_game(player_id, Action::DrawTickets),
-            TracklinesAction::KeepTickets { keep } => self.apply_game(player_id, Action::KeepTickets { keep }),
+            TracklinesAction::DrawTickets => self.player_move(player_id, Action::DrawTickets),
+            TracklinesAction::SetAiLevel { level } => {
+                self.player_move(player_id, Action::SetAiLevel { level })
+            }
+            TracklinesAction::BuyRights { route, color } => {
+                self.player_move(player_id, Action::BuyRights { route, color })
+            }
+            TracklinesAction::Washout { route } => {
+                self.player_move(player_id, Action::Washout { route })
+            }
+            TracklinesAction::KeepTickets { keep } => {
+                self.player_move(player_id, Action::KeepTickets { keep })
+            }
             TracklinesAction::Reset => {
-                let host = self.game.host_id.as_deref() == Some(player_id);
-                if self.game.stage == Stage::Playing && !host {
-                    return Err(anyhow!("Only the host can reset a game in progress"));
+                let outcome = self.player_move(player_id, Action::Reset);
+                if !self.refusals.contains_key(player_id) {
+                    self.finished_announced = false;
+                    self.refusals.clear();
                 }
-                self.reset_table();
-                Ok(Vec::new())
+                outcome
             }
-            TracklinesAction::AiExecute { player_id: ai_id, action } => {
+            TracklinesAction::AiExecute {
+                player_id: ai_id,
+                action,
+            } => {
                 if !self.is_ai(&ai_id) {
                     return Err(anyhow!("Not an AI seat"));
                 }
                 self.apply_game(&ai_id, action)
+            }
+            TracklinesAction::Autoplay {
+                player_id: away,
+                turn,
+                action,
+            } => {
+                // The player may have moved between the tick and now.
+                if self.game.turn != turn || !self.game.is_active(&away) {
+                    return Ok(Vec::new());
+                }
+                let started = self.turn_started_at;
+                let before = self.game.log.len();
+                let effects = self.apply_game(&away, action)?;
+                if self.game.turn == turn {
+                    // Mid-turn: the clock stays run out so the rest follows.
+                    self.turn_started_at = started;
+                }
+                if self.autoplay_noted != Some(turn) {
+                    self.autoplay_noted = Some(turn);
+                    self.game.log.insert(
+                        before,
+                        LogEntry::Autoplayed {
+                            player: away.clone(),
+                        },
+                    );
+                }
+                self.away.insert(away);
+                Ok(effects)
             }
         }
     }
@@ -215,21 +386,52 @@ impl GameLogic for TracklinesState {
         if self.game.stage != Stage::Playing {
             return Vec::new();
         }
-        let mut probe = self.game.clone();
-        let mut out = Vec::new();
-        for _ in 0..MAX_AI_MOVES_PER_TICK {
-            let ids: Vec<String> = probe.players.iter().filter(|p| p.is_ai).map(|p| p.id.clone()).collect();
-            let Some((id, action)) = ids.iter().find_map(|id| ai::next_action(&probe, id).map(|a| (id.clone(), a))) else {
-                break;
-            };
-            if probe.apply(&id, action.clone()).is_err() {
-                break;
-            }
-            out.push(TracklinesAction::AiExecute { player_id: id, action });
-            if probe.stage != Stage::Playing {
-                break;
-            }
+        if self.clock_turn != self.game.turn {
+            self.clock_turn = self.game.turn;
+            self.turn_started_at = Instant::now();
         }
-        out
+        // Opening tickets are chosen by everyone at once, so a practice opponent does not wait for its turn.
+        let choosing = self
+            .game
+            .players
+            .iter()
+            .find(|p| p.is_ai && !p.ticket_offer.is_empty())
+            .map(|p| p.id.clone());
+        if let Some(id) = choosing {
+            return ai::next_action(&self.game, &id)
+                .map(|action| TracklinesAction::AiExecute {
+                    player_id: id,
+                    action,
+                })
+                .into_iter()
+                .collect();
+        }
+        let Some(active) = self.game.active_player() else {
+            return Vec::new();
+        };
+        let id = active.id.clone();
+        if active.is_ai {
+            if self.last_move_at.elapsed() < self.ai_delay {
+                return Vec::new();
+            }
+            return ai::next_action(&self.game, &id)
+                .map(|action| TracklinesAction::AiExecute {
+                    player_id: id,
+                    action,
+                })
+                .into_iter()
+                .collect();
+        }
+        if self.turn_clock() == Some(Duration::ZERO) {
+            return ai::next_action(&self.game, &id)
+                .map(|action| TracklinesAction::Autoplay {
+                    player_id: id,
+                    turn: self.game.turn,
+                    action,
+                })
+                .into_iter()
+                .collect();
+        }
+        Vec::new()
     }
 }

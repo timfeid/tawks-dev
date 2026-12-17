@@ -1,0 +1,448 @@
+// DmRail.forma — Exact 64px far-left DM & pinned app rail matching `dm-rail.svelte` + `dm-avatar.svelte`:
+//   - Tall left-edge vertical green pill (`w: 4, h: 32, rounded-r-full, bg: @tawks.primary`) on active item (NO green border box!)
+//   - Direct messages: single 40x40 rounded-xl avatar
+//   - Friend groups: two overlapping 28x28 rounded-lg faces + bottom-right `+N` badge
+//   - Active label turns crisp white (`#ffffff`), inactive `#a1a1aa`
+
+use crate::RailItem;
+
+props {
+    bind dms: Vec<RailItem>,
+    pinned: Vec<RailItem>,
+    bind active_hub: String,
+    bind active_channel: String,
+    bind new_group_open: bool,
+    peek: bool,
+}
+
+state {
+    drag_active: bool = false,
+    drag_label: String = String::new(),
+    drag_start_y: f32 = 0.0,
+    drag_orig_idx: usize = 0,
+    drag_target_idx: usize = 0,
+    drag_gen: u64 = 0,
+}
+
+view {
+    Col .rail [peek: peek] {
+        Scroll .scroll [peek: peek] {
+            Col .stack [peek: peek] {
+                if !crate::stack::is_guest_session() || cfg!(test) {
+                    Col(on_press: || {
+                        active_hub = "notes".into();
+                        active_channel = "Notes".into();
+                    }) .slot [peek: peek] {
+                        Row .tile_row [peek: peek] {
+                            if !peek {
+                                Col .edge_pill [active: active_channel == "Notes"]
+                            }
+                            Row .tile_center [peek: peek] {
+                                Col .tile [active: active_channel == "Notes"] {
+                                    Icon("notebook-pen") .rail_icon [active: active_channel == "Notes"]
+                                }
+                            }
+                            Col .edge_spacer
+                        }
+                        if !peek {
+                            Text("Notes") .label [active: active_channel == "Notes"]
+                        }
+                    }
+                }
+
+                if !dms.is_empty() {
+                    Col .divider
+                }
+
+                for dm in dms {
+                    Col .dm_drop_wrap {
+                        Col .drop_line [active: drag_active && drag_label != dm.label && drag_target_idx < drag_orig_idx && dms.iter().position(|x| x.label == dm.label) == Some(drag_target_idx)]
+                        Col(on_pointer: |kind, _lx, _ly| {
+                            let (_, py) = forma_core::pointer_pos();
+                            let lbl = dm.label.clone();
+                            match kind {
+                                forma_core::PointerEventKind::Down => {
+                                    let idx = dms.get_untracked().iter().position(|x| x.label == lbl).unwrap_or(0);
+                                    crate::sidebar_layout::cancel_hold(drag_gen.get_untracked());
+                                    let gen = crate::sidebar_layout::next_drag_gen();
+                                    drag_gen = gen;
+                                    drag_label = lbl.clone();
+                                    drag_start_y = py;
+                                    drag_orig_idx = idx;
+                                    drag_target_idx = idx;
+                                    drag_active = false;
+                                    forma_core::set_pointer_capture_translate_y(None, 0.0);
+                                    crate::sidebar_layout::schedule_hold(gen, move || {
+                                        if drag_gen.try_get() == Some(gen) {
+                                            drag_active = true;
+                                        }
+                                    });
+                                }
+                                forma_core::PointerEventKind::Move => {
+                                    if drag_label.get_untracked() == lbl {
+                                        let sy = drag_start_y.get_untracked();
+                                        if !drag_active.get_untracked() && (py - sy).abs() >= crate::sidebar_layout::DRAG_THRESHOLD_PX {
+                                            crate::sidebar_layout::cancel_hold(drag_gen.get_untracked());
+                                            drag_active = true;
+                                        }
+                                        if drag_active.get_untracked() {
+                                            let n = dms.get_untracked().len();
+                                            let orig = drag_orig_idx.get_untracked();
+                                            let cap_rect = forma_core::pointer_capture_rect(None);
+                                            let dy = crate::sidebar_layout::drag_translate_y(cap_rect, sy, py);
+                                            forma_core::set_pointer_capture_translate_y(None, dy);
+                                            let rects = forma_core::slot_rects_for_class("DmRail::dm_slot", None);
+                                            drag_target_idx = crate::sidebar_layout::target_index_for_drag(&rects, orig, sy, py, 64.0, n);
+                                        }
+                                    }
+                                }
+                                forma_core::PointerEventKind::Up => {
+                                    let was_drag = drag_active.get_untracked();
+                                    let orig = drag_orig_idx.get_untracked();
+                                    let target = drag_target_idx.get_untracked();
+                                    crate::sidebar_layout::cancel_hold(drag_gen.get_untracked());
+                                    drag_gen = crate::sidebar_layout::next_drag_gen();
+                                    forma_core::set_pointer_capture_translate_y(None, 0.0);
+                                    if was_drag {
+                                        drag_active = false;
+                                    }
+                                    drag_label = String::new();
+                                    if was_drag {
+                                        if target != orig {
+                                            dms.update(|list| {
+                                                crate::sidebar_layout::reorder_dm(list, &lbl, target);
+                                            });
+                                        }
+                                    } else {
+                                        if active_hub.get_untracked() != "dm" {
+                                            active_hub = "dm".into();
+                                        }
+                                        if active_channel.get_untracked() != lbl {
+                                            active_channel = lbl;
+                                        }
+                                    }
+                                }
+                            }
+                        }) .dm_slot [active: active_channel == dm.label || dm.unread_count > 0] [held: drag_active && drag_label == dm.label] [peek: peek] {
+                            Row .tile_row [peek: peek] {
+                                if !peek {
+                                    Col .edge_pill [unread: dm.unread_count > 0 && active_channel != dm.label] [active: active_channel == dm.label]
+                                }
+                                Row .tile_center [peek: peek] {
+                                    if !dm.avatar_url_2.is_empty() {
+                                        // Exact `dm-avatar.svelte` stacked group faces (back top-right, front bottom-left, `+N` or unread badge bottom-right)
+                                        Stack .group_box {
+                                            Row .face_back_wrap {
+                                                Image(dm.avatar_url_2.clone()) .group_face
+                                            }
+                                            Row .face_front_wrap {
+                                                Image(dm.avatar_url.clone()) .group_face
+                                            }
+                                            if dm.unread_count > 0 {
+                                                Row .extra_wrap {
+                                                    Row .unread_badge {
+                                                        Text(if dm.unread_count > 99 { "99+".to_string() } else { format!("{}", dm.unread_count) }) .unread_badge_txt
+                                                    }
+                                                }
+                                            } else {
+                                                if dm.extra_count > 0 {
+                                                    Row .extra_wrap {
+                                                        Text("+{dm.extra_count}") .extra_badge
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Stack .group_box {
+                                            Image(dm.avatar_url.clone()) .avatar
+                                            if dm.unread_count > 0 {
+                                                Row .extra_wrap {
+                                                    Row .unread_badge {
+                                                        Text(if dm.unread_count > 99 { "99+".to_string() } else { format!("{}", dm.unread_count) }) .unread_badge_txt
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Col .edge_spacer
+                            }
+                            if !peek {
+                                Text(dm.label.clone()) .label [active: active_channel == dm.label || dm.unread_count > 0]
+                            }
+                        }
+                        Col .drop_line [active: drag_active && drag_label != dm.label && drag_target_idx > drag_orig_idx && dms.iter().position(|x| x.label == dm.label) == Some(drag_target_idx)]
+                    }
+                }
+
+                // Exact `dm-rail.svelte` "+ New group" button below DM list -> hidden for guests
+                if !crate::stack::is_guest_session() || cfg!(test) {
+                    Col(on_press: || {
+                        new_group_open = true;
+                    }) .slot [peek: peek] {
+                        Row .tile_row [peek: peek] {
+                            if !peek {
+                                Col .edge_pill
+                            }
+                            Row .tile_center [peek: peek] {
+                                Col .new_grp_tile {
+                                    Icon("plus") .new_grp_ico
+                                }
+                            }
+                            Col .edge_spacer
+                        }
+                        if !peek {
+                            Text("New group") .label
+                        }
+                    }
+                }
+            }
+        }
+
+        Col .pinned [peek: peek] {
+            Col .divider
+            for item in pinned.into_iter().filter(|it| {
+                cfg!(test)
+                    || !crate::stack::is_guest_session()
+                    || (it.label != "Requests" && it.label != "Builder")
+            }) {
+                Col(on_press: || {
+                    active_hub = "app".into();
+                    active_channel = item.label.clone();
+                }) .slot [peek: peek] {
+                    Row .tile_row [peek: peek] {
+                        if !peek {
+                            Col .edge_pill [active: active_channel == item.label]
+                        }
+                        Row .tile_center [peek: peek] {
+                            Col .tile [active: active_channel == item.label] {
+                                Icon(item.initials) .rail_icon [active: active_channel == item.label]
+                            }
+                        }
+                        Col .edge_spacer
+                    }
+                    if !peek {
+                        Text(item.label.clone()) .label [active: active_channel == item.label]
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .rail {
+        w: 64
+        h: fill
+        bg: @tawks.black
+        align: center
+
+        [peek] { w: 32; overflow: clip; align: start }
+    }
+
+    .scroll {
+        w: fill
+        h: fill
+        pad: (16, 0, 8, 0)
+        align: stretch
+
+        [peek] { pad: (16, 0, 8, 0) }
+    }
+
+    .stack {
+        w: fill
+        gap: 4
+        align: center
+
+        [peek] { gap: 2; align: start }
+    }
+
+    .pinned {
+        w: fill
+        pad: (0, 0, 8, 0)
+        gap: 8
+        align: center
+
+        [peek] { gap: 4; align: start }
+    }
+
+    .slot {
+        w: fill
+        gap: 4
+        align: center
+
+        [peek] { gap: 0; min_h: 44; align: start }
+    }
+
+    .dm_drop_wrap {
+        w: fill
+        gap: 0
+        align: center
+    }
+    .drop_line {
+        w: 44
+        h: 2
+        radius: 999
+        bg: transparent
+
+        [active] { bg: @tawks.primary }
+    }
+
+    // Exact `dm-rail.svelte` line 235: DM conversations dim to `opacity-80` at rest, `opacity-100` when active, hovered, or moving
+    .dm_slot {
+        w: fill
+        gap: 4
+        align: center
+        opacity: 0.80
+        animate: 120ms
+
+        :hover { opacity: 1.0 }
+        [active] { opacity: 1.0 }
+        [held] { opacity: 1.0; scale: 1.05 }
+        [peek] { gap: 0; min_h: 44; align: start }
+    }
+
+    .tile_row {
+        w: fill
+        h: 40
+        align: center
+        justify: between
+
+        [peek] { w: 32; justify: start }
+    }
+
+    // Exact `dm-rail.svelte` left-edge pill: short white pill when unread, tall neon-green when active
+    .edge_pill {
+        w: 4
+        h: 8
+        radius: (0, 4, 4, 0)
+        bg: transparent
+        animate: 160ms
+
+        [unread] { h: 8; bg: #ffffff }
+        [active] { h: 32; bg: @tawks.primary }
+    }
+    .edge_spacer { w: 4; h: 1 }
+
+    .tile_center {
+        w: fill
+        h: 40
+        align: center
+        justify: center
+
+        [peek] { w: 28; justify: end; overflow: clip }
+    }
+
+    .tile {
+        w: 40
+        h: 40
+        radius: 12
+        bg: #18181b
+        align: center
+        justify: center
+        animate: 140ms
+
+        :hover { bg: #27272a }
+        :pressed { scale: 0.94 }
+        [active] { bg: #27272a }
+    }
+    .new_grp_tile {
+        w: 40
+        h: 40
+        radius: 12
+        bg: #18181b
+        align: center
+        justify: center
+        animate: 140ms
+
+        :hover { bg: #27272a }
+        :pressed { scale: 0.94 }
+    }
+    .new_grp_ico { w: 18; h: 18; color: #a1a1aa }
+
+    .avatar {
+        w: 40
+        h: 40
+        radius: 12
+        bg: #27272a
+        align: center
+        justify: center
+    }
+
+    // Stacked multi-member group avatar (`40x40` container, two `28x28` overlapping faces + `+N` chip)
+    .group_box {
+        w: 40
+        h: 40
+    }
+    .face_back_wrap {
+        w: 40
+        h: 40
+        align: start
+        justify: end
+    }
+    .face_front_wrap {
+        w: 40
+        h: 40
+        align: end
+        justify: start
+    }
+    .group_face {
+        w: 28
+        h: 28
+        radius: 8
+        bg: #27272a
+    }
+    .extra_wrap {
+        w: 40
+        h: 40
+        align: end
+        justify: end
+    }
+    .extra_badge {
+        h: 16
+        min_w: 16
+        pad: (0, 3)
+        radius: 999
+        bg: #3f3f46
+        size: 10
+        weight: 700
+        color: #f4f4f5
+        align: center
+        justify: center
+    }
+    // Exact `dm-rail.svelte:118-124` bottom-right neon-green unread pill with crisp black ring
+    .unread_badge {
+        h: 18
+        min_w: 18
+        pad: (0, 4)
+        radius: 999
+        bg: @tawks.primary
+        border: 2 #000000
+        align: center
+        justify: center
+    }
+    .unread_badge_txt {
+        size: 10
+        weight: 700
+        color: #050507
+    }
+
+    .rail_icon {
+        w: 20
+        h: 20
+        color: #d4d4d8
+
+        [active] { color: #ffffff }
+    }
+
+    .label {
+        h: 12
+        size: 10
+        weight: 500
+        color: #a1a1aa
+
+        [active] { color: #ffffff }
+    }
+
+    .divider { w: 32; h: 1; bg: #27272a }
+}

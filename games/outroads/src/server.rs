@@ -511,6 +511,13 @@ async fn run_room(server: OutroadsServer, lobby_id: String, mut commands: mpsc::
                         let Some(user_id) = seats.get(&conn).map(|s| s.user_id.clone()) else { continue };
                         let Some(h) = heist.as_mut() else { continue };
                         let now = born.elapsed().as_secs_f64();
+                        if msg.get("op").and_then(|op| op.as_str()) == Some("route") {
+                            let Ok(ask) = serde_json::from_value::<heist::game::RouteAsk>(msg) else { continue };
+                            if let Some(seat) = seats.get(&conn) {
+                                let _ = seat.out.send(text(&ServerMsg::HeistEvent { event: view::route(h, ask) }));
+                            }
+                            continue;
+                        }
                         let host = room.host() == Some(user_id.as_str());
                         let result = serde_json::from_value::<heist::game::Msg>(msg)
                             .map_err(|_| "Port Run did not understand that")

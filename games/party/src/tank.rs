@@ -20,7 +20,7 @@ pub const SHELL_BOUNCES: u8 = 2;
 pub const RELOAD_SECONDS: f32 = 1.15;
 pub const SHELLS_IN_FLIGHT: usize = 2;
 pub const WRECK_SECONDS: f32 = 3.2;
-pub const ROUND_SECONDS: f32 = 90.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 /// A moment after firing when your own shell cannot come back at you.
 const OWN_SHELL_GRACE: f32 = 0.35;
 
@@ -88,6 +88,7 @@ pub struct TankClash {
     pub shells: Vec<Shell>,
     pub crates: Vec<Crate>,
     pub time: f32,
+    limit: f32,
     next_shell: u32,
     rng: StdRng,
     brains: std::collections::HashMap<u8, BotBrain>,
@@ -237,6 +238,7 @@ impl TankClash {
             shells: Vec::new(),
             crates: yard_for(size),
             time: 0.0,
+            limit: ROUND_SECONDS,
             next_shell: 0,
             rng: StdRng::seed_from_u64(seed),
             brains,
@@ -485,7 +487,7 @@ impl TankClash {
     }
 
     fn settle(&mut self) {
-        if self.placements.is_some() || self.time < ROUND_SECONDS {
+        if self.placements.is_some() || self.time < self.limit {
             return;
         }
         let mut rows: Vec<(u32, i64, u8)> = self
@@ -525,10 +527,20 @@ impl Bout for TankClash {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, ROUND_SECONDS);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
 
         for index in 0..self.tanks.len() {
@@ -623,7 +635,7 @@ impl Bout for TankClash {
         json!({
             "game": "tank",
             "time": round(self.time),
-            "limit": ROUND_SECONDS,
+            "limit": self.limit,
             "players": self.tanks.iter().map(|t| json!({
                 "seat": t.seat,
                 "body_width": t.body_width,

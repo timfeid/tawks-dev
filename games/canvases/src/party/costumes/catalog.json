@@ -68,6 +68,14 @@
     "unlock": "Win 25 bouts"
   },
   {
+    "id": "hat-kush-helmet",
+    "slot": "hat",
+    "name": "Kush Commander helmet",
+    "style": "kush_helmet",
+    "price": 2,
+    "icon": "crown"
+  },
+  {
     "id": "shirt-tee",
     "slot": "shirt",
     "name": "T-shirt",
@@ -99,6 +107,14 @@
     "price": 2,
     "icon": "shirt",
     "included_with": "pucklab"
+  },
+  {
+    "id": "shirt-leafplate",
+    "slot": "shirt",
+    "name": "Kush Commander armor",
+    "style": "leafplate",
+    "price": 2,
+    "icon": "shirt"
   },
   {
     "id": "pants-shorts",

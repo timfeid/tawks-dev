@@ -47,7 +47,7 @@ fn seat_places(room: &Room, standings: &[Vec<u8>]) -> Vec<(String, u32)> {
 }
 
 impl StakeTracker {
-    /// `game_stake_report` arguments for whatever changed since the last call.
+    /// `prediction_game_report` arguments for whatever changed since the last call.
     pub fn observe(&mut self, room: &Room) -> Vec<Value> {
         let mut out = Vec::new();
         if room.sandbox {

@@ -12,6 +12,9 @@ pub const MAX_ENTITIES: usize = 400;
 pub const MAX_EFFECTS: usize = 32;
 pub const MAX_ID_LEN: usize = 48;
 pub const MAX_COORD: f32 = 1000.0;
+pub const MAX_PATH_POINTS: usize = 200;
+pub const MAX_NOTE_LEN: usize = 120;
+pub const MAX_OPTION_LEN: usize = 60;
 /// The largest full frame the sandbox will pass on, as JSON.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024;
 
@@ -28,6 +31,9 @@ pub enum EntityKind {
     Ball,
     /// A flat ring on the floor: a target, a zone. `r`.
     Marker,
+    /// A band along the floor through `points`, `w` wide: a road, a lane, a
+    /// racing line, or with `rails` a railway of sleepers and two rails.
+    Path,
 }
 
 /// Palette names; the renderer owns the actual colours. `seat` takes the
@@ -129,6 +135,12 @@ pub struct Entity {
     /// True to keep it in the scene but not draw it; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
+    /// A path's points on the floor, as [x, z].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<[f32; 2]>>,
+    /// A path drawn as a railway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rails: Option<bool>,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -142,6 +154,10 @@ pub struct Stage {
 
 /// What the camera shows: a `half_x` by `half_z` box around (`x`, `z`),
 /// looked down on at `pitch` degrees, or the same box around `follow`'s player.
+/// With `viewer` it follows whoever is watching when they play a seat, and
+/// `follow` (or the box) for everyone else. With `eyes` a player who is
+/// drawn sees through their own character's eyes, at the player's `h`
+/// above its feet; spectators and hidden players get the box or `follow`.
 #[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Camera {
@@ -151,6 +167,14 @@ pub struct Camera {
     pub x: f32,
     pub z: f32,
     pub follow: Option<u8>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub viewer: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub eyes: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl Default for Camera {
@@ -162,6 +186,8 @@ impl Default for Camera {
             x: 0.0,
             z: 0.0,
             follow: None,
+            viewer: false,
+            eyes: false,
         }
     }
 }
@@ -188,6 +214,29 @@ pub struct HudMeter {
     pub color: Color,
 }
 
+/// A line for one seat only, shown under the objective to that player.
+#[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HudNote {
+    pub seat: u8,
+    pub text: String,
+}
+
+/// A question with options to pick from, for `choose` games. A new `id`
+/// is a new question, so each player may pick again.
+#[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HudChoices {
+    pub id: u32,
+    pub prompt: String,
+    pub options: Vec<String>,
+    /// Picks are taken; false shows the options without taking any.
+    pub open: bool,
+    /// The right option, once the game shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<u8>,
+}
+
 /// The heads-up display, drawn with @tawks/ui over the stage.
 #[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +247,10 @@ pub struct Hud {
     pub timer: Option<f32>,
     pub scores: Vec<HudScore>,
     pub meter: Option<HudMeter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<HudNote>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choices: Option<HudChoices>,
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,10 +258,13 @@ pub struct Hud {
 pub enum EffectKind {
     Sound,
     Burst,
+    /// A ball flying from (`x`, `y`, `z`) to (`x2`, `y2`, `z2`) in `seconds`,
+    /// falling at `drop` m/s² on the way, that bursts where it lands.
+    Shot,
 }
 
-/// A one-off: a sound, or a puff of particles at (`x`, `z`). Played once by
-/// whoever receives the frame that carries it.
+/// A one-off: a sound, a puff of particles at (`x`, `z`) and height `y`, or
+/// a shot. Played once by whoever receives the frame that carries it.
 #[derive(Type, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Effect {
@@ -221,6 +277,18 @@ pub struct Effect {
     pub z: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x2: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y2: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z2: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drop: Option<f32>,
 }
 
 /// A whole scene at simulated time `t`. `n` counts frames from 0 each round.
@@ -295,6 +363,22 @@ impl Entity {
         if self.kind == EntityKind::Player && self.seat.is_none() {
             return Err(format!("{} is a player with no seat", self.id));
         }
+        if let Some(points) = &self.points {
+            if points.len() > MAX_PATH_POINTS {
+                return Err(format!(
+                    "{} has {} points; the most is {MAX_PATH_POINTS}",
+                    self.id,
+                    points.len()
+                ));
+            }
+            for p in points {
+                finite(&what("points"), p[0])?;
+                finite(&what("points"), p[1])?;
+            }
+        }
+        if self.kind == EntityKind::Path && self.points.as_ref().is_none_or(|p| p.len() < 2) {
+            return Err(format!("{} is a path with fewer than 2 points", self.id));
+        }
         Ok(())
     }
 }
@@ -357,8 +441,35 @@ impl SceneFrame {
             }
         }
         for e in &self.effects {
-            for n in [e.x, e.z].into_iter().flatten() {
+            for n in [e.x, e.y, e.z, e.x2, e.y2, e.z2].into_iter().flatten() {
                 finite("an effect position", n)?;
+            }
+            for n in [e.seconds, e.drop].into_iter().flatten() {
+                if !n.is_finite() || !(0.0..=60.0).contains(&n) {
+                    return Err("a shot's seconds and drop must be 0 to 60".into());
+                }
+            }
+        }
+        for note in &self.hud.notes {
+            if !(1..=8).contains(&note.seat) {
+                return Err("a HUD note's seat is not 1 to 8".into());
+            }
+            if note.text.chars().count() > MAX_NOTE_LEN {
+                return Err(format!("a HUD note is longer than {MAX_NOTE_LEN} characters"));
+            }
+        }
+        if let Some(c) = &self.hud.choices {
+            if c.options.len() < 2 || c.options.len() > crate::protocol::MAX_CHOICES {
+                return Err("the HUD choices need 2 to 8 options".into());
+            }
+            if c.prompt.chars().count() > 160 {
+                return Err("the HUD choices prompt is longer than 160 characters".into());
+            }
+            if c.options.iter().any(|o| o.chars().count() > MAX_OPTION_LEN) {
+                return Err(format!("a HUD option is longer than {MAX_OPTION_LEN} characters"));
+            }
+            if c.answer.is_some_and(|a| a as usize >= c.options.len()) {
+                return Err("the HUD choices answer is not one of the options".into());
             }
         }
         Ok(())

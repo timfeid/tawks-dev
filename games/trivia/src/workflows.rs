@@ -27,6 +27,7 @@ fn game_page(id: &str, content: Vec<WorkflowDisplay>) -> WorkflowVisual {
             center: true,
             backdrop: Backdrop::Default,
             typeface: Typeface::Default,
+            accent: None,
         })
         .build()
 }
@@ -411,7 +412,7 @@ pub fn build_trivia_player(sa: &TriviaServerActions) -> CreateWorkflowDefinition
         WorkflowDisplayBuilder::new()
             .finished_result("trivia_share", "Share your result")
             .build(),
-        primary_action("Return to Lobby", act("exit_quiz")).full_width(),
+        primary_action("Back to Trivia", act("exit_quiz")).full_width(),
     ];
 
     let game_node = WorkflowNodeBuilder::new("Game Loop")
@@ -503,7 +504,7 @@ pub fn build_trivia_multiplayer(
     let generate_form = panel(vec![
         eyebrow("Make your own"),
         heading("Generate a quiz with AI"),
-        body("Type a topic and the lobby gets a fresh set of questions in a moment."),
+        body("Type a topic and everyone here gets a fresh set of questions in a moment."),
         WorkflowDisplayBuilder::new()
             .form(
                 "start_generate",
@@ -632,7 +633,7 @@ pub fn build_trivia_multiplayer(
                         ),
                     ])
                     .build(),
-                section("Players in Lobby")
+                section("Players")
                     .content(vec![lobby_players])
                     .build(),
                 when(
@@ -794,7 +795,7 @@ pub fn build_trivia_multiplayer(
                             ]),
                     ],
                 ),
-                secondary_action("Return to Lobby", act("games.trivia.reset")).full_width(),
+                secondary_action("New game", act("games.trivia.reset")).full_width(),
             ],
         ))
         .build();

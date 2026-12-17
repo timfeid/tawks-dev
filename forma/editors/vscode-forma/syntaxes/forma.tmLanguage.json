@@ -1,0 +1,262 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Forma",
+  "scopeName": "source.forma",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#style-section" },
+    { "include": "#view-section" },
+    { "include": "#section-keywords" },
+    { "include": "#rust-code" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.forma",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.forma",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "section-keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.section.forma",
+          "match": "\\b(props|state|derived|effect|view|style)\\b(?=\\s*\\{)"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.forma",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.forma",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.embedded.expression.forma",
+              "begin": "\\{",
+              "beginCaptures": {
+                "0": { "name": "punctuation.section.interpolation.begin.forma" }
+              },
+              "end": "\\}",
+              "endCaptures": {
+                "0": { "name": "punctuation.section.interpolation.end.forma" }
+              },
+              "patterns": [
+                { "include": "#rust-code" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "rust-code": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "keyword.other.bind.forma",
+          "match": "\\bbind\\b"
+        },
+        {
+          "name": "keyword.control.rust.forma",
+          "match": "\\b(if|else|for|in|match|while|loop|return|break|continue|move)\\b"
+        },
+        {
+          "name": "storage.type.rust.forma",
+          "match": "\\b(use|fn|let|mut|pub|struct|enum|impl|type|const|crate|self|super)\\b"
+        },
+        {
+          "name": "constant.language.boolean.forma",
+          "match": "\\b(true|false|Some|None|Ok|Err)\\b"
+        },
+        {
+          "name": "support.type.primitive.forma",
+          "match": "\\b(String|Vec|Option|Result|bool|i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64|char|str)\\b"
+        },
+        {
+          "name": "entity.name.function.forma",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=\\()"
+        },
+        {
+          "name": "entity.name.type.forma",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        },
+        {
+          "name": "constant.numeric.forma",
+          "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+        },
+        {
+          "name": "keyword.operator.forma",
+          "match": "(==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|->|=>|::|=|<|>|\\+|-|\\*|/|!)"
+        }
+      ]
+    },
+    "view-section": {
+      "begin": "\\b(view)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.section.forma" },
+        "2": { "name": "punctuation.section.block.begin.forma" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.forma" }
+      },
+      "patterns": [
+        { "include": "#view-body" }
+      ]
+    },
+    "view-body": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        {
+          "name": "keyword.control.flow.forma",
+          "match": "\\b(if|else|for|in)\\b"
+        },
+        {
+          "name": "support.class.builtin.element.forma",
+          "match": "\\b(Col|Row|Stack|Scroll|Overlay|Popover|Text|Icon|Image|Button|Input|Slot)\\b"
+        },
+        {
+          "name": "entity.name.tag.component.forma",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        },
+        {
+          "name": "entity.other.attribute-name.class.forma",
+          "match": "\\.[a-z_][a-zA-Z0-9_]*"
+        },
+        {
+          "name": "meta.variant.binding.forma",
+          "begin": "\\[",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.variant.begin.forma" }
+          },
+          "end": "\\]",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.variant.end.forma" }
+          },
+          "patterns": [
+            {
+              "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(:)",
+              "captures": {
+                "1": { "name": "entity.other.attribute-name.variant.forma" },
+                "2": { "name": "punctuation.separator.key-value.forma" }
+              }
+            },
+            { "include": "#rust-code" }
+          ]
+        },
+        {
+          "name": "meta.element.args.forma",
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "match": "\\b(bind)\\s+([a-z_][a-zA-Z0-9_]*)\\s*(:)",
+              "captures": {
+                "1": { "name": "keyword.other.bind.forma" },
+                "2": { "name": "variable.parameter.prop.forma" },
+                "3": { "name": "punctuation.separator.key-value.forma" }
+              }
+            },
+            {
+              "match": "\\b(on_[a-z_]+)\\s*(:)",
+              "captures": {
+                "1": { "name": "entity.name.function.event.forma" },
+                "2": { "name": "punctuation.separator.key-value.forma" }
+              }
+            },
+            {
+              "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(:)(?!:)",
+              "captures": {
+                "1": { "name": "variable.parameter.prop.forma" },
+                "2": { "name": "punctuation.separator.key-value.forma" }
+              }
+            },
+            { "include": "#rust-code" }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            { "include": "#view-body" }
+          ]
+        },
+        { "include": "#rust-code" }
+      ]
+    },
+    "style-section": {
+      "begin": "\\b(style)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.section.forma" },
+        "2": { "name": "punctuation.section.block.begin.forma" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.block.end.forma" }
+      },
+      "patterns": [
+        { "include": "#style-body" }
+      ]
+    },
+    "style-body": {
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "name": "entity.other.attribute-name.class.css.forma",
+          "match": "\\.[a-z_][a-zA-Z0-9_]*"
+        },
+        {
+          "name": "entity.other.attribute-name.pseudo-class.forma",
+          "match": ":(hover|pressed|focus)\\b"
+        },
+        {
+          "name": "entity.other.attribute-name.variant.forma",
+          "match": "\\[[a-z_][a-zA-Z0-9_]*\\]"
+        },
+        {
+          "match": "\\b(w|h|min_w|max_w|min_h|max_h|pad|gap|bg|color|radius|border|size|weight|font|tracking|align|justify|overflow|opacity|scale|glow|effect|animate)\\s*(:)",
+          "captures": {
+            "1": { "name": "support.type.property-name.forma" },
+            "2": { "name": "punctuation.separator.key-value.forma" }
+          }
+        },
+        {
+          "name": "variable.other.token.forma",
+          "match": "@[a-z_][a-zA-Z0-9_.]*"
+        },
+        {
+          "name": "constant.other.color.hex.forma",
+          "match": "#[0-9a-fA-F]{6,8}\\b"
+        },
+        {
+          "name": "support.constant.property-value.forma",
+          "match": "\\b(fill|fit|transparent|start|center|end|stretch|between|clip|visible|sans|mono|brand|none|holo|flames|frost|shimmer|glitch)\\b"
+        },
+        {
+          "name": "constant.numeric.forma",
+          "match": "-?[0-9]+(\\.[0-9]+)?(ms)?"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            { "include": "#style-body" }
+          ]
+        }
+      ]
+    }
+  }
+}

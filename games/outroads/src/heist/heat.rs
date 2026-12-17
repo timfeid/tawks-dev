@@ -4,6 +4,8 @@
 
 pub const SUSPICIOUS: f64 = 45.0;
 pub const MAX: f64 = 100.0;
+const JUNCTION_SPEED: f64 = 14.0;
+const MAIN_ROAD_LIMIT: f64 = 16.0;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sample {
@@ -16,6 +18,31 @@ pub struct Sample {
     pub impact: f64,
     pub horn: bool,
     pub alarm: bool,
+}
+
+/// Whether crossing a junction at this speed is running it. Side streets
+/// only: on a main road or a highway, merges and ramps are junctions too,
+/// and passing them at speed is just driving.
+pub fn runs_junction(speed: f64, limit: f64) -> bool {
+    speed > JUNCTION_SPEED && limit < MAIN_ROAD_LIMIT
+}
+
+/// What a sample is building heat with, in the crew's words; `None` while it drives clean.
+pub fn cause(s: &Sample) -> Option<&'static str> {
+    let over = if s.limit > 0.0 { s.speed / s.limit } else { 0.0 };
+    if s.impact > 4.0 {
+        Some("crash")
+    } else if s.ran_junction {
+        Some("ran a junction")
+    } else if over > 1.2 {
+        Some("speeding")
+    } else if !s.lights && s.speed > 3.0 {
+        Some("no headlights")
+    } else if s.horn {
+        Some("horn")
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -75,6 +102,35 @@ mod tests {
         for _ in 0..(secs * 10.0) as usize {
             h.step(s, 0.1);
         }
+    }
+
+    #[test]
+    fn the_cause_names_what_is_building_heat() {
+        let calm = Sample {
+            speed: 11.0,
+            limit: 11.2,
+            lights: true,
+            ..Sample::default()
+        };
+        assert_eq!(cause(&calm), None);
+        assert_eq!(cause(&Sample { speed: 14.0, ..calm }), Some("speeding"));
+        assert_eq!(cause(&Sample { lights: false, ..calm }), Some("no headlights"));
+        assert_eq!(
+            cause(&Sample {
+                ran_junction: true,
+                speed: 20.0,
+                ..calm
+            }),
+            Some("ran a junction")
+        );
+    }
+
+    #[test]
+    fn a_junction_is_only_run_on_a_side_street() {
+        assert!(runs_junction(15.0, 11.2));
+        assert!(!runs_junction(13.0, 11.2));
+        assert!(!runs_junction(29.0, 29.0), "a highway merge at the limit");
+        assert!(!runs_junction(20.0, 20.0));
     }
 
     #[test]

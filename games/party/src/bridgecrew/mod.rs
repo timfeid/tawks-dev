@@ -21,8 +21,8 @@ pub use course::{Blow, Course, Kind, Piece};
 
 pub const KEY: &str = "bridgecrew";
 pub const RULE: &str = "Navigators ping, drivers steer blind through the fog. Heavy crews resist gusts but break weak planks sooner. First team across wins. Swap seats each round.";
-pub const ROUNDS: usize = 2;
-pub const ROUND_LIMIT: f32 = 40.0;
+pub const ROUNDS: usize = 4;
+pub const ROUND_LIMIT: f32 = 50.0;
 /// How far the driver can see through the fog. The client draws the fog to
 /// match and the driver bots see no further.
 pub const SIGHT: f32 = 7.0;

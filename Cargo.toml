@@ -5,6 +5,9 @@ members = [
     "sdk/bot",
     "sdk/framework",
     "sdk/data",
+    "sdk/game-model",
+    "sdk/game-detect",
+    "sdk/rich-presence",
     "sdk/telemetry",
     "examples/bumper-balls/bout",
     "examples/tictactoe/bot",
@@ -23,6 +26,7 @@ members = [
     "games/outroads",
 ]
 resolver = "2"
+exclude = ["forma"]
 
 [workspace.dependencies]
 anyhow = "1.0.97"

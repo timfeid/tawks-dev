@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-msvc]
+# LiveKit's prebuilt webrtc.lib on Windows MSVC is compiled with /MT (static CRT).
+# Matching +crt-static prevents LNK2038 RuntimeLibrary mismatches during linking.
+rustflags = ["-C", "target-feature=+crt-static"]

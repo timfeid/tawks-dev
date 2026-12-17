@@ -1,0 +1,819 @@
+// App.forma — Full Live Tawks Native Shell powered by real `rspc` API data:
+//   - Top 32px live ticker (`rspc/ticker_list`)
+//   - Left 352px (`22rem`) live DM rail (`rspc/friend_group_list`) + live ChannelSidebar (`rspc/auth_whoami` + `rspc/category_list`) + live ProfileFooter (`rspc/store_wallet`)
+//   - Center pane: Live `forma-workflow` (`rspc/channel_start_workflow` + `rspc/workflow_process_action`), live Store (`rspc/store_*`), or live ChatPane (`rspc/chat_messages` + `rspc/chat_create_message`)
+//   - Right 280px (`17.5rem`) live Userlist (`rspc/presence_get`) with `496px` `side="left"` Popover profile cards
+
+use crate::workflows::{BuiltinWorkflowPane, BuiltinWorkflowPaneProps};
+use crate::{
+    is_arcade_channel, is_workflow_channel_in_hub, ArcadePane, ArcadePaneProps, AwardsView,
+    AwardsViewProps, BotTicker, BotTickerProps, BuilderPane, BuilderPaneProps, ChannelSidebar,
+    ChannelSidebarProps, ChatMsg, ChatPane, ChatPaneProps, CurrentUser, CustomizeView,
+    CustomizeViewProps, DmRail, DmRailProps, EmuPane, EmuPaneProps, FriendGroupOption, HubDef,
+    LobbyPane, LobbyPaneProps, MessagePopoutHost, MessagePopoutHostProps,
+    NotesPane, NotesPaneProps, PhotoViewerHost, PhotoViewerHostProps, ProfileFooter, ProfileFooterProps, ProfilePane, ProfilePaneProps,
+    RailItem, RequestsPane, RequestsPaneProps, SchedulePane, SchedulePaneProps, SearchEntry,
+    SearchModal, SearchModalProps, SettingsView, SettingsViewProps, ShiftConfirmHost,
+    ShiftConfirmHostProps, StoreView, StoreViewProps, TawkathonPane, TawkathonPaneProps,
+    ToastHost, ToastHostProps, UserGroup,
+    Userlist, UserlistEdgeHost, UserlistEdgeHostProps, UserlistProps, VoiceControlPanel, VoiceControlPanelProps, WorkflowHost,
+    WorkflowHostProps,
+};
+
+state {
+    me: CurrentUser = crate::seed_current_user(),
+    hubs: Vec<HubDef> = crate::seed_hubs(),
+    dm_rail: Vec<RailItem> = crate::seed_dm_rail(),
+    pinned_rail: Vec<RailItem> = crate::seed_pinned_rail(),
+    messages: Vec<ChatMsg> = Vec::new(),
+
+    ticker_active: bool = cfg!(test) || (crate::stack::is_ticker_enabled() && (!crate::stack::is_guest_session() || std::env::var("FORMA_SHOW_TICKER").is_ok())),
+    active_hub: String = std::env::var("FORMA_INITIAL_HUB").unwrap_or_else(|_| "tawks".into()),
+    active_channel: String = std::env::var("FORMA_INITIAL_CHANNEL").unwrap_or_else(|_| "Linkup".into()),
+    user_groups: Vec<UserGroup> = Vec::new(),
+    friend_groups: Vec<FriendGroupOption> = crate::seed_friend_group_options(),
+    group_count_label: String = crate::seed_group_count_label(),
+    tickets: u32 = crate::seed_current_user().tickets,
+    new_group_open: bool = false,
+    new_group_name: String = String::new(),
+
+    show_userlist: bool = !std::env::var("FORMA_HIDE_USERLIST").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false),
+    is_mobile: bool = forma_core::is_mobile_viewport(),
+    mobile_sidebar_open: bool = false,
+    mobile_userlist_open: bool = false,
+    mobile_ul_synced_val: bool = !std::env::var("FORMA_HIDE_USERLIST").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false),
+    search_open: bool = std::env::var("FORMA_OPEN_SEARCH").map(|v| !v.is_empty()).unwrap_or(false),
+    settings_open: bool = std::env::var("FORMA_OPEN_SETTINGS").map(|v| !v.is_empty()).unwrap_or(false),
+    settings_tab: String = std::env::var("FORMA_OPEN_SETTINGS").unwrap_or_else(|_| "account".into()),
+    session_rev: u64 = 0,
+    echo_chamber: bool = false,
+    compact_mode: bool = false,
+    reduced_motion: bool = crate::stack::get_local_pref_bool("perf.reduced_motion", false),
+    noise_suppression: bool = true,
+    push_to_talk: bool = false,
+}
+
+derived {
+    search_entries: Vec<SearchEntry> = crate::seed_search_entries(&hubs),
+}
+
+effect {
+    forma_core::set_reduced_motion(reduced_motion);
+}
+
+effect {
+    let cur = show_userlist;
+    let prev = mobile_ul_synced_val.get_untracked();
+    if cur != prev {
+        mobile_ul_synced_val = cur;
+        if is_mobile.get_untracked() {
+            mobile_sidebar_open = false;
+            mobile_userlist_open = !mobile_userlist_open.get_untracked();
+        }
+    }
+}
+
+effect {
+    crate::bind_dm_unread_updater(move |chat_id, delta| {
+        dm_rail.update(|list| crate::apply_dm_unread_delta(list, chat_id, delta));
+    });
+}
+
+effect {
+    crate::desktop::register_call_action_handler(move |action| {
+        match action {
+            crate::desktop::DesktopCallAction::ToggleMute => {
+                crate::lobby_rtc::toggle_mute();
+            }
+            crate::desktop::DesktopCallAction::ToggleDeafen => {
+                crate::lobby_rtc::toggle_deafen();
+            }
+            crate::desktop::DesktopCallAction::Hangup => {
+                crate::lobby_rtc::leave_lobby();
+            }
+            crate::desktop::DesktopCallAction::GoToCall => {
+                let snap = crate::lobby_rtc::snapshot();
+                if !snap.joined_lobby_id.is_empty() {
+                    crate::lobby_rtc::set_viewing_lobby(&snap.joined_lobby_id, &snap.joined_lobby_name);
+                    settings_open = false;
+                    active_hub = "voice".into();
+                    active_channel = "Voice".into();
+                }
+            }
+            crate::desktop::DesktopCallAction::Answer
+            | crate::desktop::DesktopCallAction::Decline
+            | crate::desktop::DesktopCallAction::Focus => {}
+        }
+    });
+}
+
+effect {
+    let hub = active_hub;
+    let ch = active_channel;
+    crate::set_open_chat_context(&hub, &ch);
+}
+
+effect {
+    crate::register_global_shortcuts(
+        move || search_open = !search_open,
+        move |tab| {
+            let cur_open = settings_open;
+            let cur_tab = settings_tab;
+            if cur_open && cur_tab == tab {
+                settings_open = false;
+            } else {
+                settings_tab = tab.into();
+                settings_open = true;
+            }
+        },
+        move || show_userlist = !show_userlist,
+        move |dir| {
+            let cur_hubs = hubs;
+            let ch = active_channel;
+            let hb = active_hub;
+            if let Some((nh, nc)) = crate::step_channel(&cur_hubs, &hb, &ch, dir) {
+                active_hub = nh;
+                active_channel = nc;
+            }
+        },
+        move || {
+            if is_mobile {
+                if mobile_userlist_open {
+                    mobile_userlist_open = false;
+                } else {
+                    mobile_sidebar_open = true;
+                }
+            }
+        },
+        move || {
+            if is_mobile {
+                if mobile_sidebar_open {
+                    mobile_sidebar_open = false;
+                } else {
+                    mobile_userlist_open = true;
+                }
+            }
+        },
+    );
+    forma_core::on_viewport_resize(move |w, _h| {
+        let m = w < forma_core::MOBILE_BREAKPOINT_PX;
+        is_mobile = m;
+        if !m {
+            mobile_sidebar_open = false;
+            mobile_userlist_open = false;
+        }
+    });
+    forma_core::set_parity_navigator(move |href, steps| {
+        if href.is_empty() && steps.len() == 1 && steps[0] == "__post_show_notification_popout" {
+            crate::popouts::show_parity_sample_popout();
+            return Ok("popout".into());
+        }
+        // Close any open transient modals before navigating
+        search_open = false;
+        settings_open = false;
+        new_group_open = false;
+        mobile_sidebar_open = false;
+        mobile_userlist_open = false;
+        crate::popouts::clear_popouts();
+
+        let mut resolved_desc = href.to_string();
+        if !href.is_empty() {
+            if let Some((hub, ch)) = crate::resolve_href_to_channel(href) {
+                if hub == "__settings__" {
+                    let panel = crate::take_pending_settings_panel().unwrap_or(ch);
+                    settings_tab = panel.clone();
+                    settings_open = true;
+                    resolved_desc = format!("/settings/{panel}");
+                } else {
+                    if hub != "app" {
+                        active_hub = hub.clone();
+                    } else if active_hub.get_untracked().is_empty() || active_hub.get_untracked() == "app" {
+                        active_hub = "tawks".into();
+                    }
+                    active_channel = ch.clone();
+                    resolved_desc = format!("{hub}:{ch}");
+                }
+            }
+        }
+        for step in steps {
+            match step.as_str() {
+                "open_search" => search_open = true,
+                "open_new_group" => new_group_open = true,
+                _ => {}
+            }
+        }
+        Ok(resolved_desc)
+    });
+    crate::deep_link::set_notice_callback(|msg| {
+        forma_core::post_ui_task(move || {
+            crate::tawks_runtime::toast_info(&msg);
+        });
+    });
+    crate::deep_link::set_auth_callback(move |res| {
+        forma_core::post_ui_task(move || match res {
+            Ok(uname) => {
+                crate::invalidate_session_caches();
+                crate::events::start_events_client();
+                crate::lobby_rtc::reconnect_for_new_session();
+                settings_open = false;
+                session_rev = session_rev.wrapping_add(1);
+                crate::tawks_runtime::toast_success(&format!("Signed in as @{uname}"));
+            }
+            Err(err) => {
+                crate::tawks_runtime::toast_error(&format!("Sign-in failed: {err}"));
+            }
+        });
+    });
+}
+
+effect {
+    let ch = active_channel;
+    let hub = active_hub;
+    if is_mobile {
+        mobile_sidebar_open = false;
+        mobile_userlist_open = false;
+    }
+    if ch != "Emulators" && !is_arcade_channel(&hub, &ch) {
+        forma_core::post_ui_task(|| {
+            forma_core::focus_first_input();
+        });
+    }
+}
+
+effect {
+    let rev = session_rev;
+    if rev > 0 {
+        let next_me = crate::seed_current_user();
+        tickets = next_me.tickets;
+        me = next_me;
+        ticker_active = cfg!(test)
+            || !crate::stack::is_guest_session()
+            || std::env::var("FORMA_SHOW_TICKER").is_ok();
+        hubs = crate::seed_hubs();
+        let cur_hub = active_hub.get_untracked();
+        let cur_ch = active_channel.get_untracked();
+        forma_core::set_active_channel_accent(
+            crate::channel_accent_for(&cur_hub, &cur_ch).as_deref(),
+        );
+        dm_rail = crate::seed_dm_rail();
+        friend_groups = crate::seed_friend_group_options();
+        user_groups = crate::seed_userlist(&cur_hub);
+        group_count_label = crate::seed_group_count_label();
+        crate::lobby_rtc::refresh_lobby_panel_bg();
+    }
+}
+
+effect {
+    let hub = active_hub;
+    let ch = active_channel;
+    if hub == "__settings__" {
+        let panel = crate::take_pending_settings_panel().unwrap_or(ch);
+        if !panel.is_empty() {
+            settings_tab = panel;
+        }
+        settings_open = true;
+        active_hub = "tawks".into();
+        active_channel = "Tawksin".into();
+        return;
+    }
+    if hub == "notes" && ch == "Notes" && crate::stack::is_live_api() && !crate::stack::is_guest_session() {
+        let _ = crate::ensure_notes_self_dm();
+    }
+    let ch_accent = crate::channel_accent_for(&hub, &ch);
+    forma_core::set_active_channel_accent(ch_accent.as_deref());
+    user_groups = crate::seed_userlist_for(&hub, &ch);
+    friend_groups = crate::seed_friend_group_options();
+    group_count_label = crate::seed_group_count_label();
+}
+
+fn submit_new_group() {
+    let name = new_group_name.trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    match crate::create_friend_group_live(&name) {
+        Ok(short) => {
+            dm_rail = crate::seed_dm_rail();
+            friend_groups = crate::seed_friend_group_options();
+            group_count_label = crate::seed_group_count_label();
+            new_group_name = String::new();
+            new_group_open = false;
+            active_hub = "dm".into();
+            active_channel = short;
+            crate::tawks_runtime::toast_success("Friend group created");
+        }
+        Err(err) => {
+            crate::tawks_runtime::toast_error(&err);
+        }
+    }
+}
+
+view {
+    Stack .app_stack {
+    Col .root {
+        // 32px frameless titlebar + live ticker (`BotTicker.forma`) — ALWAYS rendered so window drag & caption controls stay accessible!
+        Row .ticker_host {
+            BotTicker(
+                bind active: ticker_active,
+                bind active_hub: active_hub,
+                bind active_channel: active_channel,
+                bind session_rev: session_rev,
+                bind settings_open: settings_open,
+                bind settings_tab: settings_tab,
+            )
+        }
+
+        Row .shell {
+            // Mobile `< 768px`: exact Tauri left 32px DM rail peek (tap anywhere on peek to open full sidebar drawer)
+            if is_mobile {
+                Stack .mobile_rail_peek {
+                    DmRail(
+                        bind dms: dm_rail,
+                        pinned: pinned_rail.clone(),
+                        bind active_hub: active_hub,
+                        bind active_channel: active_channel,
+                        bind new_group_open: new_group_open,
+                        peek: true,
+                    )
+                    Col(on_press: || {
+                        mobile_userlist_open = false;
+                        mobile_sidebar_open = !mobile_sidebar_open;
+                    }) .mobile_peek_catcher
+                }
+            }
+
+            // Exact `main` `--sidebar-width: 22rem` (352px) = 64px rail + 288px channel sidebar (docked on desktop >= 768px)
+            if !is_mobile {
+                Col .left_column {
+                    Row .left_body {
+                        DmRail(
+                            bind dms: dm_rail,
+                            pinned: pinned_rail.clone(),
+                            bind active_hub: active_hub,
+                            bind active_channel: active_channel,
+                            bind new_group_open: new_group_open,
+                            peek: false,
+                        )
+                        ChannelSidebar(
+                            bind hubs: hubs,
+                            bind active_hub: active_hub,
+                            bind active_channel: active_channel,
+                            bind search_open: search_open,
+                            bind settings_open: settings_open,
+                            bind settings_tab: settings_tab,
+                        )
+                    }
+
+                    Stack .footer_band {
+                        Row .footer_seam_bg {
+                            Col .footer_seam_rail
+                            Col .footer_seam_side
+                        }
+                        Row .footer_inset {
+                            Col .footer_pad_5
+                            Col .footer_dock {
+                                ProfileFooter(
+                                    username: me.display_name.clone(),
+                                    avatar_url: me.avatar_url.clone(),
+                                    rank_label: me.rank_label.clone(),
+                                    rank: me.rank,
+                                    xp: me.xp,
+                                    tickets: tickets,
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                    bind search_open: search_open,
+                                    bind show_userlist: show_userlist,
+                                    bind settings_open: settings_open,
+                                    bind settings_tab: settings_tab,
+                                    bind session_rev: session_rev,
+                                )
+                                VoiceControlPanel(
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if active_channel == "Store" {
+                StoreView(
+                    bind tickets: tickets,
+                    bind settings_open: settings_open,
+                    bind settings_tab: settings_tab,
+                    bind active_channel: active_channel,
+                    bind show_userlist: show_userlist,
+                )
+            } else {
+                if active_channel == "Customize" {
+                    CustomizeView(
+                        bind active_channel: active_channel,
+                        bind show_userlist: show_userlist,
+                    )
+                } else {
+                    if active_channel == "Medals" || active_channel == "Trophies" || active_channel == "Keepsakes" || active_channel == "Keepsake" {
+                        AwardsView(
+                            bind active_channel: active_channel,
+                            bind show_userlist: show_userlist,
+                        )
+                    } else {
+                        if active_channel == "HeadToHead" {
+                            BuiltinWorkflowPane(
+                                workflow_id: "wf-profile-vs-".to_string(),
+                                bind active_hub: active_hub,
+                                bind active_channel: active_channel,
+                            )
+                        } else {
+                            if active_channel == "BuiltinWf" {
+                                BuiltinWorkflowPane(
+                                    workflow_id: crate::peek_pending_builtin_workflow_id(),
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                )
+                            } else {
+                                if active_channel == "Profile" {
+                            ProfilePane(
+                                me: me.clone(),
+                                bind show_userlist: show_userlist,
+                                bind settings_open: settings_open,
+                                bind settings_tab: settings_tab,
+                                bind active_hub: active_hub,
+                                bind active_channel: active_channel,
+                            )
+                        } else {
+                            if active_channel == "Schedule" {
+                                if crate::stack::is_live_api() {
+                                    BuiltinWorkflowPane(
+                                        workflow_id: "wf-schedule-".to_string(),
+                                        bind active_hub: active_hub,
+                                        bind active_channel: active_channel,
+                                    )
+                                } else {
+                                    SchedulePane(bind show_userlist: show_userlist)
+                                }
+                            } else {
+                                if active_channel == "Requests" {
+                                    RequestsPane(bind show_userlist: show_userlist)
+                                } else {
+                                    if active_channel == "Builder" || active_channel == "Sim" {
+                                        BuilderPane(
+                                            bind show_userlist: show_userlist,
+                                            bind active_hub: active_hub,
+                                            bind active_channel: active_channel,
+                                        )
+                                    } else {
+                                        if active_channel == "Notes" && (!crate::stack::is_live_api() || crate::stack::is_guest_session()) {
+                                            NotesPane(bind show_userlist: show_userlist)
+                                        } else {
+                                            if active_channel == "Emulators" {
+                                                EmuPane(
+                                                    bind active_channel: active_channel,
+                                                    bind show_userlist: show_userlist,
+                                                    lobby_id: String::new(),
+                                                    is_activity_host: false,
+                                                )
+                                            } else {
+                                            if active_channel == "Play Snowdrift" || active_hub == "tawkathon" {
+                                                TawkathonPane(
+                                                    bind active_channel: active_channel,
+                                                    bind show_userlist: show_userlist,
+                                                )
+                                            } else {
+                                            if active_channel == "Voice" || active_channel == "Watch Party" {
+                                                LobbyPane(
+                                                    bind active_hub: active_hub,
+                                                    bind active_channel: active_channel,
+                                                    bind show_userlist: show_userlist,
+                                                )
+                                            } else {
+                                                if is_arcade_channel(&active_hub, &active_channel) {
+                                                    ArcadePane(
+                                                        bind active_channel: active_channel,
+                                                        bind show_userlist: show_userlist,
+                                                    )
+                                                } else {
+                                                    if is_workflow_channel_in_hub(&active_hub, &active_channel) {
+                                                        WorkflowHost(
+                                                            bind active_hub: active_hub,
+                                                            bind active_channel: active_channel,
+                                                            bind messages: messages,
+                                                            bind echo_chamber: echo_chamber,
+                                                            bind compact_mode: compact_mode,
+                                                            bind show_userlist: show_userlist,
+                                                            bind search_open: search_open,
+                                                            bind settings_open: settings_open,
+                                                            bind settings_tab: settings_tab,
+                                                            bind session_rev: session_rev,
+                                                        )
+                                                    } else {
+                                                        ChatPane(
+                                                            bind active_hub: active_hub,
+                                                            bind active_channel: active_channel,
+                                                            bind messages: messages,
+                                                            bind echo_chamber: echo_chamber,
+                                                            bind compact_mode: compact_mode,
+                                                            bind show_userlist: show_userlist,
+                                                            bind search_open: search_open,
+                                                            bind settings_open: settings_open,
+                                                            bind settings_tab: settings_tab,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !is_mobile && show_userlist && active_channel != "BuiltinWf" && active_channel != "Store" && active_channel != "Customize" && active_channel != "Medals" && active_channel != "Trophies" && active_channel != "Keepsakes" && active_channel != "Keepsake" && active_channel != "Profile" && active_channel != "HeadToHead" && active_channel != "Builder" && active_channel != "Sim" && active_channel != "Emulators" {
+                Userlist(
+                    groups: user_groups.clone(),
+                    friend_groups: friend_groups.clone(),
+                    group_count_label: group_count_label.clone(),
+                    bind active_hub: active_hub,
+                    bind active_channel: active_channel,
+                    bind settings_open: settings_open,
+                    bind new_group_open: new_group_open,
+                )
+            }
+        }
+
+        // Mobile slide-over Left Sidebar Drawer (DmRail + ChannelSidebar + ProfileFooter)
+        if is_mobile && mobile_sidebar_open {
+            Overlay(on_dismiss: || mobile_sidebar_open = false) .drawer_scrim_left {
+                Col .mobile_left_drawer {
+                    Row .left_body {
+                        DmRail(
+                            bind dms: dm_rail,
+                            pinned: pinned_rail.clone(),
+                            bind active_hub: active_hub,
+                            bind active_channel: active_channel,
+                            bind new_group_open: new_group_open,
+                            peek: false,
+                        )
+                        ChannelSidebar(
+                            bind hubs: hubs,
+                            bind active_hub: active_hub,
+                            bind active_channel: active_channel,
+                            bind search_open: search_open,
+                            bind settings_open: settings_open,
+                            bind settings_tab: settings_tab,
+                        )
+                    }
+                    Stack .footer_band {
+                        Row .footer_seam_bg {
+                            Col .footer_seam_rail
+                            Col .footer_seam_side
+                        }
+                        Row .footer_inset {
+                            Col .footer_pad_5
+                            Col .footer_dock {
+                                ProfileFooter(
+                                    username: me.display_name.clone(),
+                                    avatar_url: me.avatar_url.clone(),
+                                    rank_label: me.rank_label.clone(),
+                                    rank: me.rank,
+                                    xp: me.xp,
+                                    tickets: tickets,
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                    bind search_open: search_open,
+                                    bind show_userlist: show_userlist,
+                                    bind settings_open: settings_open,
+                                    bind settings_tab: settings_tab,
+                                    bind session_rev: session_rev,
+                                )
+                                VoiceControlPanel(
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mobile slide-over Right Userlist Drawer
+        if is_mobile && mobile_userlist_open {
+            Overlay(on_dismiss: || mobile_userlist_open = false) .drawer_scrim_right {
+                Col .mobile_right_drawer {
+                    Userlist(
+                        groups: user_groups.clone(),
+                        friend_groups: friend_groups.clone(),
+                        group_count_label: group_count_label.clone(),
+                        bind active_hub: active_hub,
+                        bind active_channel: active_channel,
+                        bind settings_open: settings_open,
+                        bind new_group_open: new_group_open,
+                    )
+                }
+            }
+        }
+
+        if new_group_open {
+            Overlay(on_dismiss: || {
+                new_group_open = false;
+                new_group_name = String::new();
+            }) .ng_backdrop {
+                Col .ng_dialog {
+                    Row .ng_head {
+                        Row .ng_title_row {
+                            Icon("users") .ng_title_ico
+                            Text("New friend group") .ng_title
+                        }
+                        Row(on_press: || {
+                            new_group_open = false;
+                            new_group_name = String::new();
+                        }) .ng_close_btn {
+                            Icon("x") .ng_close_ico
+                        }
+                    }
+                    Text("A group shares a chat, calls, dailies and medals. You invite people once it is made.") .ng_desc
+                    Col .ng_field {
+                        Text("Group name") .ng_label
+                        Input(
+                            bind value: new_group_name,
+                            placeholder: "e.g. Friday Crew",
+                            auto_focus: true,
+                            on_submit: submit_new_group,
+                        ) .ng_input
+                    }
+                    Row(on_press: submit_new_group) .ng_submit_btn {
+                        Icon("plus") .ng_submit_ico
+                        Text("Create group") .ng_submit_lbl
+                    }
+                }
+            }
+        }
+
+        SearchModal(
+            bind open: search_open,
+            bind active_hub: active_hub,
+            bind active_channel: active_channel,
+            bind settings_open: settings_open,
+            bind settings_tab: settings_tab,
+            entries: search_entries,
+        )
+
+        SettingsView(
+            bind open: settings_open,
+            bind tab: settings_tab,
+            bind session_rev: session_rev,
+            bind active_hub: active_hub,
+            bind active_channel: active_channel,
+            bind noise_suppression: noise_suppression,
+            bind push_to_talk: push_to_talk,
+            bind compact_mode: compact_mode,
+            bind echo_chamber: echo_chamber,
+            bind reduced_motion: reduced_motion,
+            bind ticker_active: ticker_active,
+            username: me.display_name.clone(),
+        )
+    }
+    UserlistEdgeHost(
+        bind show_userlist: show_userlist,
+        can_show: !is_mobile && active_channel != "BuiltinWf" && active_channel != "Store" && active_channel != "Customize" && active_channel != "Medals" && active_channel != "Trophies" && active_channel != "Keepsakes" && active_channel != "Keepsake" && active_channel != "Profile" && active_channel != "HeadToHead" && active_channel != "Builder" && active_channel != "Sim" && active_channel != "Emulators",
+    )
+    MessagePopoutHost(
+        bind active_hub: active_hub,
+        bind active_channel: active_channel,
+        bind settings_open: settings_open,
+    )
+    PhotoViewerHost()
+    ShiftConfirmHost()
+    ToastHost()
+    }
+}
+
+style {
+    .app_stack { w: fill; h: fill; bg: @tawks.black }
+    .root { w: fill; h: fill; bg: @tawks.black }
+    .ticker_host { w: fill; h: 32; bg: @tawks.black; align: center }
+    .shell { w: fill; h: fill; bg: @tawks.black }
+    .left_column { w: 352; h: fill; bg: @tawks.black }
+    .left_body { w: fill; h: fill }
+    .footer_band { w: fill }
+    .footer_seam_bg { w: fill; h: fill }
+    .footer_seam_rail { w: 64; h: fill; bg: @tawks.black }
+    .footer_seam_side { w: fill; h: fill; bg: @tawks.sidebar }
+    .footer_inset { w: fill }
+    .footer_pad_5 { w: 5; h: 1 }
+    .footer_dock { w: fill; pad: (10, 8, 10, 8); gap: 8; justify: center }
+
+    .store_shell {
+        w: fill
+        h: fill
+        bg: @tawks.bg
+        radius: (0, 8, 0, 0)
+        overflow: clip
+    }
+    .titlebar {
+        w: fill
+        h: 48
+        pad: (0, 16)
+        align: center
+        justify: between
+        bg: @tawks.bg
+    }
+    .titlebar_left { gap: 10; align: center }
+    .titlebar_right { gap: 4; align: center }
+    .store_tabs { gap: 4; pad: (0, 0, 0, 8); align: center }
+    .store_tab {
+        pad: (4, 10); radius: 999; size: 12; weight: 600
+        bg: #ffffff0e; color: @tawks.muted
+        :hover { bg: #ffffff1c; color: #fafafa }
+        [active] { bg: @tawks.primary; color: @tawks.primary_fg }
+    }
+    .title_icon { w: 16; h: 16; color: @tawks.muted }
+    .title_text { size: 14; weight: 600; color: @tawks.fg }
+    .ghost_icon_btn {
+        w: 32
+        h: 32
+        radius: 6
+        align: center
+        justify: center
+        bg: transparent
+        color: @tawks.muted
+        animate: 120ms
+
+        :hover { bg: @tawks.hover; color: @tawks.fg }
+        [active] { color: @tawks.primary }
+    }
+    .btn_icon { w: 16; h: 16 }
+    .divider { w: fill; h: 1; bg: @tawks.border }
+
+    .mobile_bar {
+        w: fill; h: 44; pad: (0, 8); bg: @tawks.black
+        align: center; justify: between
+    }
+    .mobile_icon_btn {
+        w: 36; h: 36; radius: 8; align: center; justify: center
+        bg: transparent; color: #d4d4d8
+        :hover { bg: #ffffff14; color: #fafafa }
+    }
+    .mobile_title_btn {
+        pad: (6, 12); radius: 8; align: center; justify: center
+        :hover { bg: #ffffff10 }
+    }
+    .mobile_title { size: 14; weight: 700; color: #fafafa }
+    .mobile_bar_right { gap: 2; align: center }
+    .mobile_rail_peek {
+        w: 32; h: fill; bg: @tawks.black; overflow: clip; align: start
+    }
+    .mobile_peek_catcher {
+        w: fill; h: fill; bg: transparent
+    }
+    .drawer_scrim_left {
+        w: fill; h: fill; bg: #00000099; align: start; justify: start
+    }
+    .drawer_scrim_right {
+        w: fill; h: fill; bg: #00000099; align: end; justify: start
+    }
+    .mobile_left_drawer { w: 332; h: fill; bg: @tawks.black }
+    .mobile_right_drawer { w: 280; h: fill; bg: @tawks.sidebar }
+
+    // Exact `new-group-dialog.svelte` (`max-w-md rounded-2xl p-6`)
+    .ng_backdrop {
+        w: fill; h: fill; bg: #00000099; align: center; justify: center
+    }
+    .ng_dialog {
+        w: 448; pad: 24; gap: 16; radius: 16
+        bg: #111114; border: 1 #ffffff1a
+        enter: pop; animate: 160ms
+    }
+    .ng_head { w: fill; align: center; justify: between }
+    .ng_title_row { gap: 8; align: center }
+    .ng_title_ico { w: 20; h: 20; color: @tawks.primary }
+    .ng_title { size: 17; weight: 700; color: #fafafa }
+    .ng_close_btn {
+        w: 28; h: 28; radius: 6; align: center; justify: center; animate: 120ms
+        :hover { bg: #ffffff12 }
+    }
+    .ng_close_ico { w: 15; h: 15; color: #a1a1aa }
+    .ng_desc { w: fill; size: 13.5; color: #a1a1aa }
+    .ng_field { w: fill; gap: 6 }
+    .ng_label { size: 13; weight: 600; color: #e4e4e7 }
+    .ng_input {
+        w: fill; h: 38; pad: (0, 12); radius: 8
+        bg: #09090b; border: 1 #ffffff1f; size: 14; color: #fafafa
+        :focus { border: 1 #39ff1488 }
+    }
+    .ng_submit_btn {
+        w: fill; h: 38; pad: (0, 16); gap: 8; radius: 8; align: center; justify: center
+        bg: @tawks.primary; animate: 130ms
+        :hover { bg: #52ff33 }
+        :pressed { scale: 0.98 }
+    }
+    .ng_submit_ico { w: 15; h: 15; color: #050507 }
+    .ng_submit_lbl { size: 13.5; weight: 700; color: #050507 }
+}

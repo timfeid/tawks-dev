@@ -24,12 +24,12 @@ export class PartySfx {
   private ambience:CityAmbience|null=null;
   private ambienceOut:GainNode|null=null;
   /** Everything plays into this, which goes out dry and through the cave's echo. */
-  private out: GainNode | null = null;
+  protected out: GainNode | null = null;
   private echo: GainNode | null = null;
   private buffers = new Map<string, AudioBuffer>();
   private cave = 0;
   private dripIn = 2;
-  private volume: Settings['sound'] = { master: 1, effects: 1, jingles: 1, ambience:.7 };
+  protected volume: Settings['sound'] = { master: 1, effects: 1, jingles: 1, ambience:.7 };
   private stopWatching = watchSettings((next) => {
     this.volume = next.sound;
     if (this.out) this.out.gain.value = (this.muted||this.suspended)?0:next.sound.master * next.sound.effects;
@@ -89,7 +89,7 @@ export class PartySfx {
   }
 
   /** Plays one of a sound's recordings, a touch off pitch each time; false if it cannot. */
-  private sample(name: string, volume: number, rate = 1, delay = 0) {
+  protected sample(name: string, volume: number, rate = 1, delay = 0) {
     const ctx = this.ready();
     const urls = (BANK.get(name) ?? []).filter((url) => this.buffers.has(url));
     if (!ctx || !this.out || !urls.length) return false;
@@ -135,11 +135,11 @@ export class PartySfx {
 
   diagnostics(){return{state:this.ctx?.state??'locked',muted:this.muted,suspended:this.suspended,ambience:this.ambience?.stats()??{decoded:0,loops:0,events:0},engines:this.engines.size};}
 
-  private ready() {
+  protected ready() {
     return !this.muted && !this.suspended && this.ctx && this.ctx.state === 'running' ? this.ctx : null;
   }
 
-  private tone(freqFrom: number, freqTo: number, duration: number, volume: number, type: OscillatorType, delay = 0, pan=0) {
+  protected tone(freqFrom: number, freqTo: number, duration: number, volume: number, type: OscillatorType, delay = 0, pan=0) {
     const ctx = this.ready();
     if (!ctx || volume<=.0001) return;
     const start = ctx.currentTime + delay;

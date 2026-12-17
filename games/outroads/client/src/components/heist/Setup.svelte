@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Shield, Siren, Users } from '@lucide/svelte';
   import type { DriveConnection } from '../../lib/net.svelte';
-  import type { Difficulty, HeistView, Role } from '../../heist/protocol';
+  import type { Difficulty, HeistView, LengthInfo, Role } from '../../heist/protocol';
 
   let { conn, view }: { conn: DriveConnection; view: HeistView } = $props();
 
@@ -11,6 +11,9 @@
   const cops = $derived(view.players.filter((p) => p.role === 'cop' && p.online));
   const undecided = $derived(view.players.filter((p) => !p.role && p.online));
   const loading = $derived(view.phase.phase === 'loading');
+  const lengths = $derived(view.lengths ?? []);
+  const NAMES = { short: 'Short', medium: 'Medium', long: 'Long' };
+  const reach = (l: LengthInfo) => `${Math.round(l.km[0])} to ${Math.round(l.km[1])} km from the port by road`;
 
   function pick(role: Role | null) {
     conn.heistSend({ op: 'role', role });
@@ -47,12 +50,25 @@
       </div>
       {#if undecided.length}<p class="note">Still picking: {undecided.map((p) => p.name).join(', ')}</p>{/if}
 
+      {#if lengths.length}
+        <div class="lengths" role="radiogroup" aria-label="Run length">
+          {#each lengths as l (l.length)}
+            <button class="length" class:on={view.settings.length === l.length} role="radio" aria-checked={view.settings.length === l.length} disabled={!host} onclick={() => set({ length: l.length, minutes: l.minutes })}>
+              <strong>{NAMES[l.length]}, {l.least === l.minutes ? l.minutes : `${l.least} to ${l.minutes}`} minutes</strong>
+              <span>{l.towns.join(', ')}</span>
+              <span>{reach(l)}</span>
+            </button>
+          {/each}
+        </div>
+        <p class="note">The order names two towns from the length the host picks, and the farther one sets the clock: the drive out at the limit, the work on foot and a fast drive back.</p>
+      {/if}
       {#if host}
         <div class="settings">
           <label>Crew up to <select value={view.settings.max_thieves} onchange={(e) => set({ max_thieves: Number((e.currentTarget as HTMLSelectElement).value) })}>{#each [1, 2, 3, 4] as n}<option value={n}>{n}</option>{/each}</select></label>
           <label>Player cops up to <select value={view.settings.max_cops} onchange={(e) => set({ max_cops: Number((e.currentTarget as HTMLSelectElement).value) })}>{#each [0, 1, 2, 3, 4, 5, 6] as n}<option value={n}>{n}</option>{/each}</select></label>
           <label>AI police <select value={view.settings.difficulty} onchange={(e) => set({ difficulty: (e.currentTarget as HTMLSelectElement).value as Difficulty })}><option value="easy">Easy, 2 cars</option><option value="normal">Normal, 4 cars</option><option value="hard">Hard, 6 cars</option></select></label>
-          <label>Minutes <input type="range" min="10" max="20" value={view.settings.minutes} onchange={(e) => set({ minutes: Number((e.currentTarget as HTMLInputElement).value) })} /> <em>{view.settings.minutes}</em></label>
+          {#if !lengths.length}<label>Minutes <input type="range" min="10" max="20" value={view.settings.minutes} onchange={(e) => set({ minutes: Number((e.currentTarget as HTMLInputElement).value) })} /> <em>{view.settings.minutes}</em></label>{/if}
+          <label title="A suggested route to each objective on the minimap and map">Route on the map <select value={view.settings.route === false ? 'off' : 'on'} onchange={(e) => set({ route: (e.currentTarget as HTMLSelectElement).value === 'on' })}><option value="on">Shown</option><option value="off">Off, find your own way</option></select></label>
         </div>
         <div class="row">
           <button class="primary" disabled={!thieves.length} onclick={() => conn.heistSend({ op: 'start' })}><Siren size={16} /> Start the run</button>
@@ -72,7 +88,7 @@
     display: grid;
     place-items: center;
     padding: 16px;
-    background: radial-gradient(ellipse at center, rgba(5, 8, 14, 0.6), rgba(5, 8, 14, 0.92));
+    background: radial-gradient(ellipse at center, rgba(5, 8, 14, 0.2), rgba(5, 8, 14, 0.6));
     z-index: 20;
   }
   .setup {
@@ -133,6 +149,33 @@
     border-color: #5a8cff;
     background: rgba(90, 140, 255, 0.1);
   }
+  .lengths {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .length {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 10px 12px;
+    border-radius: var(--radius-small);
+    border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.03);
+    text-align: left;
+  }
+  .length span {
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .length.on {
+    border-color: var(--signal);
+    background: rgba(255, 181, 71, 0.08);
+  }
+  .length:disabled {
+    cursor: default;
+  }
   .note {
     font-size: 13px;
     color: var(--text-faint);
@@ -177,6 +220,7 @@
   }
   @media (max-width: 560px) {
     .sides,
+    .lengths,
     .settings {
       grid-template-columns: 1fr;
     }

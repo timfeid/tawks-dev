@@ -9,10 +9,15 @@
     VERSION,
     isHello,
     readPresence,
+    readSettings,
+    readSound,
+    withSetting,
     type GameMessage,
     type HostMessage,
     type Json,
     type MicrophoneState,
+    type Settings,
+    type Sound,
   } from '@tawks/activity-sdk/protocol';
   import { PitchTracker } from '@tawks/activity-sdk/pitch';
   import { getNestedValue } from '../../utils';
@@ -91,6 +96,25 @@
 
   function post(message: HostMessage) {
     port?.postMessage(message);
+  }
+
+  // A frame has no origin and hears nothing of the app's own sound controls,
+  // so the app leaves what the player has set (output volume, deafen) on the
+  // window and says when it changes; whether the frame is on screen is ours.
+  const SOUND_EVENT = 'tawks:activity-sound';
+  let onScreen = $state(true);
+  let pageHidden = $state(false);
+  const hostSound = (): Sound => ({
+    ...readSound((window as unknown as { tawksActivitySound?: unknown }).tawksActivitySound),
+    hidden: !onScreen || pageHidden,
+  });
+  let soundSent = '';
+  function postSound(always = false) {
+    const sound = hostSound();
+    const key = JSON.stringify(sound);
+    if (!always && key === soundSent) return;
+    soundSent = key;
+    post({ type: 'sound', sound });
   }
 
   let tokens = SENDS_PER_SECOND * 2;
@@ -225,6 +249,33 @@
     presenceShown = false;
   }
 
+  // A frame has no storage, so the page keeps a game's small settings (its
+  // key bindings) for it: one entry per player and game, in this browser.
+  let settings: Settings = {};
+  const settingsKey = () => `tawks.activity.settings.${workflow?.user_id}.${workflowId}`;
+
+  function loadSettings(): Settings {
+    if (!workflowId) return {};
+    try {
+      return readSettings(JSON.parse(localStorage.getItem(settingsKey()) ?? 'null'));
+    } catch {
+      return settings;
+    }
+  }
+
+  function onSetting(key: unknown, value: unknown) {
+    // Read again first: the same game may be open in another tab.
+    const next = withSetting(loadSettings(), key, value);
+    if (!next || !workflowId) return;
+    settings = next;
+    try {
+      if (Object.keys(next).length) localStorage.setItem(settingsKey(), JSON.stringify(next));
+      else localStorage.removeItem(settingsKey());
+    } catch {
+      // Storage is full or blocked; the setting lasts until the page closes.
+    }
+  }
+
   function fail(id: number, error: string) {
     post({ type: 'result', id, ok: false, error });
   }
@@ -251,6 +302,10 @@
     }
     if (message.type === 'singing') {
       singingHold.beat(message.on === true);
+      return;
+    }
+    if (message.type === 'setting') {
+      if (allowSend()) onSetting(message.key, message.value);
       return;
     }
     if (message.type !== 'send' && message.type !== 'call') return;
@@ -304,11 +359,16 @@
     frame.contentWindow.postMessage({ protocol: PROTOCOL, version: VERSION, type: 'welcome' }, '*', [
       channel.port2,
     ]);
+    settings = loadSettings();
+    const sound = hostSound();
+    soundSent = JSON.stringify(sound);
     post({
       type: 'init',
       me: { id: workflow.user_id },
       lobby: lobbyId ? { id: lobbyId } : null,
       state: plain(gameState),
+      settings,
+      sound,
     });
     post({ type: 'push_to_talk', binding: currentBinding() });
   }
@@ -316,6 +376,27 @@
   function onBindingChange() {
     post({ type: 'push_to_talk', binding: currentBinding() });
   }
+
+  const onSoundChange = () => postSound();
+  const onPageVisibility = () => {
+    pageHidden = document.hidden;
+  };
+
+  // The lobby keeps a game mounted while another tab is showing; it must not play on unseen.
+  $effect(() => {
+    if (!box || typeof IntersectionObserver === 'undefined') return;
+    const watcher = new IntersectionObserver((entries) => {
+      onScreen = entries[entries.length - 1].isIntersecting;
+    });
+    watcher.observe(box);
+    return () => watcher.disconnect();
+  });
+
+  $effect(() => {
+    void onScreen;
+    void pageHidden;
+    postSound();
+  });
 
   // A framed game may not go full screen itself, so it asks and the panel
   // around it goes instead. The frame fills the panel, so it comes to the same
@@ -341,8 +422,12 @@
   $effect(() => {
     window.addEventListener('message', onWindowMessage);
     window.addEventListener(PUSH_TO_TALK_BINDING_EVENT, onBindingChange);
+    window.addEventListener(SOUND_EVENT, onSoundChange);
+    document.addEventListener('visibilitychange', onPageVisibility);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
+      window.removeEventListener(SOUND_EVENT, onSoundChange);
+      document.removeEventListener('visibilitychange', onPageVisibility);
       window.removeEventListener('message', onWindowMessage);
       window.removeEventListener(PUSH_TO_TALK_BINDING_EVENT, onBindingChange);
       document.removeEventListener('fullscreenchange', onFullscreenChange);

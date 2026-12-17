@@ -1,0 +1,29 @@
+// Native Forma UnreadMarker (exact 1:1 port of `unread-marker.svelte`: full-width 2px primary rule + centered uppercase NEW MESSAGES)
+
+view {
+    Row .__comp_root {
+        Col .line
+        Text("NEW MESSAGES") .label
+        Col .line
+    }
+}
+
+style {
+    .__comp_root {
+        w: fill
+        pad: (8, 8)
+        align: center
+    }
+    .line {
+        w: fill
+        h: 2
+        bg: @tawks.primary
+    }
+    .label {
+        pad: (0, 16)
+        size: 11.5
+        weight: 700
+        tracking: 1.4
+        color: @tawks.primary
+    }
+}

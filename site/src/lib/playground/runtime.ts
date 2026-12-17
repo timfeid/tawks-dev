@@ -496,6 +496,64 @@ function refusedChoice(def: CreateWorkflowDefinition, state: State, inputs: Map)
   return null;
 }
 
+type DayInput = { id: string; label: string; required: boolean; min: string | null; max: string | null };
+
+function dayInputs(value: unknown, found: DayInput[] = []): DayInput[] {
+  if (Array.isArray(value)) {
+    for (const item of value) dayInputs(item, found);
+  } else if (value && typeof value === 'object') {
+    const input = (value as any).Input;
+    const date = input?.input?.type?.Date;
+    if (date) found.push({ id: input.id, label: date.label || input.id, required: !!input.input.required, min: date.min ?? null, max: date.max ?? null });
+    for (const child of Object.values(value)) dayInputs(child, found);
+  }
+  return found;
+}
+
+const DAY_MS = 86_400_000;
+
+/** A real day written YYYY-MM-DD, as a count of days. */
+function fixedDay(text: string): number | null {
+  const parts = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text.trim());
+  if (!parts) return null;
+  const [year, month, day] = [Number(parts[1]), Number(parts[2]), Number(parts[3])];
+  const at = new Date(Date.UTC(year, month - 1, day));
+  if (at.getUTCFullYear() !== year || at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) return null;
+  return at.getTime() / DAY_MS;
+}
+
+function dayBound(text: string | null, state: State): number | null {
+  if (!text) return null;
+  const filled = String(interpolate(text, { responses: state.responses, context: state.context })).trim();
+  const counted = /^today(?:\s*([+-])\s*(\d+))?$/i.exec(filled);
+  if (!counted) return fixedDay(filled);
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / DAY_MS;
+  return today + (counted[1] === '-' ? -1 : 1) * Number(counted[2] ?? 0);
+}
+
+const spokenDay = (days: number) =>
+  new Date(days * DAY_MS).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+
+/** Why the server would refuse these inputs, as the engine does for a date. */
+function refusedDay(def: CreateWorkflowDefinition, state: State, inputs: Map): string | null {
+  for (const { id, label, required, min, max } of dayInputs(def.nodes)) {
+    const sent = nested(inputs, id);
+    if (sent === undefined) continue;
+    if (sent === null || (typeof sent === 'string' && sent.trim() === '')) {
+      if (required) return `Pick a day for ${label}.`;
+      continue;
+    }
+    const day = typeof sent === 'string' ? fixedDay(sent) : null;
+    if (day === null) return `That is not a real day for ${label}. Pick one from the calendar, or type it like 2026-11-12.`;
+    const earliest = dayBound(min, state);
+    const latest = dayBound(max, state);
+    if (earliest !== null && day < earliest) return `Pick a day on or after ${spokenDay(earliest)} for ${label}.`;
+    if (latest !== null && day > latest) return `Pick a day on or before ${spokenDay(latest)} for ${label}.`;
+  }
+  return null;
+}
+
 /** Runs one workflow action with the inputs the page sent. Returns the new state and what happened. */
 export async function act(
   def: CreateWorkflowDefinition,
@@ -510,7 +568,7 @@ export async function act(
     log.push({ kind: 'warn', text: 'This instance is finished. Restart it to try again.' });
     return { state, log };
   }
-  const refused = refusedChoice(def, state, inputs);
+  const refused = refusedChoice(def, state, inputs) ?? refusedDay(def, state, inputs);
   if (refused) {
     log.push({ kind: 'error', text: refused });
     return { state, log };

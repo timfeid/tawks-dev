@@ -19,6 +19,13 @@
     ended = false,
     muted,
     fullscreen,
+    eyes = false,
+    lookMode = 'click',
+    highlight = 0,
+    myPick = null,
+    choosing = false,
+    onchoose,
+    onfreelook,
     ontogglemute,
     ontogglefullscreen,
   }: {
@@ -33,6 +40,16 @@
     ended?: boolean;
     muted: boolean;
     fullscreen: boolean;
+    /** The viewer sees through their own eyes. */
+    eyes?: boolean;
+    lookMode?: 'click' | 'locked' | 'free';
+    /** The highlighted option, and this viewer's pick, in a choose game. */
+    highlight?: number;
+    myPick?: { id: number; option: number } | null;
+    /** This viewer plays a choose game, so the options take picks. */
+    choosing?: boolean;
+    onchoose?: (option: number) => void;
+    onfreelook?: () => void;
     ontogglemute: () => void;
     ontogglefullscreen?: () => void;
   } = $props();
@@ -78,6 +95,11 @@
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
   };
   const keys = $derived(settings().keys);
+  const myNote = $derived(mySeat === null ? null : (hud?.notes ?? []).find((note) => note.seat === mySeat)?.text ?? null);
+  const choices = $derived(hud?.choices ?? null);
+  const picked = $derived(choices && myPick && myPick.id === choices.id ? myPick.option : null);
+  const canPick = $derived(!!choices && choices.open && choosing && picked === null && !ended);
+  const keep = (event: Event) => event.stopPropagation();
   const cap = (code: string | undefined) => (code ? keyName(code) : '');
 </script>
 
@@ -118,7 +140,51 @@
     <div class="made-clock made-alert--top absolute left-1/2 top-4 -translate-x-1/2 text-xs font-bold uppercase tracking-wider text-rose-200 drop-shadow">{hud.alert}</div>
   {/if}
 
-  <div class="pointer-events-auto absolute right-3 top-3 flex gap-2">
+  {#if eyes && !ended}
+    <div class="made-crosshair absolute left-1/2 top-1/2" aria-hidden="true"></div>
+    <div class="made-look pointer-events-auto absolute left-1/2 top-24 flex -translate-x-1/2 items-center gap-2" class:hidden={showBrief && !!meta} onpointerdown={keep} role="presentation">
+      {#if lookMode === 'click'}
+        <span>Click to look with the mouse</span>
+        {#if onfreelook}<Button variant="secondary" size="sm" onclick={onfreelook}>Look without capturing the mouse</Button>{/if}
+      {:else if lookMode === 'free'}
+        <span>Move the mouse to look, or hold it at a side to keep turning. Q and E turn too.</span>
+      {/if}
+    </div>
+  {/if}
+
+  {#if choices && !ended}
+    <section class="made-choices pointer-events-auto absolute left-1/2 top-1/2 w-[min(40rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2" onpointerdown={keep} aria-label="Question">
+      <h2 class="text-center text-lg font-black leading-snug md:text-xl">{choices.prompt}</h2>
+      <div class="mt-3 grid gap-2" class:grid-cols-2={choices.options.length >= 4}>
+        {#each choices.options as option, index (index)}
+          {@const right = choices.answer === index}
+          {@const wrong = choices.answer !== undefined && choices.answer !== null && picked === index && !right}
+          <button
+            type="button"
+            class="made-option"
+            class:made-option--hot={canPick && highlight === index}
+            class:made-option--mine={picked === index}
+            class:made-option--right={right}
+            class:made-option--wrong={wrong}
+            disabled={!canPick}
+            onclick={() => onchoose?.(index)}
+          >
+            <kbd class="made-key font-mono">{index + 1}</kbd>
+            <span class="min-w-0 flex-1 text-left">{option}</span>
+          </button>
+        {/each}
+      </div>
+      <p class="mt-2 text-center text-xs text-white/70">
+        {#if !choosing}Watching{:else if picked !== null && choices.answer === undefined}Locked in{:else if canPick}Press 1 to {choices.options.length}, or pick with the arrows and Space{:else if !choices.open && picked === null}Picks are closed{/if}
+      </p>
+    </section>
+  {/if}
+
+  {#if myNote && !ended && !showBrief}
+    <div class="made-note absolute bottom-12 left-1/2 -translate-x-1/2">{myNote}</div>
+  {/if}
+
+  <div class="pointer-events-auto absolute right-3 top-3 flex gap-2" onpointerdown={keep} role="presentation">
     <Button variant="outline" size="icon" aria-label={muted ? 'Sound on' : 'Mute'} title={muted ? 'Sound on' : 'Mute'} onclick={ontogglemute}>
       {#if muted}<VolumeX />{:else}<Volume2 />{/if}
     </Button>
@@ -150,7 +216,7 @@
     <div class="game-brief absolute bottom-4 left-1/2 w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 p-4">
       <div class="text-[11px] font-bold uppercase tracking-[0.16em] text-white/50">How to play {meta.name}</div>
       {#if goal}<div class="mt-0.5 text-lg font-black leading-snug">{goal}</div>{/if}
-      {#if mySeat !== null}
+      {#if mySeat !== null && !eyes}
         <div class="mt-1.5 flex items-center gap-2 text-sm font-bold">
           <span class="made-you" style="background:{colorOf(mySeat)}">YOU</span>
           That tag in your colour marks your character.
@@ -165,7 +231,22 @@
         <div class="mt-1 text-sm text-amber-200">{meta.rules}</div>
       {/if}
       <div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-white/80">
-        {#if meta.steer === 'tank'}
+        {#if meta.controls === 'choose'}
+          <span class="flex items-center gap-1.5"><kbd class="made-key font-mono">1</kbd> to <kbd class="made-key font-mono">4</kbd> or click to answer</span>
+        {:else if meta.controls === 'first_person'}
+          <span class="flex items-center gap-1.5">
+            <span class="flex gap-0.5">
+              {#each [keys.up[0], keys.left[0], keys.down[0], keys.right[0]] as code, index (index)}
+                <kbd class="made-key font-mono">{cap(code)}</kbd>
+              {/each}
+            </span>
+            Move
+          </span>
+          <span class="flex items-center gap-1.5"><kbd class="made-key">Mouse</kbd> Look</span>
+          {#if !meta.unused?.includes('action')}<span class="flex items-center gap-1.5"><kbd class="made-key">Click</kbd> Fire</span>{/if}
+          <span class="flex items-center gap-1.5"><kbd class="made-key font-mono">Space</kbd> Jump</span>
+          <span class="flex items-center gap-1.5"><kbd class="made-key font-mono">C</kbd> Crouch</span>
+        {:else if meta.steer === 'tank'}
           <span class="flex items-center gap-1.5"><kbd class="made-key font-mono">{cap(keys.up[0])}</kbd> Throttle</span>
           <span class="flex items-center gap-1.5"><kbd class="made-key font-mono">{cap(keys.down[0])}</kbd> Reverse</span>
           <span class="flex items-center gap-1.5">
@@ -340,6 +421,68 @@
     font-size: 0.7rem;
     font-weight: 900;
     letter-spacing: 0.06em;
+  }
+  .made-crosshair {
+    width: 1.4rem;
+    height: 1.4rem;
+    margin: -0.7rem 0 0 -0.7rem;
+    background:
+      linear-gradient(#fff, #fff) center / 2px 100% no-repeat,
+      linear-gradient(#fff, #fff) center / 100% 2px no-repeat;
+    mask: radial-gradient(circle, transparent 0.22rem, #000 0.23rem);
+    filter: drop-shadow(0 0 2px rgb(2 6 23 / 0.9));
+  }
+  .made-look {
+    padding: 0.3rem 0.8rem;
+    background: rgb(8 15 29 / 0.72);
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .made-note {
+    padding: 0.3rem 0.9rem;
+    background: rgb(8 15 29 / 0.82);
+    border-left: 3px solid var(--hud-accent);
+    font-size: 0.85rem;
+    font-weight: 800;
+  }
+  .made-choices {
+    padding: 1rem;
+    background: linear-gradient(180deg, rgb(8 15 29 / 0.92), rgb(15 23 42 / 0.86));
+    border-top: 3px solid var(--hud-accent);
+    filter: drop-shadow(0 8px 18px rgb(2 6 23 / 0.35));
+  }
+  .made-option {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-height: 3rem;
+    padding: 0.5rem 0.75rem;
+    border: 2px solid rgb(255 255 255 / 0.16);
+    background: rgb(255 255 255 / 0.06);
+    color: #fff;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .made-option:disabled {
+    cursor: default;
+  }
+  .made-option:not(:disabled):hover,
+  .made-option--hot {
+    border-color: var(--hud-accent);
+    background: rgb(252 211 77 / 0.12);
+  }
+  .made-option--mine {
+    border-color: #93c5fd;
+    background: rgb(147 197 253 / 0.18);
+  }
+  .made-option--right {
+    border-color: #34d399;
+    background: rgb(52 211 153 / 0.25);
+  }
+  .made-option--wrong {
+    border-color: #fb7185;
+    background: rgb(251 113 133 / 0.22);
   }
   @keyframes made-notice-in {
     from {

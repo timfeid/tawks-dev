@@ -193,25 +193,31 @@ fn only_a_marked_press_counts_as_a_pick() {
 fn the_rounds_twist_harder_as_they_go() {
     let mut rng = StdRng::seed_from_u64(4);
     assert!(
-        twist_for(1, &mut rng).is_none(),
-        "the first round only teaches"
+        twist_for(1, &mut rng).is_none() && twist_for(2, &mut rng).is_none(),
+        "the first two rounds stay still so players learn the chimes"
     );
-    for round in 2..=MAX_ROUNDS {
+    for round in 3..=MAX_ROUNDS {
         let twist = twist_for(round, &mut rng);
         assert!(
             matches!(twist.spin.abs(), 1 | 2),
             "round {round} always turns"
         );
+        if round == 3 {
+            assert_eq!(twist.spin.abs(), 1, "first spin is a gentle one-slot turn");
+        }
         assert_eq!(twist.mirror, round >= 6, "mirrors from round six");
         assert_eq!(
             twist.swap.is_some(),
-            round >= 4 && round != 6,
-            "swaps from round four"
+            round >= 5 && round != 6,
+            "swaps from round five"
         );
         if let Some((a, b)) = twist.swap {
             assert!(a < b && (b as usize) < CHIMES);
         }
     }
+    let (early_on, _) = note_seconds(1);
+    let (late_on, _) = note_seconds(MAX_ROUNDS);
+    assert!(early_on >= 0.65 && late_on < early_on * 0.6, "starts slower and speeds up");
 }
 
 #[test]
@@ -261,7 +267,7 @@ fn hitting_where_a_chime_stood_before_the_turn_costs_a_life() {
         &mut game,
         &mut events,
         |g, seat| perfect(g, seat),
-        |g| g.round == 2,
+        |g| g.round == 3,
     );
     to_replay(&mut game, &mut events);
     assert!(!game.twist.is_none());
@@ -498,7 +504,7 @@ fn simulate(field: &[Contestant], seed: u64) -> Sim {
             .collect();
         game.step(&inputs, TICK_DT, &mut events);
         ticks += 1;
-        assert!(ticks < 6_000, "seed {seed} never finished");
+        assert!(ticks < 18_000, "seed {seed} never finished");
     }
     Sim {
         seconds: ticks as f32 * TICK_DT,

@@ -15,7 +15,10 @@ export type Place = { at: 'foot' } | { at: 'seat'; vehicle: number; driver: bool
 export type Damage = { panels: [number, number, number, number]; engine: number; lights: [boolean, boolean]; tyres: [Tyre, Tyre, Tyre, Tyre]; window_broken: boolean };
 export type Handling = { grip: number; pull: number; top_speed: number; sparks: boolean; smoke: boolean };
 
-export type Settings = { max_thieves: number; max_cops: number; difficulty: Difficulty; minutes: number };
+export type Length = 'short' | 'medium' | 'long';
+/** What a run length means: its clock, the towns it can name and how far out they are by road. */
+export type LengthInfo = { length: Length; minutes: number; least: number; towns: string[]; km: [number, number] };
+export type Settings = { max_thieves: number; max_cops: number; difficulty: Difficulty; minutes: number; length?: Length | null; route: boolean };
 
 export type VehicleView = {
   id: number;
@@ -27,6 +30,8 @@ export type VehicleView = {
   h: number;
   damage: Damage;
   handling: Handling;
+  /** Seconds of driving a spiked car has before its next rim, and before it is finished. */
+  limp?: { rims_in: number; finished_in: number | null } | null;
   driver: string | null;
   riders: string[];
   owner: string | null;
@@ -42,8 +47,12 @@ export type TakeStage =
   | { stage: 'ignition'; started: number; meter: Meter }
   | { stage: 'started' };
 
+export type Ending = 'delivered' | 'boxed_in' | 'disabled' | 'caught_on_foot' | 'timeout';
+
 export type Results = {
   outcome: 'delivered' | 'arrested' | 'timeout';
+  /** Absent from a server older than this client. */
+  ending?: Ending;
   payout: number;
   condition: number;
   seconds: number;
@@ -66,9 +75,21 @@ export type HeistView = {
   spikes: { id: number; a: [number, number]; b: [number, number]; until: number }[];
   world: number;
   gate: { x: number; z: number; r: number };
+  /** Where the police are combing, during a chase or a search. */
+  search: { x: number; z: number; r: number } | null;
   dev: boolean;
+  /** Absent from a server older than this client, as are the next two. */
+  lengths?: LengthInfo[];
+  /** For a driver: what getting back on the road costs a crew, and why it cannot be done now. */
+  respawn?: { seconds: number; heat: number; clear: number; costs: boolean; blocked: string | null };
+  /** For police: the towns dispatch said to expect a crew in. */
+  tip?: { name: string; x: number; z: number; r: number }[];
   contract?: { class: Class; shade: 'dark' | 'light' | 'red'; text: string; towns: { name: string; county: string; x: number; z: number; r: number }[] };
   heat?: number;
+  /** The speed limit where the crew's car is, meters per second, and what is building its heat. */
+  limit?: number;
+  heat_why?: string | null;
+  spikes_left?: number;
   reported?: boolean;
   take?: { car: number; thief: string; stage: TakeStage; alarm: { start: number; until: number } | null; mine: boolean; elapsed: number | null };
   wanted?: string | null;
@@ -78,6 +99,7 @@ export type HeistWorld = {
   version: number;
   parked: { id: number; class: Class; colour: Colour; x: number; z: number; h: number }[];
   readers: { x: number; z: number }[];
+  towns: { name: string; x: number; z: number; r: number }[];
 };
 
 export type CarPose = { id: number; x: number; z: number; h: number; s: number; lights: boolean; siren: boolean; spot: boolean; driver: string | null };
@@ -95,9 +117,10 @@ export type HeistEvent =
   | { to: string; event: 'spin'; vehicle: number; side: number }
   | { to: string; event: 'spiked'; vehicle: number }
   | { to: string; event: 'arrested'; user_id: string }
-  | { to: string; event: 'correction'; vehicle: number | null; x: number; z: number; h: number }
+  | { to: string; event: 'correction'; vehicle: number | null; user?: string; x: number; z: number; h: number }
   | { to: string; event: 'ended'; outcome: Results['outcome'] }
-  | { to: string; event: 'started' };
+  | { to: string; event: 'started' }
+  | { to: string; event: 'route'; target: [number, number]; points: [number, number][] | null; complete: boolean };
 
 export type HeistMsg =
   | { op: 'role'; role: Role | null }
@@ -117,7 +140,9 @@ export type HeistMsg =
   | { op: 'siren'; on: boolean }
   | { op: 'spotlight'; on: boolean }
   | { op: 'spike' }
+  | { op: 'respawn' }
   | { op: 'ping'; kind: PingKind; x: number; z: number; text: string }
+  | { op: 'route'; from: [number, number]; to: [number, number] }
   | { op: 'dev'; cmd: { do: 'vehicle'; id: number; x: number; z: number; h: number } | { do: 'me'; x: number; z: number } | { do: 'report_now' } | { do: 'end_in'; seconds: number } };
 
 export const COLOURS: Record<Colour, string> = {

@@ -2,7 +2,7 @@
 //! lobby, countdown, play and results cycle around one minigame at a time.
 //! Pure state with no I/O so it can be tested tick by tick.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::Serialize;
@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::board::{Board, BoardError, BoardView, BotMove, Item, Map, Taunt, TurnStep, Upgrade};
 use crate::table::{self, TABLE_GAMES, TableGame};
 use crate::bout::{
-    self, ArenaTarget, BOUTS, Bout, BoutSpec, Contestant, DEFAULT_SKILL, Input, Press, SKILLS, Skill, Stick,
+    self, ArenaAction, ArenaTarget, BOUTS, Bout, BoutSpec, Contestant, DEFAULT_SKILL, Input, Press, SKILLS, Skill, Stick,
 };
 use crate::roster::{ROSTER, character};
 
@@ -34,29 +34,64 @@ mod city_heist_tests;
 mod map_finale_tests;
 pub const MAX_SEATS: usize = 8;
 pub const NATIVE_BOUTS: &[&str] = &[
-    "bumper", "race", "shooter", "coins", "titan", "stencil", "teeter", "glass", "lineup",
-    "echo", "lastfloor", "fuse", crate::mugshot::KEY, "blueprints", crate::diner::KEY,
-    "bridgecrew", crate::gallery::KEY, crate::tug::KEY,
-    crate::lantern::KEY, crate::beacon::KEY, crate::cue_crowd::KEY, crate::flux_skip::KEY,
-    crate::parcel_panic::KEY, crate::pigeon::KEY, crate::rime::KEY, crate::margin_run::KEY,
-    crate::reef_bloom::KEY, crate::orbit::KEY, crate::crowd_current::KEY,
-    crate::ravine_draft::KEY, crate::whirligig::KEY, crate::stackbreak_yard::KEY,
-    crate::wake::KEY, crate::chimney_dash::KEY, crate::signal_sweep::KEY,
-    crate::shadow_stamp::KEY, crate::garden_snapshot::KEY, crate::powder::KEY,
-    crate::kite_net::KEY, crate::dockside_tangle::KEY, crate::mirth::KEY,
-    crate::mixer_circuit::KEY,
-    crate::pet_arcade::KEYS[0], crate::pet_arcade::KEYS[1], crate::pet_arcade::KEYS[2],
-    crate::pet_arcade::KEYS[3], crate::pet_arcade::KEYS[4], crate::pet_arcade::KEYS[5],
-    crate::pet_arcade::KEYS[6], crate::pet_arcade::KEYS[7], crate::pet_arcade::KEYS[8],
-    crate::pet_arcade::KEYS[9],
-    crate::pet_arena::KEYS[0], crate::pet_arena::KEYS[1],
+    // Full-blown arcade sports & dynamic racers
+    crate::soccer::KEY,
+    crate::hockey::KEY,
+    crate::basketball::KEY,
+    crate::football::KEY,
+    crate::volleyball::KEY,
+    crate::tennis::KEY,
+    "dodgeball",
+    crate::jetski::KEY,
+    crate::kart::KEY,
+    // Classic lobby action & party favorites
+    "ghosts",
+    "tank",
+    "crumble",
+    "balloon",
+    "hotpotato",
+    "bumper",
+    "race",
+    "shooter",
+    "coins",
+    crate::powder::KEY,
+    crate::flux_skip::KEY,
+    crate::rime::KEY,
+    crate::tug::KEY,
+    "fuse",
+    "lastfloor",
+    "teeter",
+    "glass",
+    "echo",
+    "lineup",
+    "stencil",
+    crate::mugshot::KEY,
+    "blueprints",
+    crate::diner::KEY,
+    "bridgecrew",
+    crate::gallery::KEY,
+    // Skyline Scramble & Snowdrift modes
+    crate::pet_arena::KEYS[0],
+    crate::pet_arena::KEYS[1],
+    crate::pet_arena::SHORT_KEY,
+    crate::pet_arena::DUEL_KEY,
+    crate::pet_arena::RUSH_2_KEY,
+    crate::pet_arena::RUSH_4_KEY,
+    crate::pet_arena::RUSH_5_KEY,
+    crate::pet_arena::YULE_KEY,
+    crate::pet_arena::SUMMIT_KEY,
+    crate::pet_arena::TRAIN_KEY,
 ];
 const COUNTDOWN_TICKS: u32 = TICK_HZ * 3;
+const BOUT_INPUT_GRACE_TICKS: u64 = TICK_HZ as u64 * 35 / 100;
 /// More taps than a hand can make in a few ticks are a flood, not play.
 const MAX_QUEUED_PRESSES: usize = 8;
 /// How long the practice before each bout lasts, unless everyone is ready sooner.
 const PRACTICE_TICKS: u32 = TICK_HZ * 30;
 const RESULTS_TICKS: u32 = TICK_HZ * 6;
+/// Standalone minigames / practice / sandbox (not in Snowfalls board) show
+/// results for 5 seconds unless a player exits sooner.
+const STANDALONE_RESULTS_TICKS: u32 = TICK_HZ * 5;
 const GAME_OVER_TICKS: u32 = TICK_HZ * 12;
 /// The end of a Tawkathon: bonus trophies one at a time, then the podium.
 const FINALE_TICKS: u32 = TICK_HZ * 24;
@@ -117,55 +152,1007 @@ pub enum DevAction {
 }
 
 #[cfg(test)]
-mod body_and_pet_bout_tests {
+mod body_bout_tests {
     use super::*;
 
     #[test]
-    fn bout_contestants_freeze_validated_build_and_selected_pet() {
+    fn bout_contestants_freeze_validated_build() {
         let mut room = Room::new("build-room", 2);
         room.connect("alice", "Alice", "").unwrap();
         let mut costume = crate::roster::Costume::default();
         costume.body_width = Some(1.4);
-        costume.pet.id = Some("pet-fizz".into());
         room.apply_costume("alice", costume);
         let contestant = room.contestants(true).remove(0);
         assert_eq!(contestant.body_width, 1.4);
-        assert_eq!(contestant.pet, 3);
+        assert_eq!(contestant.pet, 4);
     }
-    #[test]
-    fn garden_snapshot_photo_survives_room_input_transport() {
-        let mut room = Room::new("garden-photo-room", 4);
-        room.connect("alice", "Alice", "").unwrap();
-        room.add_bot("alice").unwrap();
-        room.choose_game("alice", crate::garden_snapshot::KEY).unwrap();
-        room.start("alice").unwrap();
-        let shot = crate::garden_snapshot::shot_input(0.5, 0.5);
-        room.queue_fire("alice", shot.yaw, shot.pitch);
+    fn seated(room: &Room, user: &str) -> Value {
+        let seat = room.members.iter().find(|m| m.user_id == user).unwrap().seat;
+        room.snapshot().unwrap()["players"].as_array().unwrap().iter()
+            .find(|player| player["seat"].as_u64() == Some(u64::from(seat))).cloned()
+            .unwrap_or(Value::Null)
+    }
+    fn state(room: &Room, user: &str) -> &'static str {
+        room.view().members.iter().find(|m| m.user_id == user).unwrap().crownfall
+    }
+    /// A Crownfall room in which everyone named has sat down, in order.
+    fn crownfall_room(name: &str, key: &str, people: &[&str]) -> Room {
+        let mut room = Room::new(name, 3);
+        for person in people { room.connect(person, person, "").unwrap(); }
+        room.choose_game(people[0], key).unwrap();
+        room.start(people[0]).unwrap();
+        for person in &people[1..] { room.crownfall_join(person, &[], None).unwrap(); }
+        room
+    }
+    /// Everyone seated locks the champion on their card and the host starts.
+    fn lock_and_begin(room: &mut Room, people: &[&str]) {
+        for person in people {
+            let champion = seated(room, person)["champ"].as_u64().unwrap() as f32;
+            room.queue_fire(person, champion, 1.0);
+        }
         room.step();
-        let seat = room.members.iter().find(|m| m.user_id == "alice").unwrap().seat;
-        let game = room.snapshot().unwrap();
-        let me = game["players"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["seat"].as_u64() == Some(u64::from(seat)))
-            .unwrap();
-        assert_eq!(me["photos"].as_u64(), Some(1));
+        room.crownfall_begin(people[0]).unwrap();
+        for _ in 0..TICK_HZ * 10 {
+            if room.snapshot().unwrap()["draft"] == false { break; }
+            room.step();
+        }
+        assert_eq!(room.snapshot().unwrap()["draft"], false, "the match did not start");
+    }
+    /// One person's Rush by every way into it: an online lobby, the native
+    /// practice room with its bots, and a room that has just run the lesson.
+    fn solo_rushes() -> Vec<Room> {
+        let online = crownfall_room("rush-online", crate::pet_arena::SHORT_KEY, &["alice"]);
+        let mut practice = Room::new("rush-practice", 3);
+        practice.enable_native_mode();
+        practice.connect("alice", "alice", "").unwrap();
+        for _ in 0..3 { practice.add_bot("alice").unwrap(); }
+        practice.choose_game("alice", crate::pet_arena::SHORT_KEY).unwrap();
+        practice.crownfall_start_when_ready(true);
+        practice.start("alice").unwrap();
+        let mut after = Room::new("rush-after-lesson", 3);
+        after.connect("alice", "alice", "").unwrap();
+        for _ in 0..3 { after.add_bot("alice").unwrap(); }
+        after.start_crownfall_lesson("alice").unwrap();
+        assert!(after.snapshot().unwrap()["lesson"].is_object());
+        after.crownfall_end("alice").unwrap();
+        after.start("alice").unwrap();
+        let mut rooms = vec![online, practice, after];
+        for room in &mut rooms {
+            let champion = seated(room, "alice")["champ"].as_u64().unwrap() as f32;
+            room.queue_fire("alice", champion, 1.0);
+            room.step();
+            let _ = room.crownfall_begin("alice");
+            for _ in 0..TICK_HZ * 10 {
+                if room.snapshot().unwrap()["draft"] == false { break; }
+                room.step();
+            }
+            assert_eq!(room.snapshot().unwrap()["draft"], false);
+        }
+        rooms
     }
     #[test]
-    fn crownfall_standalone_fills_both_teams_with_bots() {
-        let mut room = Room::new("crownfall-room", 3);
-        room.connect("alice", "Alice", "").unwrap();
-        room.choose_game("alice", crate::pet_arena::KEYS[1]).unwrap();
-        room.start("alice").unwrap();
-        assert_eq!(room.members.len(),8);
-        assert!(matches!(room.phase,Phase::Countdown { .. }));
+    fn a_solo_rush_is_never_the_lesson_and_its_towers_lose_health_only_to_hits() {
+        for (name, mut room) in ["online", "practice", "after the lesson"].into_iter()
+            .zip(solo_rushes()) {
+            let game = room.snapshot().unwrap();
+            assert_eq!(game["game"], crate::pet_arena::SHORT_KEY, "{name}");
+            assert!(game["lesson"].is_null(), "{name} became the lesson");
+            assert!(game["overtime_in"].as_f64().is_some(), "{name}");
+            let alice = seated(&room, "alice");
+            assert!(alice["level"] != u64::from(crate::pet_arena::LESSON_LEVEL), "{name}");
+            let towers = |room: &Room| room.snapshot().unwrap()["towers"].as_array().unwrap()
+                .iter().map(|t| (t["team"].clone(), t["tier"].clone(), t["hp"].as_f64().unwrap()))
+                .collect::<Vec<_>>();
+            let mut hits = 0;
+            for _ in 0..TICK_HZ * 600 {
+                if room.phase != Phase::Playing { break; }
+                let before = towers(&room);
+                let events = room.step();
+                if room.phase != Phase::Playing { break; }
+                for ((team, tier, was), (_, _, now)) in before.into_iter().zip(towers(&room)) {
+                    if was == now { continue; }
+                    let lost = events.iter().filter(|e| e["kind"] == "crownfall_tower_hit"
+                        && e["team"] == team && e["tier"] == tier)
+                        .map(|e| e["damage"].as_f64().unwrap()).sum::<f64>();
+                    assert!((was - now - lost).abs() < 0.01, "{name}: {} lost, hits {lost}",
+                        was - now);
+                    hits += 1;
+                }
+                assert!(!events.iter().any(|e| e["crumbled"] == true), "{name}");
+            }
+            assert!(hits > 0, "{name}: the bots hit a tower");
+        }
+    }
+    #[test]
+    fn a_portal_duel_keeps_the_room_in_its_match_and_hands_it_back() {
+        let mut room = crownfall_room("crownfall-portal", crate::pet_arena::KEYS[1], &["ada"]);
+        lock_and_begin(&mut room, &["ada"]);
+        let seat = room.seat_of("ada");
+        let before = room.snapshot().unwrap();
+        let champions = |game: &Value| game["players"].as_array().unwrap().iter()
+            .map(|p| (p["seat"].clone(), p["champ"].clone(), p["team"].clone())).collect::<Vec<_>>();
+        assert!(room.qa_portal_duel("ada", None));
+        let duel = room.snapshot_for(seat).unwrap();
+        assert_eq!(duel["crownfall_side"], "portal");
+        let mut back = false;
+        for _ in 0..TICK_HZ * 40 {
+            let events = room.step();
+            assert_eq!(room.phase, Phase::Playing);
+            assert_eq!(state(&room, "ada"), "playing");
+            assert!(room.game.is_some());
+            if events.iter().any(|e| e["kind"] == "crownfall_portal_result") { back = true; break; }
+        }
+        assert!(back, "the duel never ended");
+        let game = room.snapshot_for(seat).unwrap();
+        assert!(game["crownfall_side"].is_null());
+        assert_eq!(game["game"], crate::pet_arena::KEYS[1]);
+        assert_eq!(game["draft"], false);
+        assert_eq!(state(&room, "ada"), "playing");
+        assert!(game["summary"].is_null() && game["ending"].is_null(), "the match is not over");
+        assert!(game["time"].as_f64() > before["time"].as_f64(), "the same match ran on");
+        assert_eq!(champions(&game), champions(&before), "nobody was reseated or redrafted");
+        assert!(room.view().crownfall_ended_by.is_none());
+    }
+    #[test]
+    fn starting_crownfall_opens_a_room_that_seats_only_the_host() {
+        for (key, seats) in [(crate::pet_arena::KEYS[1], 8), (crate::pet_arena::SHORT_KEY, 6)] {
+            let mut room = Room::new("crownfall-room", 3);
+            for name in ["ada", "brook", "cy", "dee", "eli"] { room.connect(name, name, "").unwrap(); }
+            room.add_bot("ada").unwrap();
+            room.choose_game("ada", key).unwrap();
+            assert_eq!(room.start("brook"), Err(RoomError::NotHost));
+            room.start("ada").unwrap();
+            assert_eq!(room.phase, Phase::Playing, "no countdown: the room is open at once");
+            assert_eq!(room.members.len(), 5, "the room seats no bots of its own");
+            assert!(room.members.iter().all(|m| m.in_round == (m.user_id == "ada")));
+            let game = room.snapshot().unwrap();
+            let players = game["players"].as_array().unwrap();
+            assert_eq!(players.len(), seats);
+            assert_eq!(players.iter().filter(|p| p["bot"] == false).count(), 1);
+            assert_eq!(players.iter().filter(|p| p["phantom"] == true).count(), seats - 1);
+            assert!(game["draft"] == true && game["draft_flow"]["open"] == true
+                && game["draft_flow"]["bots_locked"] == false);
+            let host = seated(&room, "ada");
+            assert!(host["team"] == 0 && host["selected"] == false && host["suggested"] == true);
+            assert_eq!(state(&room, "ada"), "playing");
+            assert!(["brook", "cy", "dee", "eli"].iter().all(|user| state(&room, user) == "out"));
+            assert_eq!(room.view().crownfall_starter.as_deref(), Some("ada"));
+
+            // Two sit down, one watches, one does nothing at all.
+            room.crownfall_join("brook", &[1, 0], None).unwrap();
+            room.crownfall_join("cy", &[], None).unwrap();
+            room.crownfall_watch("dee").unwrap();
+            for _ in 0..TICK_HZ * 50 { room.step(); }
+            assert_eq!(room.snapshot().unwrap()["draft"], true, "untimed until the host starts");
+            assert_eq!(["ada", "brook", "cy", "dee", "eli"].map(|user| state(&room, user)),
+                ["playing", "playing", "playing", "watching", "out"]);
+            assert!(room.members.iter().all(|m| m.in_round == ["ada", "brook", "cy"]
+                .contains(&m.user_id.as_str())));
+            if key == crate::pet_arena::KEYS[1] {
+                assert!(seated(&room, "brook")["position"] == 1 && seated(&room, "brook")["reason"] == "played");
+            }
+            assert!(seated(&room, "eli").is_null() && seated(&room, "dee").is_null());
+            assert_eq!(room.crownfall_begin("brook"), Err(RoomError::NotHost));
+            lock_and_begin(&mut room, &["ada", "brook", "cy"]);
+            let players = room.snapshot().unwrap()["players"].as_array().unwrap().clone();
+            assert_eq!(players.iter().filter(|p| p["bot"] == false).count(), 3);
+            assert!(room.members.iter().find(|m| m.user_id == "eli").is_some_and(|m| !m.in_round));
+            // Someone who is not playing is sent the whole match, both teams.
+            let eli = room.seat_of("eli");
+            assert!(room.snapshot_for(eli).unwrap()["players"].as_array().unwrap().iter()
+                .all(|player| player["hidden"] != true));
+            room.crownfall_leave("dee").unwrap();
+            assert_eq!(state(&room, "dee"), "out");
+            assert_eq!(room.crownfall_leave("eli"), Err(RoomError::NotInMatch));
+        }
+    }
+    #[test]
+    fn crownfall_puts_friends_on_one_side_against_bots() {
+        let room = crownfall_room("crownfall-friends", crate::pet_arena::KEYS[1], &["alice", "bob", "cara"]);
         let game = room.snapshot().unwrap();
         let players = game["players"].as_array().unwrap();
-        assert_eq!(players.len(),8);
+        assert_eq!(players.len(), 8);
+        assert!(players.iter().filter(|p| p["bot"] == false).all(|p| p["team"] == 0));
+        assert_eq!(players.iter().filter(|p| p["bot"] == false).count(), 3);
+        assert_eq!(players.iter().filter(|p| p["bot"] == true && p["team"] == 1).count(), 4);
+    }
+    #[test]
+    fn a_fifth_friend_cannot_sit_while_the_host_keeps_friends_together() {
+        let mut room = Room::new("crownfall-five", 3);
+        for name in ["a", "b", "c", "d", "e"] { room.connect(name, name, "").unwrap(); }
+        room.choose_game("a", crate::pet_arena::KEYS[1]).unwrap();
+        room.crownfall_setup("a", Some(false)).unwrap();
+        room.start("a").unwrap();
+        for name in ["b", "c", "d"] { room.crownfall_join(name, &[], None).unwrap(); }
+        let refused = room.crownfall_join("e", &[], None).unwrap_err();
+        assert_eq!(refused.to_string(), "Every seat on Blue is taken. The host can switch to two teams.");
+        assert!(!room.members.iter().any(|m| m.user_id == "e" && m.in_round));
+        // The host opens the other side from the room; then the fifth sits on Red.
+        assert_eq!(room.crownfall_setup("b", Some(true)), Err(RoomError::NotHost));
+        room.crownfall_setup("a", Some(true)).unwrap();
+        assert!(room.view().crownfall_split);
+        room.crownfall_join("e", &[], None).unwrap();
+        assert_eq!(seated(&room, "e")["team"], 1);
+        // Going back to one side has nowhere to put them, and says so.
+        let refused = room.crownfall_setup("a", Some(false)).unwrap_err();
+        assert_eq!(refused.to_string(),
+            "Blue has 0 open seats and Red has 1 person. Someone has to leave first.");
+        assert!(room.view().crownfall_split && seated(&room, "e")["team"] == 1);
+        room.crownfall_leave("d").unwrap();
+        room.crownfall_setup("a", Some(false)).unwrap();
+        assert!(!room.view().crownfall_split && seated(&room, "e")["team"] == 0);
+    }
+    #[test]
+    fn the_crownfall_setup_card_splits_the_lobby_and_party_contests_are_not_a_choice() {
+        let mut room = Room::new("crownfall-setup", 3);
+        for name in ["a", "b", "c", "d"] { room.connect(name, name, "").unwrap(); }
+        room.choose_game("a", crate::pet_arena::KEYS[1]).unwrap();
+        assert_eq!(room.crownfall_setup("b", Some(true)), Err(RoomError::NotHost));
+        assert!(!room.view().crownfall_split, "four friends share a side by default");
+        room.crownfall_setup("a", Some(true)).unwrap();
+        assert!(room.view().crownfall_split);
+        let view = serde_json::to_value(room.view()).unwrap();
+        assert!(view.get("crownfall_party_contests").is_none());
+        room.start("a").unwrap();
+        for name in ["b", "c", "d"] { room.crownfall_join(name, &[], None).unwrap(); }
+        let people = |room: &Room, team: u64| room.snapshot().unwrap()["players"].as_array().unwrap()
+            .iter().filter(|p| p["bot"] == false && p["team"] == team).count();
+        assert_eq!((people(&room, 0), people(&room, 1)), (2, 2));
+        assert_eq!(room.snapshot().unwrap()["portal"]["on"], true);
+
+        // Five people split without being asked; bots play the lobby's level
+        // as one of Crownfall's three difficulties.
+        let mut room = Room::new("crownfall-setup-five", 3);
+        for name in ["a", "b", "c", "d", "e"] { room.connect(name, name, "").unwrap(); }
+        room.choose_game("a", crate::pet_arena::KEYS[1]).unwrap();
+        assert!(room.view().crownfall_split);
+        room.choose_skill("a", "relaxed").unwrap();
+        room.start("a").unwrap();
+        for name in ["b", "c", "d", "e"] { room.crownfall_join(name, &[], None).unwrap(); }
+        assert_eq!((people(&room, 0), people(&room, 1)), (3, 2));
+        assert_eq!(room.snapshot().unwrap()["portal"]["on"], true, "Clash always has them");
+        // The host may still change the bots in the open room, and nobody else.
+        assert_eq!(room.snapshot().unwrap()["draft_flow"]["bot_skill"], 0.35f32);
+        assert_eq!(room.choose_skill("b", "sharp"), Err(RoomError::NotHost));
+        room.choose_skill("a", "sharp").unwrap();
+        assert_eq!(room.snapshot().unwrap()["draft_flow"]["bot_skill"], 0.95f32);
+
+        let mut room = Room::new("crownfall-setup-rush", 3);
+        room.connect("a", "a", "").unwrap();
+        room.choose_game("a", crate::pet_arena::SHORT_KEY).unwrap();
+        room.start("a").unwrap();
+        assert_eq!(room.snapshot().unwrap()["portal"]["on"], false, "Rush never does");
+        assert_eq!(crate::pet_arena::lobby_skill(0.15), 0.35);
+        assert_eq!(crate::pet_arena::lobby_skill(0.4), 0.7);
+        assert_eq!(crate::pet_arena::lobby_skill(1.0), 0.95);
+    }
+    #[test]
+    fn crownfall_rush_fits_the_bout_vote_and_fills_its_own_bots() {
+        let spec = BOUTS.iter().find(|spec| spec.key == crate::pet_arena::SHORT_KEY).unwrap();
+        assert!(NATIVE_BOUTS.contains(&spec.key));
+        assert!((2..=10).all(|players| spec.fits(players)));
+        assert!(!spec.fits(11));
+        for people in 1..=3 {
+            let names = (0..people).map(|index| format!("p{index}")).collect::<Vec<_>>();
+            let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+            let room = crownfall_room("crownfall-rush", crate::pet_arena::SHORT_KEY, &names);
+            assert_eq!(room.members.len(), people, "the room seats no extra bots");
+            let game = room.snapshot().unwrap();
+            let players = game["players"].as_array().unwrap();
+            assert_eq!(players.len(), 6);
+            assert_eq!(players.iter().filter(|p| p["phantom"] == true).count(), 6 - people);
+            assert!(players.iter().filter(|p| p["bot"] == false).all(|p| p["team"] == 0));
+            assert_eq!(game["short"], true);
+        }
+    }
+    #[test]
+    fn crownfall_duel_is_two_people_or_one_against_a_bot() {
+        let spec = BOUTS.iter().find(|spec| spec.key == crate::pet_arena::DUEL_KEY).unwrap();
+        assert!(NATIVE_BOUTS.contains(&spec.key));
+        assert!(spec.fits(2) && !spec.fits(3));
+        let mut alone = crownfall_room("crownfall-duel-alone", crate::pet_arena::DUEL_KEY, &["alice"]);
+        assert_eq!(alone.members.len(), 1, "the room seats no extra bots");
+        let game = alone.snapshot().unwrap();
+        assert_eq!(game["game"], crate::pet_arena::DUEL_KEY);
+        let players = game["players"].as_array().unwrap();
+        assert_eq!(players.len(), 2);
+        assert_eq!(players.iter().filter(|p| p["phantom"] == true).count(), 1);
+        assert_eq!(game["portal"]["on"], false);
+        lock_and_begin(&mut alone, &["alice"]);
+        assert_eq!(seated(&alone, "alice")["team"], 0);
+
+        let mut pair = Room::new("crownfall-duel-pair", 3);
+        pair.connect("alice", "Alice", "").unwrap();
+        pair.connect("bob", "Bob", "").unwrap();
+        pair.choose_game("alice", crate::pet_arena::DUEL_KEY).unwrap();
+        pair.start("alice").unwrap();
+        pair.crownfall_join("bob", &[], None).unwrap();
+        lock_and_begin(&mut pair, &["alice", "bob"]);
+        let game = pair.snapshot().unwrap();
+        let players = game["players"].as_array().unwrap();
+        assert_eq!(players.len(), 2);
+        assert!(players.iter().all(|p| p["bot"] == false), "no bot when two people are here");
+        assert_ne!(seated(&pair, "alice")["team"], seated(&pair, "bob")["team"]);
+
+        let mut crowd = Room::new("crownfall-duel-crowd", 3);
+        for name in ["a", "b", "c"] { crowd.connect(name, name, "").unwrap(); }
+        assert!(crowd.choose_game("a", crate::pet_arena::DUEL_KEY).is_err());
+
+        let mut stale = Room::new("crownfall-duel-stale", 3);
+        stale.connect("alice", "Alice", "").unwrap();
+        for _ in 0..3 { stale.add_bot("alice").unwrap(); }
+        stale.choose_city("alice", 1, 3, true).unwrap();
+        stale.choose_game("alice", crate::pet_arena::DUEL_KEY).unwrap();
+        assert_eq!(stale.members.len(), 1);
+        assert!(!stale.city_mode && !stale.party_mode);
+        stale.start("alice").unwrap();
+        assert_eq!(stale.snapshot().unwrap()["game"], crate::pet_arena::DUEL_KEY);
+    }
+    #[test]
+    fn the_host_switches_the_open_room_between_clash_rush_and_duel() {
+        use crate::pet_arena::{DUEL_KEY, KEYS, SHORT_KEY};
+        let mut lobby = Room::new("crownfall-format-lobby", 3);
+        for name in ["a", "b"] { lobby.connect(name, name, "").unwrap(); }
+        lobby.choose_game("a", KEYS[1]).unwrap();
+        assert_eq!(lobby.crownfall_format("b", SHORT_KEY), Err(RoomError::NotHost));
+        assert_eq!(lobby.crownfall_format("a", KEYS[0]), Err(RoomError::UnknownMinigame));
+        lobby.crownfall_format("a", DUEL_KEY).unwrap();
+        assert_eq!(lobby.minigame, DUEL_KEY, "in the lobby it is the lobby's game");
+
+        let mut room = crownfall_room("crownfall-format", KEYS[1], &["a", "b"]);
+        room.connect("c", "c", "").unwrap();
+        room.crownfall_watch("c").unwrap();
+        assert_eq!(room.crownfall_format("b", SHORT_KEY), Err(RoomError::NotHost));
+        assert_eq!(room.crownfall_format("a", "pet_nope"), Err(RoomError::UnknownMinigame));
+        room.crownfall_format("a", SHORT_KEY).unwrap();
+        let game = room.snapshot().unwrap();
+        assert_eq!((game["game"].as_str(), game["players"].as_array().unwrap().len()),
+            (Some(SHORT_KEY), 6));
+        assert!(["a", "b"].iter().all(|user| state(&room, user) == "playing"),
+            "everyone who had joined sits down again");
+        assert_eq!(state(&room, "c"), "watching");
+        assert_eq!(room.crownfall_format("a", DUEL_KEY), Err(RoomError::TooManyPlayers),
+            "three people do not fit a Duel");
+        room.crownfall_leave("c").unwrap();
+        room.disconnect("c");
+        room.members.retain(|m| m.user_id != "c");
+        room.crownfall_format("a", DUEL_KEY).unwrap();
+        let game = room.snapshot().unwrap();
+        assert_eq!(game["game"], DUEL_KEY);
+        assert_ne!(seated(&room, "a")["team"], seated(&room, "b")["team"], "a Duel is always split");
+        room.crownfall_format("a", DUEL_KEY).unwrap();
+
+        lock_and_begin(&mut room, &["a", "b"]);
+        assert_eq!(room.crownfall_format("a", KEYS[1]), Err(RoomError::WrongPhase),
+            "once the match starts the format stays");
+    }
+    #[test]
+    fn a_late_arrival_joins_a_running_match_through_a_bot_seat() {
+        for key in [crate::pet_arena::KEYS[1], crate::pet_arena::SHORT_KEY] {
+            let mut room = crownfall_room("crownfall-late", key, &["alice"]);
+            lock_and_begin(&mut room, &["alice"]);
+            let seat = room.connect("bob", "Bob", "").unwrap();
+            let fighters = room.snapshot().unwrap()["players"].as_array().unwrap().len();
+            assert!(room.members.iter().any(|m| m.user_id == "bob" && !m.in_round),
+                "arriving seats nobody: they are asked");
+            assert!(seated(&room, "bob").is_null());
+            assert_eq!(room.snapshot().unwrap()["late_join"]["open"], true);
+            room.crownfall_join("bob", &[], None).unwrap();
+            assert_eq!(state(&room, "bob"), "playing");
+            let mut joined = None;
+            for _ in 0..TICK_HZ * 22 {
+                let events = room.step();
+                joined = joined.or_else(|| events.iter()
+                    .find(|event| event["kind"] == "crownfall_seat_joined").cloned());
+                if joined.is_some() { break; }
+            }
+            let joined = joined.expect("the bot's seat was never handed over");
+            assert!(joined["seat"] == seat && joined["late"] == true);
+            let player = seated(&room, "bob");
+            assert!(player["bot"] == false && player["phantom"] == false && player["selected"] == true);
+            assert_eq!(player["team"], 0, "beside the friend already playing");
+            assert_eq!(room.snapshot().unwrap()["players"].as_array().unwrap().len(), fighters);
+        }
+    }
+    #[test]
+    fn a_hosted_room_starts_only_its_own_game_whatever_the_lobby_sends() {
+        for (key, start_party) in [(crate::pet_arena::KEYS[1], true), (crate::pet_arena::SHORT_KEY, false)] {
+            let mut room = Room::new("pinned", 3);
+            room.host_game(key).unwrap();
+            room.connect("alice", "Alice", "").unwrap();
+            room.connect("bob", "Bob", "").unwrap();
+            room.prefer_game("race");
+            assert!(room.view().hosted && !room.view().party_mode);
+            assert_eq!(room.choose_game("alice", "race"), Err(RoomError::Hosted));
+            assert_eq!(room.choose_game("alice", key), Ok(()));
+            assert_eq!(room.choose_mode("alice", true), Err(RoomError::Hosted));
+            assert_eq!(room.choose_city("alice", 0, 3, true), Err(RoomError::Hosted));
+            assert_eq!(room.start_city("alice", false), Err(RoomError::Hosted));
+            assert_eq!(room.start_city_sandbox("alice", true), Err(RoomError::Hosted));
+            assert_eq!(room.start_party("bob"), Err(RoomError::NotHost));
+            if start_party { room.start_party("alice").unwrap(); } else { room.start("alice").unwrap(); }
+            let mut phases = vec!["lobby"];
+            for _ in 0..TICK_HZ * 12 {
+                room.step();
+                let name = match room.phase {
+                    Phase::Lobby => "lobby",
+                    Phase::Countdown { .. } => "countdown",
+                    Phase::Playing => "playing",
+                    _ => "other",
+                };
+                if phases.last() != Some(&name) { phases.push(name); }
+            }
+            assert_eq!(phases, ["lobby", "playing"], "{key}");
+            assert_eq!(room.snapshot().unwrap()["game"], key);
+            assert_eq!(room.snapshot().unwrap()["draft"], true);
+        }
+    }
+    #[test]
+    fn crownfall_room_keeps_two_human_drafts_and_orders_separate() {
+        let mut room = crownfall_room("crownfall-two-humans", crate::pet_arena::KEYS[1], &["alice", "bob"]);
+        assert_eq!(room.phase, Phase::Playing);
+        let alice = room.members.iter().find(|member| member.user_id == "alice").unwrap().seat;
+        let bob = room.members.iter().find(|member| member.user_id == "bob").unwrap().seat;
+        room.queue_fire("alice", 3.0, 1.0);
+        room.queue_fire("bob", 5.0, 1.0);
+        room.set_arena_target("alice", Some(ArenaTarget::Crown));
+        room.step();
+        let alice_view = room.snapshot_for(Some(alice)).unwrap();
+        let bob_view = room.snapshot_for(Some(bob)).unwrap();
+        assert_eq!(alice_view["game"], "pet_teamfight");
+        let selected = |view: &Value, seat: u8| view["players"].as_array().unwrap().iter()
+            .find(|player| player["seat"].as_u64() == Some(u64::from(seat)))
+            .unwrap().clone();
+        assert_eq!(selected(&alice_view, alice)["champ"], 3);
+        assert_eq!(selected(&bob_view, bob)["champ"], 5);
+        assert_eq!(selected(&alice_view, alice)["team"], selected(&bob_view, bob)["team"]);
+        assert_eq!(selected(&alice_view, alice)["selected"], true);
+        assert_eq!(selected(&bob_view, bob)["selected"], true);
+        assert_eq!(alice_view["commanded_target"]["kind"], "crown");
+        assert!(bob_view["commanded_target"].is_null());
+    }
+    #[test]
+    fn room_give_props_validates_self_bot_duplicates_and_resets_per_match() {
+        let mut room = Room::new("props-room", 7);
+        let alice_seat = room.connect("alice", "Alice", "").unwrap();
+        let bob_seat = room.connect("bob", "Bob", "").unwrap();
+        room.add_bot("alice").unwrap();
+        let bot_seat = room.members.iter().find(|m| m.is_bot).unwrap().seat;
+
+        // Reject self-vote
+        assert!(matches!(
+            room.give_props("alice", alice_seat, "gg"),
+            Err(RoomError::InvalidProps(_))
+        ));
+        // Reject bot target
+        assert!(matches!(
+            room.give_props("alice", bot_seat, "gg"),
+            Err(RoomError::InvalidProps(_))
+        ));
+        // Reject unknown kind
+        assert!(matches!(
+            room.give_props("alice", bob_seat, "invalid"),
+            Err(RoomError::InvalidProps(_))
+        ));
+
+        // Valid props from alice -> bob
+        let res = room.give_props("alice", bob_seat, "clutch").unwrap();
+        assert_eq!(res.giver_seat, alice_seat);
+        assert_eq!(res.target_seat, bob_seat);
+        assert_eq!(res.kind, crate::ranked::PropsKind::Clutch);
+        let bob_counts = res.counts.iter().find(|c| c.seat == bob_seat).unwrap();
+        assert_eq!(bob_counts.clutch, 1);
+        assert_eq!(bob_counts.total, 1);
+        assert_eq!(bob_counts.lifetime_total, 1);
+
+        // Reject duplicate (alice -> bob) in same match
+        assert!(matches!(
+            room.give_props("alice", bob_seat, "gg"),
+            Err(RoomError::InvalidProps(_))
+        ));
+
+        // Reset on new match start allows giving props again with new match_id
+        let first_match_id = res.match_id.clone();
+        room.start("alice").unwrap();
+        let res2 = room.give_props("alice", bob_seat, "team_player").unwrap();
+        assert_ne!(res2.match_id, first_match_id);
+        let bob_counts2 = res2.counts.iter().find(|c| c.seat == bob_seat).unwrap();
+        assert_eq!(bob_counts2.team_player, 1);
+        assert_eq!(bob_counts2.clutch, 0);
+        assert_eq!(bob_counts2.total, 1);
+        assert_eq!(bob_counts2.lifetime_total, 2);
+    }
+
+    #[test]
+    fn crownfall_orders_and_commands_reach_only_a_seated_persons_champion() {
+        use crate::bout::{ArenaCommand, ArenaOrder};
+        let mut room = Room::new("crownfall-orders", 3);
+        let alice = room.connect("alice", "Alice", "").unwrap();
+        room.connect("bob", "Bob", "").unwrap();
+        room.choose_game("alice", crate::pet_arena::KEYS[1]).unwrap();
+        room.arena_action("alice", ArenaAction::Command(ArenaCommand::DraftConfirm { champion: 7 }));
+        room.start("alice").unwrap();
+        let me = |room: &Room| room.snapshot_for(Some(alice)).unwrap()["players"]
+            .as_array().unwrap().iter()
+            .find(|player| player["seat"].as_u64() == Some(u64::from(alice))).unwrap().clone();
+        room.step();
+        assert_eq!(me(&room)["selected"], false, "commands sent before the room opened were dropped");
+        room.arena_action("nobody", ArenaAction::Command(ArenaCommand::DraftConfirm { champion: 7 }));
+        // Someone in the lobby who has not sat down has no champion to command.
+        room.arena_action("bob", ArenaAction::Command(ArenaCommand::SwapAsk { seat: 0 }));
+        room.arena_action("alice", ArenaAction::Command(ArenaCommand::DraftPreview { champion: 7 }));
+        room.arena_action("alice", ArenaAction::Order { seq: 3,
+            order: ArenaOrder::Move { x: -30.0, z: 5.0 } });
+        let start = me(&room)["pet_x"].as_f64().unwrap();
+        for _ in 0..30 { room.step(); }
+        assert_eq!(me(&room)["champ"], 7);
+        assert_eq!(me(&room)["selected"], false);
+        assert!(room.snapshot().unwrap()["draft_flow"]["swaps"].as_array().unwrap().is_empty());
+        assert_eq!(room.snapshot_for(Some(alice)).unwrap()["order_seq"], 3);
+        assert!(me(&room)["pet_x"].as_f64().unwrap() > start + 1.0,
+            "the champion walks with no input packets at all");
+        room.arena_action("alice", ArenaAction::Order { seq: 4,
+            order: ArenaOrder::Move { x: -36.0, z: 5.0 } });
+        room.step();
+        assert_eq!(room.snapshot_for(Some(alice)).unwrap()["order"]["kind"], "move");
+        room.disconnect("alice");
+        room.step();
+        assert!(room.snapshot_for(Some(alice)).unwrap()["order"].is_null(),
+            "a bot minding the seat does not follow the old order");
+    }
+    #[test]
+    fn crownfall_stops_a_human_when_continuous_input_packets_stop() {
+        let mut room = Room::new("crownfall-input-timeout", 3);
+        let alice = room.connect("alice", "Alice", "").unwrap();
+        room.choose_game("alice", crate::pet_arena::KEYS[1]).unwrap();
+        room.start("alice").unwrap();
+        room.queue_fire("alice", 3.0, 1.0);
+        room.step();
+        let x = |room: &Room| room.snapshot_for(Some(alice)).unwrap()["players"]
+            .as_array().unwrap().iter()
+            .find(|player| player["seat"].as_u64() == Some(u64::from(alice)))
+            .unwrap()["pet_x"].as_f64().unwrap() as f32;
+        room.set_input("alice", Stick { x: 1.0, z: 0.0 }, 0.0, 0.0, false, false);
+        let start = x(&room);
+        for _ in 0..BOUT_INPUT_GRACE_TICKS + 3 { room.step(); }
+        let stopped = x(&room);
+        assert!(stopped > start + 0.5);
+        for _ in 0..12 { room.step(); }
+        assert!((x(&room) - stopped).abs() < 0.001,
+            "an old movement packet kept steering the champion");
+        room.set_input("alice", Stick { x: -1.0, z: 0.0 }, 0.0, 0.0, false, false);
+        room.step();
+        assert!(x(&room) < stopped);
+    }
+    #[test]
+    fn disconnected_crownfall_player_gets_bot_control_until_rejoining() {
+        let mut room = crownfall_room("crownfall-reconnect", crate::pet_arena::KEYS[1], &["alice", "bob"]);
+        let alice = room.seat_of("alice").unwrap();
+        room.set_arena_target("alice", Some(ArenaTarget::Crown));
+        room.disconnect("alice");
+        assert!(room.members.iter().find(|member| member.seat == alice)
+            .unwrap().arena_target.is_none());
+        let bob_champ = seated(&room, "bob")["champ"].as_f64().unwrap() as f32;
+        room.queue_fire("bob", bob_champ, 1.0);
+        room.step();
+        assert!(seated(&room, "alice")["absent"] == true && seated(&room, "alice")["selected"] == false,
+            "the seat is held as she left it");
+        // The host is away: Start passes to the person seated longest who is here.
+        assert_eq!(room.view().crownfall_starter.as_deref(), Some("bob"));
+        room.crownfall_begin("bob").unwrap();
+        for _ in 0..600 {
+            if room.snapshot().unwrap()["draft"] == false { break; }
+            room.step();
+        }
+        assert_eq!(room.snapshot().unwrap()["draft"], false, "the room does not wait for her");
+        assert_eq!(seated(&room, "alice")["selected"], true, "the champion on her card is confirmed");
+        let position = |room: &Room| {
+            let view = room.snapshot_for(Some(alice)).unwrap();
+            let player = view["players"]
+            .as_array().unwrap().iter()
+            .find(|player| player["seat"].as_u64() == Some(u64::from(alice)))
+            .unwrap();
+            (player["pet_x"].as_f64().unwrap() as f32,
+                player["pet_z"].as_f64().unwrap() as f32)
+        };
+        let idle = position(&room);
+        // The gates stay shut for three seconds, then the bot walks out.
+        for _ in 0..600 { room.step(); }
+        let autopilot = position(&room);
+        assert!((autopilot.0-idle.0).hypot(autopilot.1-idle.1) > 0.5,
+            "the disconnected champion did not leave the spawn area");
+        room.connect("alice", "Alice", "").unwrap();
+        assert_eq!(room.view().crownfall_starter.as_deref(), Some("alice"));
+        room.set_input("alice", Stick { x: 1.0, z: 0.0 }, 0.0, 0.0, false, false);
+        let before = position(&room).0;
+        room.step();
+        assert!(position(&room).0 > before,
+            "the rejoined player's input did not retake control");
+    }
+    #[test]
+    fn a_seat_left_empty_in_the_open_room_is_freed_after_a_minute() {
+        let mut room = crownfall_room("crownfall-away", crate::pet_arena::KEYS[1], &["alice", "bob"]);
+        room.disconnect("bob");
+        for _ in 0..TICK_HZ * 59 { room.step(); }
+        assert!(seated(&room, "bob")["absent"] == true);
+        assert!(seated(&room, "bob")["away_left"].as_f64().unwrap() < 2.0);
+        assert!(room.members.iter().any(|m| m.user_id == "bob" && m.in_round));
+        for _ in 0..TICK_HZ * 2 { room.step(); }
+        assert!(seated(&room, "bob").is_null(), "the seat is a bot's again");
+        assert!(room.members.iter().any(|m| m.user_id == "bob" && !m.in_round));
+        assert_eq!(room.snapshot().unwrap()["players"].as_array().unwrap().iter()
+            .filter(|p| p["bot"] == false).count(), 1);
+        // Coming back later is a normal join.
+        room.connect("bob", "Bob", "").unwrap();
+        assert_eq!(state(&room, "bob"), "out");
+        room.crownfall_join("bob", &[], None).unwrap();
+        assert_eq!(seated(&room, "bob")["bot"], false);
+    }
+    #[test]
+    fn crownfall_two_human_inputs_finish_with_consistent_private_results() {
+        let mut room = crownfall_room("crownfall-two-clients-full-match", crate::pet_arena::KEYS[1], &["alice", "bob"]);
+        let alice = room.seat_of("alice").unwrap();
+        let bob = room.seat_of("bob").unwrap();
+        lock_and_begin(&mut room, &["alice", "bob"]);
+
+        let mut attacks = 0;
+        let mut tower_hits = 0;
+        let mut checked_views = 0;
+        let mut rift_open_views = 0;
+        let mut rift_captures = 0;
+        for tick in 0..TICK_HZ * 2600 {
+            for (user, seat) in [("alice", alice), ("bob", bob)] {
+                let input = room.game.as_mut().unwrap().bot_input(seat, TICK_DT);
+                room.set_input(user, input.stick, input.yaw, input.pitch,
+                    input.jump, input.crouch);
+                room.set_arena_target(user, input.arena_target);
+                if input.fire { room.queue_fire(user, input.yaw, input.pitch); }
+                if let Some(press) = input.press { room.queue_press(user, press); }
+            }
+            let events = room.step();
+            attacks += events.iter().filter(|event| event["kind"] == "pet_arena_auto").count();
+            tower_hits += events.iter().filter(|event|
+                event["kind"] == "crownfall_tower_hit").count();
+            if tick % (TICK_HZ * 5) == 0 && matches!(room.phase, Phase::Playing) {
+                let a = room.snapshot_for(Some(alice)).unwrap();
+                let b = room.snapshot_for(Some(bob)).unwrap();
+                assert_eq!(a["towers"], b["towers"]);
+                assert_eq!(a["crown_hp"], b["crown_hp"]);
+                assert_eq!(a["rift"], b["rift"], "the Rift is public to both teams");
+                if a["rift"]["open"] == true { rift_open_views += 1; }
+                rift_captures = rift_captures.max(a["rift"]["captures"].as_u64().unwrap_or(0));
+                for (view, seat) in [(&a, alice), (&b, bob)] {
+                    if view["crownfall_side"] == "portal" {
+                        assert_eq!(view["crownfall_side_game"]["party_trial"], true,
+                            "only a whole-party trial takes non-roamer clients off the map");
+                    } else {
+                        assert_eq!(view["game"], "pet_teamfight",
+                            "nothing takes a client off the map in standard play");
+                        let own = view["players"].as_array().unwrap().iter()
+                            .find(|player| player["seat"].as_u64() == Some(u64::from(seat)))
+                            .unwrap();
+                        assert_ne!(own["hidden"], true, "a client lost its own champion");
+                        checked_views += 1;
+                    }
+                }
+            }
+            if matches!(room.phase, Phase::Results { .. }) { break; }
+        }
+        assert!(matches!(room.phase, Phase::Results { .. }),
+            "two connected clients did not reach match results");
+        assert!(attacks > 100 && tower_hits > 100,
+            "the match ended without sustained combat and siege");
+        assert!(checked_views >= 3, "private views were not checked during play");
+        assert!(rift_open_views > 0 && rift_captures > 0,
+            "the match never opened and captured the Crown Rift on the map");
+        let played = room.last_bout.as_ref().unwrap();
+        assert!(played.players.iter().any(|(user, place)| user == "alice" && *place > 0));
+        assert!(played.players.iter().any(|(user, place)| user == "bob" && *place > 0));
+    }
+    #[test]
+    fn only_the_host_ends_a_crownfall_match_and_everyone_is_back_in_the_lobby() {
+        for key in [crate::pet_arena::KEYS[1], crate::pet_arena::SHORT_KEY] {
+            for playing in [false, true] {
+                let mut room = Room::new("crownfall-end", 3);
+                for name in ["ada", "brook", "cy"] { room.connect(name, name, "").unwrap(); }
+                room.choose_game("ada", key).unwrap();
+                assert_eq!(room.crownfall_end("ada"), Err(RoomError::NotInMatch));
+                room.start("ada").unwrap();
+                room.crownfall_join("brook", &[], None).unwrap();
+                room.crownfall_watch("cy").unwrap();
+                if playing {
+                    lock_and_begin(&mut room, &["ada", "brook"]);
+                    for _ in 0..TICK_HZ * 2 { room.step(); }
+                }
+                let before = room.phase.clone();
+                assert_eq!(room.crownfall_end("brook"), Err(RoomError::NotHost));
+                assert_eq!(room.crownfall_end("cy"), Err(RoomError::NotHost));
+                assert_eq!(room.phase, before, "a refused end changes nothing");
+                assert!(room.members.iter().filter(|m| m.user_id != "cy").all(|m| m.in_round));
+                room.crownfall_end("ada").unwrap();
+                assert_eq!(room.phase, Phase::Lobby, "{key}");
+                assert_eq!(room.members.len(), 3);
+                assert!(room.members.iter().all(|m| !m.is_bot && !m.in_round && m.connected));
+                assert!(["ada", "brook", "cy"].iter().all(|user| state(&room, user) == "out"));
+                assert!(room.last_bout.is_none(), "no result is kept");
+                assert_eq!(room.view().crownfall_ended_by.as_deref(), Some("ada"));
+                assert_eq!(room.snapshot().unwrap()["draft"], true, "the lobby shows a fresh preview");
+                room.start("ada").unwrap();
+                assert_eq!(room.phase, Phase::Playing);
+                assert!(room.view().crownfall_ended_by.is_none());
+            }
+        }
+    }
+    #[test]
+    fn a_host_who_left_the_match_can_still_end_it() {
+        let mut room = crownfall_room("crownfall-host-left", crate::pet_arena::KEYS[1], &["ada", "brook"]);
+        lock_and_begin(&mut room, &["ada", "brook"]);
+        room.crownfall_leave("ada").unwrap();
+        for _ in 0..TICK_HZ { room.step(); }
+        assert_eq!(room.phase, Phase::Playing, "the match goes on for the others");
+        assert!(room.members.iter().any(|m| m.user_id == "brook" && m.in_round));
+        assert_eq!(room.host_id.as_deref(), Some("ada"));
+        assert_eq!(state(&room, "ada"), "out");
+        room.crownfall_end("ada").unwrap();
+        assert_eq!(room.phase, Phase::Lobby);
+    }
+    #[test]
+    fn leaving_a_crownfall_match_hands_the_seat_to_a_bot_and_keeps_the_person_in_the_lobby() {
+        for key in [crate::pet_arena::KEYS[1], crate::pet_arena::SHORT_KEY] {
+            let mut room = Room::new("crownfall-leave", 3);
+            let ada = room.connect("ada", "Ada", "").unwrap();
+            let brook = room.connect("brook", "Brook", "").unwrap();
+            room.choose_game("ada", key).unwrap();
+            assert_eq!(room.crownfall_leave("brook"), Err(RoomError::NotInMatch));
+            room.start("ada").unwrap();
+            assert_eq!(room.crownfall_leave("brook"), Err(RoomError::NotInMatch), "not seated yet");
+            room.crownfall_join("brook", &[], None).unwrap();
+
+            // Before the start the seat goes back to a bot and the room stays open.
+            room.crownfall_leave("brook").unwrap();
+            let events = room.step();
+            assert!(events.iter().any(|event| event["kind"] == "crownfall_player_left"
+                && event["why"] == "left" && event["seat"] == brook));
+            assert!(seated(&room, "brook").is_null() && state(&room, "brook") == "out");
+            room.crownfall_leave("ada").unwrap();
+            assert_eq!(room.phase, Phase::Playing, "{key}: an open room with nobody seated stays open");
+            assert_eq!(room.crownfall_begin("ada").unwrap_err().to_string(), "Nobody has joined yet.");
+            room.crownfall_join("ada", &[], None).unwrap();
+            room.crownfall_join("brook", &[], None).unwrap();
+            lock_and_begin(&mut room, &["ada", "brook"]);
+
+            let fighters = room.snapshot().unwrap()["players"].as_array().unwrap().len();
+            let held = seated(&room, "brook");
+            room.crownfall_leave("brook").unwrap();
+            assert_eq!(room.crownfall_leave("brook"), Err(RoomError::NotInMatch));
+            let events = room.step();
+            let left = events.iter().find(|event| event["kind"] == "crownfall_player_left")
+                .expect("the leave is announced");
+            assert_eq!(left["why"], "left");
+            assert_eq!(left["seat"], brook);
+            let bot_seat = left["bot_seat"].as_u64().unwrap();
+            assert!(seated(&room, "brook").is_null(), "{key}: the person's seat number is free");
+            let game = room.snapshot().unwrap();
+            let players = game["players"].as_array().unwrap();
+            assert_eq!(players.len(), fighters);
+            let bot = players.iter().find(|player| player["seat"].as_u64() == Some(bot_seat)).unwrap();
+            assert!(bot["bot"] == true && bot["phantom"] == true && bot["absent"] == false);
+            for field in ["champ", "team", "slot", "level", "items"] {
+                assert_eq!(bot[field], held[field], "{key}: {field}");
+            }
+            let member = room.members.iter().find(|m| m.user_id == "brook").unwrap();
+            assert!(member.connected && !member.in_round && member.seat == brook);
+            assert_eq!(room.phase, Phase::Playing, "{key}: the match goes on for Ada");
+            assert!(room.members.iter().any(|m| m.seat == ada && m.in_round));
+
+            // The leaver takes the same seat back by joining late.
+            room.crownfall_join("brook", &[], None).unwrap();
+            for _ in 0..TICK_HZ * 22 {
+                if !seated(&room, "brook").is_null() { break; }
+                room.step();
+            }
+            let back = seated(&room, "brook");
+            assert!(back["bot"] == false && back["champ"] == held["champ"] && back["slot"] == held["slot"]);
+            room.crownfall_leave("brook").unwrap();
+
+            // The last person to leave a running match ends it for the room.
+            room.crownfall_leave("ada").unwrap();
+            assert_eq!(room.phase, Phase::Lobby);
+            assert!(room.members.iter().all(|m| !m.is_bot && !m.in_round));
+            assert!(room.last_bout.is_none());
+        }
+    }
+    #[test]
+    fn crownfall_match_outlasts_a_leaver_and_returns_to_a_restartable_lobby() {
+        let mut room = crownfall_room("crownfall-leaver", crate::pet_arena::KEYS[1], &["alice", "bob", "cara"]);
+        let alice = room.seat_of("alice").unwrap();
+        let bob = room.seat_of("bob").unwrap();
+        lock_and_begin(&mut room, &["alice", "bob", "cara"]);
+
+        for tick in 0..TICK_HZ * 2600 {
+            if tick == TICK_HZ * 90 { room.disconnect("cara"); }
+            for (user, seat) in [("alice", alice), ("bob", bob)] {
+                let input = room.game.as_mut().unwrap().bot_input(seat, TICK_DT);
+                room.set_input(user, input.stick, input.yaw, input.pitch,
+                    input.jump, input.crouch);
+                room.set_arena_target(user, input.arena_target);
+                if input.fire { room.queue_fire(user, input.yaw, input.pitch); }
+                if let Some(press) = input.press { room.queue_press(user, press); }
+            }
+            room.step();
+            if matches!(room.phase, Phase::Results { .. }) { break; }
+        }
+        assert!(matches!(room.phase, Phase::Results { .. }),
+            "the match did not finish after a player left");
+        let played = room.last_bout.as_ref().unwrap();
+        assert!(played.players.iter().any(|(user, place)| user == "cara" && *place > 0),
+            "the leaver's seat was not ranked");
+
+        while matches!(room.phase, Phase::Results { .. }) { room.step(); }
+        assert_eq!(room.phase, Phase::Lobby);
+        room.step();
+        assert!(!room.members.iter().any(|member| member.user_id == "cara"),
+            "the leaver still holds a lobby seat");
+        assert!(room.members.iter().filter(|member| !member.is_bot)
+            .all(|member| member.connected && !member.in_round));
+
+        room.start("alice").unwrap();
+        assert_eq!(room.members.len(), 2);
+        assert_eq!(room.phase, Phase::Playing);
+    }
+    #[test]
+    fn start_crownfall_watch_runs_all_bot_match_with_full_unfogged_observer_view_and_stays_open_while_watched() {
+        for key in [crate::pet_arena::KEYS[1], crate::pet_arena::SHORT_KEY] {
+            let mut room = Room::new("crownfall-watch", 7);
+            let ada = room.connect("ada", "Ada", "").unwrap();
+            room.choose_game("ada", key).unwrap();
+            room.start_crownfall_watch("ada").unwrap();
+
+            assert_eq!(room.phase, Phase::Playing);
+            assert_eq!(state(&room, "ada"), "watching");
+            let member = room.members.iter().find(|m| m.user_id == "ada").unwrap();
+            assert!(member.watching && !member.in_round);
+
+            let snap = room.snapshot_for(Some(ada)).expect("unfogged observer snapshot");
+            assert_eq!(snap["draft"], false, "{key}: watch starts past open/draft");
+            let players = snap["players"].as_array().unwrap();
+            assert!(players.iter().all(|p| p["bot"] == true), "{key}: all seats are bots");
+            assert!(players.iter().all(|p| p["seat"].as_u64() != Some(u64::from(ada))),
+                "{key}: watcher is not seated in pet_arena.players");
+            assert!(players.iter().all(|p| p["hidden"] != true),
+                "{key}: watcher receives unfogged players");
+
+            // Room watcher gets full unfiltered events while seat == None stays intersection-fogged.
+            let target = players.iter().find(|p| p["team"] == 1).unwrap();
+            let hidden_event = serde_json::json!({
+                "kind": "crownfall_bite",
+                "seat": target["seat"],
+                "x": target["x"],
+                "z": target["z"],
+            });
+            assert_eq!(room.events_for(Some(ada), std::slice::from_ref(&hidden_event)).len(), 1,
+                "{key}: room watcher receives all events unfiltered");
+            assert!(room.events_for(None, std::slice::from_ref(&hidden_event)).is_empty(),
+                "{key}: external seat == None keeps intersection fog");
+
+            // close_crownfall_if_empty keeps a live match running while a watcher is watching.
+            room.close_crownfall_if_empty();
+            assert_eq!(room.phase, Phase::Playing);
+
+            // Stepping advances an all-bot match past gates cleanly.
+            for _ in 0..(TICK_HZ * 10) { room.step(); }
+            assert_eq!(room.phase, Phase::Playing);
+            room.close_crownfall_if_empty();
+            assert_eq!(room.phase, Phase::Playing);
+
+            // Once the watcher leaves, the empty all-bot match closes to the lobby.
+            room.crownfall_leave("ada").unwrap();
+            assert_eq!(room.phase, Phase::Lobby);
+        }
+
+        // Also test a live match started by a player who leaves while a watcher watches.
+        let mut live = crownfall_room("crownfall-watch-live", crate::pet_arena::SHORT_KEY, &["alice"]);
+        live.connect("watcher", "Watcher", "").unwrap();
+        live.crownfall_watch("watcher").unwrap();
+        lock_and_begin(&mut live, &["alice"]);
+        live.crownfall_leave("alice").unwrap();
+        assert_eq!(live.phase, Phase::Playing, "watcher keeps live match open after player leaves");
+        assert_eq!(state(&live, "watcher"), "watching");
+        live.crownfall_leave("watcher").unwrap();
+        assert_eq!(live.phase, Phase::Lobby, "closes once last watcher leaves");
+    }
+
+    #[test]
+    fn cross_lobby_crownfall_locks_teams_starts_last_call_and_forbids_setup_or_end() {
+        let mut room = Room::new("vs-test-1", 7);
+        room.connect("alice", "Alice", "").unwrap();
+        room.connect("bob", "Bob", "").unwrap();
+        room.set_member_team_lock("alice", Some(0), Some("lobby-a".into()));
+        room.set_member_team_lock("bob", Some(1), Some("lobby-b".into()));
+        room.set_cross_lobby(true, true);
+        room.start_cross_lobby_crownfall(crate::pet_arena::SHORT_KEY).unwrap();
+
+        let view = room.view();
+        assert!(view.cross_lobby);
+        assert!(view.ranked);
+        assert!(view.crownfall_split);
+        assert_eq!(room.origin_lobby_of("alice"), Some("lobby-a"));
+        assert_eq!(room.origin_lobby_of("bob"), Some("lobby-b"));
+        assert_eq!(room.crownfall_setup("alice", Some(false)), Err(RoomError::Hosted));
+        assert_eq!(room.crownfall_end("alice"), Err(RoomError::Hosted));
+
+        let snap = room.snapshot().unwrap();
+        assert_eq!(snap["draft"], true);
+        assert!(snap["draft_flow"]["last_call"].as_f64().is_some());
+        let alice = seated(&room, "alice");
+        let bob = seated(&room, "bob");
+        assert_eq!(alice["team"], 0);
+        assert_eq!(alice["team_lock"], 0);
+        assert_eq!(bob["team"], 1);
+        assert_eq!(bob["team_lock"], 1);
+    }
+
+    #[test]
+    fn return_to_lobby_works_before_start_or_when_no_humans_are_alive() {
+        let mut room = Room::new("back-to-games", 19);
+        room.connect("alice", "Alice", "").unwrap();
+        room.connect("bob", "Bob", "").unwrap();
+        room.choose_game("alice", "shooter").unwrap();
+        room.start("alice").unwrap();
+        assert!(matches!(room.phase, Phase::Practice { .. }));
+        assert!(!room.game_started(), "practice is before the real bout starts");
+        // Allowed before the game starts!
+        room.return_to_lobby("alice").unwrap();
+        assert_eq!(room.phase, Phase::Lobby);
+
+        // Start again and advance into live Playing with two humans alive.
+        room.start("alice").unwrap();
+        room.ready("alice").unwrap();
+        room.ready("bob").unwrap();
+        for _ in 0..400 {
+            room.step();
+            if room.phase == Phase::Playing {
+                break;
+            }
+        }
+        assert_eq!(room.phase, Phase::Playing);
+        assert!(room.game_started());
+        assert!(room.any_human_alive());
+        assert!(room.any_other_human_alive(Some("alice")));
+        assert_eq!(
+            room.return_to_lobby("alice"),
+            Err(RoomError::WrongPhase),
+            "cannot return while another human is still alive in play"
+        );
+
+        // Once Bob is out (only Alice remains alive), Alice can return to lobby!
+        for member in &mut room.members {
+            if member.user_id == "bob" {
+                member.in_round = false;
+            }
+        }
+        assert!(room.any_human_alive());
+        assert!(!room.any_other_human_alive(Some("alice")));
+        room.return_to_lobby("alice").unwrap();
+        assert_eq!(room.phase, Phase::Lobby);
     }
 }
 pub const COVEN_KEY: &str = crate::coven::KEY;
+
+/// True when a snapshot player entry represents a dead, knocked-out, or jailed player.
+pub fn player_entry_eliminated(entry: &serde_json::Value) -> bool {
+    entry["alive"] == false
+        || entry["out"] == true
+        || entry["gone"] == true
+        || entry["eliminated"] == true
+        || entry["jailed"] == true
+        || entry["arrested"] == true
+        || entry["hp"].as_f64().is_some_and(|hp| hp <= 0.0)
+        || matches!(
+            entry["state"].as_str(),
+            Some("out" | "falling" | "crashed" | "dead" | "eliminated" | "jailed" | "arrested")
+        )
+}
 const LOBBY_DROP_TICKS: u64 = TICK_HZ as u64 * 20;
 const VOTE_TICKS: u32 = TICK_HZ * 12;
 /// Bots wait a moment before voting so people see the ballot fill up.
@@ -238,6 +1225,8 @@ pub struct Member {
     pub crouch: bool,
     #[serde(skip)]
     pub arena_target: Option<ArenaTarget>,
+    #[serde(skip)]
+    pub aim_reach: f32,
     /// A shot asked for since the last tick, taken on the next one.
     #[serde(skip)]
     pub fire: bool,
@@ -250,6 +1239,42 @@ pub struct Member {
     pub in_round: bool,
     /// Done practising, and ready for the bout to count.
     pub ready: bool,
+    /// Watching the Crownfall match the room has open, without a seat in it.
+    #[serde(skip)]
+    watching: bool,
+    /// In a Crownfall room: `playing`, `watching` or `out`.
+    pub crownfall: &'static str,
+    #[serde(skip)]
+    pub unlocked: Option<Vec<usize>>,
+    #[serde(skip)]
+    pub unlocked_skins: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub tickets: Option<i32>,
+    /// Cross-lobby team lock: `Some(0)` (Blue) or `Some(1)` (Red).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team_lock: Option<u8>,
+    /// Origin lobby ID for cross-lobby matches (`ReturnHome`).
+    #[serde(skip)]
+    pub origin_lobby_id: Option<String>,
+    /// Cached Snowdrift rank label (e.g. `"Glaze II"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank_label: Option<String>,
+}
+fn human_bout_input(member: &mut Member, tick: u64) -> Input {
+    let fresh = tick.saturating_sub(member.input_tick) <= BOUT_INPUT_GRACE_TICKS;
+    Input {
+        stick: if fresh { member.stick } else { Stick::default() },
+        yaw: member.yaw,
+        // A queued shot carries its own aim, even when the last continuous
+        // input packet is old. Held item and portal buttons do not.
+        pitch: if fresh || member.fire { member.pitch } else { 0.0 },
+        fire: member.fire,
+        jump: fresh && member.jump,
+        crouch: fresh && member.crouch,
+        press: member.presses.pop_front(),
+        arena_target: member.arena_target,
+        reach: member.aim_reach,
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -266,6 +1291,8 @@ pub struct RoomView {
     pub city_mode:bool,
     pub city_config:crate::city_heist::CityConfig,
     pub city:Option<crate::city_heist::CityView>,
+    /// Players whose Tawks app is linked for proximity voice.
+    pub voice_linked:Vec<String>,
     pub match_id: String,
     pub minigame: &'static str,
     pub minigame_name: &'static str,
@@ -273,10 +1300,21 @@ pub struct RoomView {
     pub bouts: Vec<BoutSpec>,
     pub opening_minigame:bool,
     pub minigame_rewards:Vec<crate::board::MinigameReward>,
+    pub city_rewards:Vec<crate::city_heist::CityReward>,
     pub table_games: &'static [(&'static str, &'static str)],
     /// How hard the bots play, and the names to pick between.
     pub bot_skill: f32,
     pub bot_skill_name: &'static str,
+    /// The Crownfall setup card: whether the lobby is split across both sides.
+    pub crownfall_split: bool,
+    /// Players per side selected for Snowdrift Showdown (1..=5, default 3).
+    pub crownfall_side: u8,
+    /// The screen name of the host who ended the last Crownfall match for
+    /// everyone, until the next one starts.
+    pub crownfall_ended_by: Option<String>,
+    /// Who may press Start in the Crownfall room: the host, or while the
+    /// host is away the person who has been seated longest.
+    pub crownfall_starter: Option<String>,
     pub skills: &'static [(&'static str, f32)],
     /// The board the next Tawkathon is played on, and the boards to pick from.
     pub map: Map,
@@ -284,8 +1322,6 @@ pub struct RoomView {
     pub host_id: Option<String>,
     pub phase: Phase,
     pub members: Vec<Member>,
-    /// Each seat's latest pet or poke.
-    pub pet_reacts: Vec<crate::pets::PetReact>,
     pub max_seats: usize,
     /// Present while a party is running.
     pub board: Option<BoardView>,
@@ -293,6 +1329,10 @@ pub struct RoomView {
     pub feedback: Option<FeedbackAsk>,
     /// Set up for a whole Tawkathon rather than a single bout.
     pub party_mode: bool,
+    /// The room was hosted for `minigame` alone; the lobby offers no other mode.
+    pub hosted: bool,
+    /// The one bout this lobby's game plays; nothing else can be picked.
+    pub pinned: Option<&'static str>,
     pub rounds: u8,
     /// In a lobby set up for a Tawkathon, the board it would be played on, to
     /// look at before starting.
@@ -310,6 +1350,8 @@ pub struct RoomView {
     /// Sides for the bout being played, when it is played in teams.
     pub teams: Vec<TeamSeat>,
     pub recording: Option<Recording>,
+    pub cross_lobby: bool,
+    pub ranked: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -347,6 +1389,16 @@ pub enum RoomError {
     InvalidCostume(&'static str),
     InvalidRounds,
     NativeUnsupported,
+    /// The room was opened for one game and plays nothing else.
+    Hosted,
+    /// The lobby's game is one bout; another is picked in Minigames.
+    Pinned,
+    /// Leaving or ending a Crownfall match that this person is not in, or
+    /// that is not being played.
+    NotInMatch,
+    /// The Crownfall room would not seat, start or rearrange, and why.
+    Seat(crate::pet_arena::SeatError),
+    InvalidProps(&'static str),
 }
 
 impl std::fmt::Display for RoomError {
@@ -366,9 +1418,25 @@ impl std::fmt::Display for RoomError {
             RoomError::NoDevTools => "The sandbox is only on a dev stack.",
             RoomError::InvalidCostume(why) => why,
             RoomError::InvalidRounds => "Choose between 10 and 30 rounds.",
+            RoomError::Hosted => "This room only plays the game it was opened for.",
             RoomError::NativeUnsupported => "That game or board is not available in native Tawkathon yet.",
+            RoomError::Pinned => "This lobby is playing one game. Pick another in Minigames.",
+            RoomError::NotInMatch => "There is no Crownfall match of yours to leave or end.",
+            RoomError::Seat(why) => return why.fmt(f),
+            RoomError::InvalidProps(why) => why,
         })
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct GivePropsResult {
+    pub match_id: String,
+    pub giver_user_id: String,
+    pub recipient_user_id: String,
+    pub giver_seat: u8,
+    pub target_seat: u8,
+    pub kind: crate::ranked::PropsKind,
+    pub counts: Vec<crate::ranked::SeatProps>,
 }
 
 /// A Tawkathon bout that has just been played, kept until the next one ends
@@ -421,6 +1489,7 @@ pub struct Room {
     pub city_mode:bool,
     pub city_config:crate::city_heist::CityConfig,
     pub city:Option<crate::city_heist::CityGame>,
+    voice_linked:Vec<String>,
     pub match_id: String,
     /// Set on a dev stack: the host can open a sandbox, a board with no bouts
     /// where bots stand still as targets and items can be given out freely.
@@ -437,15 +1506,29 @@ pub struct Room {
     pairs: Vec<(u8, u8)>,
     /// How hard the practice bots play, for every game in this room.
     pub bot_skill: f32,
+    crownfall_lesson: bool,
+    /// `None` splits the lobby once it has more people than one side holds.
+    crownfall_split: Option<bool>,
+    /// Players per side for Snowdrift Showdown (`1..=5`, default `3`).
+    crownfall_side: u8,
+    crownfall_ended_by: Option<String>,
+    /// The people seated in the Crownfall room, in the order they sat down.
+    crownfall_joined: Vec<String>,
+    /// Solo practice begins by itself once the player is locked in.
+    crownfall_start_when_ready: bool,
+    cross_lobby: bool,
+    pub ranked: bool,
     pub map: Map,
     pub minigame: &'static str,
     pub members: Vec<Member>,
     pub host_id: Option<String>,
     /// Whoever owns the lobby; they host whenever they are in the room.
     owner_id: Option<String>,
+    hosted: bool,
     /// Whether the lobby is set up for a whole Tawkathon or a single bout,
     /// which decides what it previews.
     pub party_mode: bool,
+    pinned: Option<&'static str>,
     pub rounds: u8,
     /// Tawkathons started here, the last bout one finished, and who has rated it.
     parties: u32,
@@ -471,7 +1554,6 @@ pub struct Room {
     teams: Vec<(u8, u8)>,
     /// When each seat last shouted something, so it cannot be spammed.
     taunted: std::collections::HashMap<u8, u64>,
-    pets: crate::pets::PetReacts,
     turn_idle: u32,
     /// Ticks since the current turn finished moving.
     turn_done: u32,
@@ -480,6 +1562,11 @@ pub struct Room {
     rng: StdRng,
     dirty: bool,
     recording: Option<Recording>,
+    props_seq: u32,
+    props_match_id: String,
+    props_given: HashSet<(u8, u8)>,
+    props_counts: HashMap<u8, (u32, u32, u32)>,
+    props_lifetime: HashMap<String, u64>,
     /// Every board move a bot made, and whether the board refused it, so a
     /// simulated party can tell a bot stuck repeating a refused move.
     #[cfg(test)]
@@ -488,17 +1575,29 @@ pub struct Room {
 
 impl Room {
     pub fn new(match_id: impl Into<String>, seed: u64) -> Self {
+        let match_id = match_id.into();
+        let props_match_id = match_id.clone();
         let mut room = Room {
             native_mode:false,
-            city_mode:false,city_config:crate::city_heist::CityConfig{police:0,..Default::default()},city:None,
-            match_id: match_id.into(),
+            city_mode:false,city_config:crate::city_heist::CityConfig{police:0,..Default::default()},city:None,voice_linked:Vec::new(),
+            match_id,
             bot_skill: DEFAULT_SKILL,
+            crownfall_lesson: false,
+            crownfall_split: None,
+            crownfall_side: crate::pet_arena::SHORT_TEAM as u8,
+            crownfall_ended_by: None,
+            crownfall_joined: Vec::new(),
+            crownfall_start_when_ready: false,
+            cross_lobby: false,
+            ranked: false,
             map: Map::Frozen,
             minigame: BOUTS[0].key,
             members: Vec::new(),
             host_id: None,
             owner_id: None,
+            hosted: false,
             party_mode: true,
+            pinned: None,
             rounds: PARTY_ROUNDS as u8,
             dev_tools: false,
             sandbox: false,
@@ -528,13 +1627,17 @@ impl Room {
             bot_think: 0,
             teams: Vec::new(),
             taunted: std::collections::HashMap::new(),
-            pets: crate::pets::PetReacts::default(),
             turn_idle: 0,
             turn_done: 0,
             fuse_ticks: 0,
             rng: StdRng::seed_from_u64(seed),
             dirty: true,
             recording: None,
+            props_seq: 1,
+            props_match_id,
+            props_given: HashSet::new(),
+            props_counts: HashMap::new(),
+            props_lifetime: HashMap::new(),
             #[cfg(test)]
             bot_log: Vec::new(),
             leads: Vec::new(),
@@ -566,30 +1669,47 @@ impl Room {
     /// The room as one seat sees it, which is how traps stay hidden.
     pub fn view_for(&self, seat: Option<u8>) -> RoomView {
         RoomView {
-            city_mode:self.city_mode,city_config:self.city_config.clone(),city:self.city.as_ref().map(|city|city.view_for(seat)),
+            city_mode:self.city_mode,city_config:self.city_config.clone(),city:self.city.as_ref().map(|city|city.view_for(seat)),voice_linked:self.voice_linked.clone(),
             match_id: self.match_id.clone(),
             minigame: self.minigame,
             minigame_name: if self.city_mode&&matches!(self.phase,Phase::Lobby|Phase::CityHeist){"City Heist"}else{self.board.as_ref().and_then(Board::finale_title).or_else(||bout::find(self.minigame)
                 .map(|spec| spec.name)
                 .or_else(|| TABLE_GAMES.iter().find(|(k, _)| *k == self.minigame).map(|(_, n)| *n)))
                 .unwrap_or("Bout")},
-            bouts: BOUTS.iter().filter(|spec| !self.native_mode || NATIVE_BOUTS.contains(&spec.key)).cloned().collect(),
+            bouts: BOUTS
+                .iter()
+                .filter(|spec| {
+                    if self.native_mode {
+                        NATIVE_BOUTS.contains(&spec.key)
+                    } else {
+                        crate::classic::BOUTS.contains(&spec.key)
+                    }
+                })
+                .cloned()
+                .collect(),
             opening_minigame:self.opening_minigame,
             minigame_rewards:if self.city_mode{Vec::new()}else{match &self.phase {Phase::Results{placements,..}=>self.board.as_ref().map(|b|b.minigame_rewards(placements,self.opening_minigame)).unwrap_or_default(),_=>Vec::new()}},
+            city_rewards:if self.city_mode{match &self.phase {Phase::Results{placements,..}=>self.city.as_ref().filter(|c|c.round<c.config.jobs).map(|c|c.preview_intermission_rewards(placements)).unwrap_or_default(),_=>Vec::new()}}else{Vec::new()},
             table_games: if self.native_mode { &[] } else { TABLE_GAMES },
             bot_skill: self.bot_skill,
+            crownfall_split: self.crownfall_splits(),
+            crownfall_side: self.crownfall_side,
+            crownfall_ended_by: self.crownfall_ended_by.clone(),
+            crownfall_starter: self.crownfall_starter(),
             bot_skill_name: bout::skill_name(self.bot_skill),
             skills: SKILLS,
             map: self.map,
-            maps: Map::ALL.iter().filter(|map| !self.native_mode || **map==Map::Frozen).map(|map| (*map, map.label())).collect(),
+            maps: Map::ALL.iter().map(|map| (*map, map.label())).collect(),
             host_id: self.host_id.clone(),
             phase: self.phase.clone(),
-            members: self.members.clone(),
-            pet_reacts: self.pets.view(),
+            members: self.members.iter().map(|member| Member {
+                crownfall: self.crownfall_state(member), ..member.clone() }).collect(),
             max_seats: self.seat_cap(),
             board: self.board.as_ref().map(|board| board.view_for(seat)),
             feedback: self.feedback_for(seat),
             party_mode: self.party_mode,
+            pinned: self.pinned,
+            hosted: self.hosted,
             rounds: self.rounds,
             preview_board: self.preview_board(),
             dev_tools: self.dev_tools || (self.native_mode && seat.is_some_and(|seat| {
@@ -603,6 +1723,8 @@ impl Room {
             setup: self.game.as_ref().map(|g| g.setup()).unwrap_or(Value::Null),
             teams: self.teams.iter().map(|(seat, team)| TeamSeat { seat: *seat, team: *team }).collect(),
             recording: self.recording.clone(),
+            cross_lobby: self.cross_lobby,
+            ranked: self.ranked,
         }
     }
 
@@ -629,12 +1751,35 @@ impl Room {
         self.game.as_ref().and_then(|g| g.snapshot_for(seat))
     }
 
+    pub fn private_snapshot_with_base(&self, seat: Option<u8>, base: &Value) -> Option<Value> {
+        self.game.as_ref().and_then(|g| g.snapshot_for_with_base(seat, base))
+    }
+
     pub fn snapshot_for(&self, seat: Option<u8>) -> Option<Value> {
         self.private_snapshot(seat).or_else(|| self.snapshot())
     }
 
+    pub fn snapshot_for_with_base(&self, seat: Option<u8>, base: &Value) -> Value {
+        self.private_snapshot_with_base(seat, base).unwrap_or_else(|| base.clone())
+    }
+
+    /// Crownfall is sent at 30 Hz and, to clients that ask, as deltas.
+    pub fn fast_snapshots(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| crate::pet_arena::is_crownfall(game.key()))
+    }
+
+    pub fn snapshot_every_ticks(&self) -> u64 {
+        if self.fast_snapshots() { 2 } else { SNAPSHOT_EVERY_TICKS }
+    }
+
+    pub fn events_for(&self, seat: Option<u8>, events: &[Value]) -> Vec<Value> {
+        self.game.as_ref().map_or_else(|| events.to_vec(), |game| game.events_for(seat, events))
+    }
+
     fn seat_cap(&self) -> usize {
-        table::spec(self.minigame).map(|s| s.max_players).unwrap_or(MAX_SEATS)
+        table::spec(self.minigame)
+            .map(|s| s.max_players)
+            .unwrap_or_else(|| bout::find(self.minigame).map_or(MAX_SEATS, |s| s.max_players))
     }
 
     fn table_spec(&self) -> Option<&'static table::TableSpec> {
@@ -750,9 +1895,18 @@ impl Room {
             jump: false,
             crouch: false,
             arena_target: None,
+            aim_reach: 0.0,
             fire: false,
             presses: VecDeque::new(),
             ready: false,
+            watching: false,
+            crownfall: "out",
+            unlocked: None,
+            unlocked_skins: None,
+            tickets: None,
+            team_lock: None,
+            origin_lobby_id: None,
+            rank_label: None,
             away_since: None,
             in_round: false,
         });
@@ -771,6 +1925,9 @@ impl Room {
             member.fire = false;
             member.jump = false;
             member.crouch = false;
+            member.pitch = 0.0;
+            member.arena_target = None;
+            member.presses.clear();
             member.away_since = Some(tick);
             self.dirty = true;
         }
@@ -817,18 +1974,36 @@ impl Room {
         }
     }
 
+    /// An order, cast or command for an arena bout, handed to the bout for
+    /// the member's seat. The bout validates it.
+    pub fn arena_action(&mut self, user_id: &str, action: ArenaAction) {
+        if self.board_paused() || !matches!(self.phase, Phase::Practice { .. } | Phase::Playing) {
+            return;
+        }
+        let Some(seat) = self.members.iter()
+            .find(|m| m.user_id == user_id && m.in_round && m.connected && !m.is_bot)
+            .map(|m| m.seat) else { return };
+        if let Some(game) = self.game.as_mut() {
+            game.arena_action(seat, action);
+        }
+    }
+
+    pub fn set_aim_reach(&mut self, user_id: &str, reach: f32) {
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            member.aim_reach = if reach.is_finite() { reach.clamp(0.0, 100.0) } else { 0.0 };
+        }
+    }
+
     /// A shot, taken on the next tick with the aim it was fired with.
     pub fn queue_fire(&mut self, user_id: &str, yaw: f32, pitch: f32) {
         if self.board_paused(){return;}
 
-        let garden_shot = self.minigame == crate::garden_snapshot::KEY
-            && matches!(self.phase, Phase::Practice { .. } | Phase::Playing);
         if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
             if yaw.is_finite() {
                 member.yaw = yaw;
             }
             if pitch.is_finite() {
-                member.pitch = if garden_shot { pitch } else { pitch.clamp(-1.4, 1.4) };
+                member.pitch = pitch.clamp(-1.4, 1.4);
             }
             member.fire = true;
         }
@@ -858,6 +2033,9 @@ impl Room {
             .ok_or(RoomError::UnknownMinigame)?;
         self.bot_skill = found.1;
         self.rebuild_preview();
+        // The Crownfall room's Bots row holds until the match starts.
+        let skill = crate::pet_arena::lobby_skill(self.bot_skill);
+        if let Ok(arena) = self.crownfall_seating() { arena.set_bot_skill(skill); }
         self.dirty = true;
         Ok(())
     }
@@ -870,7 +2048,6 @@ impl Room {
         if self.phase != Phase::Lobby {
             return Err(RoomError::WrongPhase);
         }
-        if self.native_mode && map != Map::Frozen { return Err(RoomError::NativeUnsupported); }
         self.map = map;
         self.dirty = true;
         Ok(())
@@ -958,7 +2135,28 @@ impl Room {
         Ok(())
     }
 
+    /// Makes this a room for one bout only: no Tawkathon, no vote, no city,
+    /// no other game. Whatever starts it starts that bout.
+    pub fn host_game(&mut self, key: &str) -> Result<(), RoomError> {
+        let found = bout::find(key).ok_or(RoomError::UnknownMinigame)?.key;
+        self.minigame = found;
+        self.party_mode = false;
+        self.city_mode = false;
+        self.hosted = true;
+        self.pinned = None;
+        self.game = None;
+        self.rebuild_preview();
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn hosted(&self) -> bool {
+        self.hosted
+    }
+
     pub fn choose_mode(&mut self, user_id: &str, party: bool) -> Result<(), RoomError> {
+        if self.hosted { return Err(RoomError::Hosted); }
+        self.refuse_when_pinned()?;
         if !self.is_host(user_id) {
             return Err(RoomError::NotHost);
         }
@@ -997,8 +2195,56 @@ impl Room {
 
     /// A lobby entry made for one game sets the room to it before anyone sits
     /// down, as long as nothing is being played.
+    /// Keeps the room on one bout or card game, played on its own, until something unpins it.
+    pub fn pin_game(&mut self, key: &str) {
+        let Some(key) = bout::find(key).map(|spec| spec.key)
+            .or_else(|| table::spec(key).map(|spec| spec.key))
+            .filter(|_| !self.hosted) else {
+            return;
+        };
+        self.pinned = Some(key);
+        self.settle_pin();
+    }
+
+    pub fn unpin(&mut self) {
+        if self.pinned.take().is_some() {
+            self.dirty = true;
+        }
+    }
+
+    pub fn pinned_to(&self) -> Option<&'static str> {
+        self.pinned
+    }
+
+    /// Between rounds, a pinned room goes back to its bout.
+    fn settle_pin(&mut self) {
+        let Some(key) = self.pinned else {
+            return;
+        };
+        let settled = self.minigame == key && !self.party_mode && !self.city_mode && self.board.is_none();
+        if self.phase != Phase::Lobby || self.sandbox || settled {
+            return;
+        }
+        self.city_mode = false;
+        self.city = None;
+        self.board = None;
+        self.party_mode = false;
+        self.pairs_on = false;
+        self.minigame = key;
+        self.game = None;
+        self.rebuild_preview();
+        self.dirty = true;
+    }
+
+    fn refuse_when_pinned(&self) -> Result<(), RoomError> {
+        match self.pinned {
+            Some(_) => Err(RoomError::Pinned),
+            None => Ok(()),
+        }
+    }
+
     pub fn prefer_game(&mut self, key: &str) {
-        if self.phase != Phase::Lobby || self.minigame == key {
+        if self.hosted || self.phase != Phase::Lobby || self.minigame == key {
             return;
         }
         let found = TABLE_GAMES
@@ -1009,7 +2255,7 @@ impl Room {
         let Some(found) = found else {
             return;
         };
-        if bout::find(found).is_some() && self.members.len() > MAX_SEATS {
+        if bout::find(found).is_some_and(|s| self.members.len() > s.max_players) {
             return;
         }
         self.minigame = found;
@@ -1020,6 +2266,8 @@ impl Room {
 
     /// The host picks which bout the lobby plays on its own.
     pub fn choose_game(&mut self, user_id: &str, key: &str) -> Result<(), RoomError> {
+        if self.hosted { return if key == self.minigame { Ok(()) } else { Err(RoomError::Hosted) }; }
+        self.refuse_when_pinned()?;
         if self.native_mode && !NATIVE_BOUTS.contains(&key) { return Err(RoomError::NativeUnsupported); }
         if !self.is_host(user_id) {
             return Err(RoomError::NotHost);
@@ -1036,8 +2284,17 @@ impl Room {
             return Ok(());
         }
         let found = bout::find(key).ok_or(RoomError::UnknownMinigame)?;
+        if crate::pet_arena::is_crownfall(found.key) {
+            self.members.retain(|m| !m.is_bot);
+        }
         if self.members.len() > found.max_players {
             return Err(RoomError::TooManyPlayers);
+        }
+        if crate::pet_arena::is_crownfall(found.key) {
+            self.city_mode = false;
+            self.city = None;
+            self.board = None;
+            self.party_mode = false;
         }
         self.minigame = found.key;
         self.rebuild_preview();
@@ -1073,12 +2330,70 @@ impl Room {
     /// Only server-validated account state or a validated dev sandbox preview
     /// reaches this method; ordinary socket messages cannot apply outfits.
     pub fn apply_costume(&mut self, user_id: &str, mut costume: crate::roster::Costume) {
-        if self.phase != Phase::Lobby { return; }
-        let _ = self.pick(user_id, &costume.color);
+        let can_attach = self.cross_lobby
+            && self.members.iter().any(|m| m.user_id == user_id && !m.in_round);
+        if self.phase != Phase::Lobby && !can_attach { return; }
+        if self.phase == Phase::Lobby {
+            let _ = self.pick(user_id, &costume.color);
+        }
         if let Some(member)=self.members.iter_mut().find(|m|m.user_id==user_id) {
             costume.color=member.character.clone();
             member.costume=Some(costume);
             self.dirty=true;
+        }
+    }
+
+    /// Server-validated Snowdrift champion unlock list for a signed-in seat.
+    pub fn set_unlocked_champions(&mut self, user_id: &str, unlocked: Option<Vec<usize>>) {
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            member.unlocked = unlocked;
+            self.dirty = true;
+            self.sync_arena_unlocks();
+        }
+    }
+
+    /// Server-validated Snowdrift champion skin unlock bitmask for a signed-in seat.
+    pub fn set_unlocked_skins(&mut self, user_id: &str, unlocked: Option<Vec<u8>>) {
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            member.unlocked_skins = unlocked;
+            self.dirty = true;
+            self.sync_arena_unlocks();
+        }
+    }
+
+    /// Server-validated account ticket balance for in-room champ/skin buying.
+    pub fn set_tickets(&mut self, user_id: &str, tickets: Option<i32>) {
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            member.tickets = tickets;
+            self.dirty = true;
+            self.sync_arena_unlocks();
+        }
+    }
+
+    /// Auto-equips a newly purchased skin if the player is currently previewing/locking that champion.
+    pub fn equip_purchased_skin(&mut self, user_id: &str, champion: usize, skin: u8) {
+        let Some(seat) = self.seat_of(user_id) else { return };
+        if self.arena().and_then(|a| a.seat_champion(seat)) == Some(champion) {
+            self.arena_action(
+                user_id,
+                crate::bout::ArenaAction::Command(crate::bout::ArenaCommand::DraftSkin { skin }),
+            );
+        }
+    }
+
+    fn sync_arena_unlocks(&mut self) {
+        let unlocks: Vec<(u8, Option<Vec<usize>>, Option<Vec<u8>>, Option<i32>)> = self
+            .members
+            .iter()
+            .filter(|m| !m.is_bot)
+            .map(|m| (m.seat, m.unlocked.clone(), m.unlocked_skins.clone(), m.tickets))
+            .collect();
+        if let Some(arena) = self.arena() {
+            for (seat, unlocked, unlocked_skins, tickets) in unlocks {
+                arena.set_seat_unlocked(seat, unlocked);
+                arena.set_unlocked_skins(usize::from(seat), unlocked_skins);
+                arena.set_seat_tickets(seat, tickets);
+            }
         }
     }
 
@@ -1111,9 +2426,18 @@ impl Room {
             jump: false,
             crouch: false,
             arena_target: None,
+            aim_reach: 0.0,
             fire: false,
             presses: VecDeque::new(),
             ready: false,
+            watching: false,
+            crownfall: "out",
+            unlocked: None,
+            unlocked_skins: None,
+            tickets: None,
+            team_lock: None,
+            origin_lobby_id: None,
+            rank_label: None,
             away_since: None,
             in_round: false,
         });
@@ -1137,6 +2461,7 @@ impl Room {
     }
 
     pub fn start(&mut self, user_id: &str) -> Result<(), RoomError> {
+        self.settle_pin();
         if self.city_mode{return self.start_city(user_id,false);}
         if !self.is_host(user_id) {
             return Err(RoomError::NotHost);
@@ -1147,17 +2472,16 @@ impl Room {
         if self.table_spec().is_some() {
             return self.start_table();
         }
-        if self.minigame == crate::pet_arena::KEYS[1] {
-            while self.members.len() < 8 {
-                self.add_bot(user_id)?;
-            }
+        if self.crownfall() && !self.crownfall_lesson {
+            return self.open_crownfall_room(user_id);
         }
-        if self.members.len() < 2 {
+        if self.members.len() < 2 && !crate::pet_arena::one_lane(&self.minigame) {
             return Err(RoomError::NotEnoughPlayers);
         }
         for member in self.members.iter_mut() {
             member.in_round = true;
         }
+        self.crownfall_ended_by = None;
         self.rebuild_game();
         self.start_practice();
         Ok(())
@@ -1165,7 +2489,7 @@ impl Room {
 
     /// A free go at the bout before it counts.
     fn start_practice(&mut self) {
-        if self.minigame == crate::pet_arena::KEYS[1] {
+        if self.crownfall() {
             self.phase_ticks = COUNTDOWN_TICKS;
             self.phase = Phase::Countdown {
                 seconds: COUNTDOWN_TICKS as f32 / TICK_HZ as f32,
@@ -1184,7 +2508,28 @@ impl Room {
     }
 
     /// Done practising: once everyone in the round is, the bout counts in.
+    /// On a standalone (non-board, non-Crownfall) results screen, pressing
+    /// ready exits straight back to the lobby instead of waiting out the timer.
     pub fn ready(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if matches!(self.phase, Phase::Results { .. })
+            && self.board.is_none()
+            && !self.city_mode
+            && !self.crownfall()
+        {
+            if !self.members.iter().any(|m| m.user_id == user_id) {
+                return Err(RoomError::WrongPhase);
+            }
+            for member in self.members.iter_mut() {
+                member.in_round = false;
+                member.watching = false;
+            }
+            self.crownfall_joined.clear();
+            self.phase = Phase::Lobby;
+            self.phase_ticks = 0;
+            self.rebuild_preview();
+            self.dirty = true;
+            return Ok(());
+        }
         if !matches!(self.phase, Phase::Practice { .. }) {
             return Err(RoomError::WrongPhase);
         }
@@ -1196,6 +2541,7 @@ impl Room {
 
     /// Everyone's input for a tick of the bout: bots think, people send theirs.
     fn inputs(&mut self) -> Vec<(u8, Input)> {
+        let crownfall = self.crownfall();
         let Some(game) = self.game.as_mut() else {
             return Vec::new();
         };
@@ -1204,16 +2550,10 @@ impl Room {
             let input = if member.is_bot {
                 game.bot_input(member.seat, TICK_DT)
             } else if member.connected {
-                Input {
-                    stick: member.stick,
-                    yaw: member.yaw,
-                    pitch: member.pitch,
-                    fire: member.fire,
-                    jump: member.jump,
-                    crouch: member.crouch,
-                    press: member.presses.pop_front(),
-                    arena_target: member.arena_target,
-                }
+                human_bout_input(member, self.tick)
+            } else if crownfall {
+                // A dropped player keeps their seat while a bot takes over.
+                game.absent_input(member.seat, TICK_DT)
             } else {
                 Input::default()
             };
@@ -1240,6 +2580,7 @@ impl Room {
         self.table_order = order;
         self.tables += 1;
         self.table_id = format!("{}:{}:{}", self.match_id, self.tables, self.rng.random::<u64>());
+        self.reset_props_for_new_match();
         self.phase = Phase::Table;
         self.bot_think = BOT_THINK_TICKS;
         self.dirty = true;
@@ -1257,7 +2598,11 @@ impl Room {
         }
         let seat = self.table_seat_of(user_id).ok_or(RoomError::WrongPhase)?;
         let game = self.table.as_mut().ok_or(RoomError::WrongPhase)?;
-        game.act(seat, action).map_err(RoomError::Table)?;
+        match action.get("dev") {
+            Some(_) if !self.dev_tools => return Err(RoomError::NoDevTools),
+            Some(setup) => game.rig(seat, setup.clone()).map_err(RoomError::Table)?,
+            None => game.act(seat, action).map_err(RoomError::Table)?,
+        }
         self.dirty = true;
         Ok(())
     }
@@ -1346,6 +2691,8 @@ impl Room {
 
     /// Start a Tawkathon: rounds of board turns with a bout after each one.
     pub fn start_party(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if self.hosted { return self.start(user_id); }
+        self.refuse_when_pinned()?;
         if !self.is_host(user_id) {
             return Err(RoomError::NotHost);
         }
@@ -1381,6 +2728,7 @@ impl Room {
         self.last_bout = None;
         self.rated.clear();
         self.noted.clear();
+        self.reset_props_for_new_match();
         self.opening_minigame=true;
         self.open_vote();
         self.bot_think = BOT_THINK_TICKS;
@@ -1756,14 +3104,6 @@ impl Room {
         Ok(())
     }
 
-    /// True when the pet reacts; false while its last reaction is still playing.
-    pub fn pet_react(&mut self, user_id: &str, action: crate::pets::PetAction) -> Result<bool, RoomError> {
-        let seat = self.seat_of(user_id).ok_or(RoomError::WrongPhase)?;
-        let fresh = self.pets.react(seat, action, self.tick);
-        self.dirty |= fresh;
-        Ok(fresh)
-    }
-
     /// A shout from the sidelines. Anyone in the party can, whoever's turn
     /// it is, as long as they have not just shouted.
     pub fn taunt(&mut self, user_id: &str, taunt: Taunt) -> Result<(), RoomError> {
@@ -1827,6 +3167,8 @@ impl Room {
     /// The sandbox: the host and a few bots on the chosen board, for as many
     /// rounds as they like, with no bouts.
     pub fn start_sandbox(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if self.hosted { return Err(RoomError::Hosted); }
+        self.refuse_when_pinned()?;
         self.check_start_sandbox(user_id)?;
         self.finale_preview=false;
         self.opening_minigame=false;
@@ -1856,6 +3198,7 @@ impl Room {
     }
 
     pub fn check_start_sandbox(&self, user_id: &str) -> Result<(), RoomError> {
+        if self.hosted { return Err(RoomError::Hosted); }
         if !self.dev_tools && !self.native_mode {
             return Err(RoomError::NoDevTools);
         }
@@ -1873,7 +3216,6 @@ impl Room {
         crate::roster::validate_sandbox_costume(&costume, wardrobe).map_err(RoomError::InvalidCostume)?;
         let mut costume = costume;
         costume.jersey = wardrobe.and_then(|w| w.jersey.clone()).filter(|_| costume.shirt.as_deref() == Some(crate::roster::PUCKLAB_JERSEY));
-        (costume.pet.name, costume.pet.stage) = (None, None);
         let member = self.members.iter().find(|member| member.user_id == user_id).ok_or(RoomError::WrongPhase)?;
         let original = (user_id.to_string(), member.character.clone(), member.costume.clone());
         self.apply_costume(user_id, costume);
@@ -1885,6 +3227,7 @@ impl Room {
     /// Free-roam Cops & Robbers for the host: no night clock, no winner,
     /// and the city tools in `dev`. Gated like the board sandbox.
     pub fn start_city_sandbox(&mut self, user_id: &str, police: bool) -> Result<(), RoomError> {
+        if self.hosted { return Err(RoomError::Hosted); }
         self.check_start_sandbox(user_id)?;
         self.choose_city(user_id, 0, 3, police)?;
         while self.members.len() < 4 && self.add_bot(user_id).is_ok() {}
@@ -1935,9 +3278,18 @@ impl Room {
             jump: false,
             crouch: false,
             arena_target: None,
+            aim_reach: 0.0,
             fire: false,
             presses: VecDeque::new(),
             ready: false,
+            watching: false,
+            crownfall: "out",
+            unlocked: None,
+            unlocked_skins: None,
+            tickets: None,
+            team_lock: None,
+            origin_lobby_id: None,
+            rank_label: None,
             away_since: None,
             in_round: true,
         });
@@ -1966,6 +3318,9 @@ impl Room {
                 true
             }
             CityTool::Traffic { level } => {
+                if let Some(life) = self.city.as_mut().and_then(|c| c.life.as_mut()) {
+                    life.set_traffic_level(level);
+                }
                 self.board.as_mut().ok_or(RoomError::WrongPhase)?.set_traffic_level(level);
                 true
             }
@@ -2232,7 +3587,9 @@ impl Room {
             .map(|(index, m)| Contestant {
                 seat: m.seat,
                 is_bot: m.is_bot,
-                skill: if m.is_bot { self.bot_skill } else { 1.0 },
+                skill: if !m.is_bot { 1.0 } else if self.crownfall() {
+                    crate::pet_arena::lobby_skill(self.bot_skill)
+                } else { self.bot_skill },
                 // The board picks the sides for a team bout; without one, fall
                 // back to alternating, which is what the bouts used to do.
                 team: self
@@ -2246,7 +3603,7 @@ impl Room {
                 body_width: m.costume.as_ref().and_then(|costume| costume.body_width)
                     .filter(|width| width.is_finite() && (0.7..=1.4).contains(width))
                     .unwrap_or(1.0),
-                pet: crate::pets::species_for(&m.user_id, m.costume.as_ref().and_then(|costume| costume.pet.id.as_deref())),
+                pet: 4,
             })
             .collect()
     }
@@ -2266,9 +3623,702 @@ impl Room {
         }
         if let Some(board) = self.board.as_mut() {
             self.teams = board.team_split(&seats);
+        } else if self.crownfall() {
+            // Friends against bots: people share a side until it is full,
+            // and anyone can trade seats with a bot during the draft.
+            let side = crate::pet_arena::side_size(&self.minigame);
+            let mut sizes = [0usize; 2];
+            let mut people: Vec<&Member> = self.members.iter().filter(|m| m.in_round).collect();
+            people.sort_by_key(|m| (m.is_bot, m.seat));
+            // Split the lobby: people are dealt to the two sides at random,
+            // evenly; bots fill what is left.
+            let split = self.crownfall_splits();
+            let mut deal = people.iter().filter(|m| !m.is_bot).map(|m| m.seat).collect::<Vec<_>>();
+            if split { rand::seq::SliceRandom::shuffle(&mut deal[..], &mut self.rng); }
+            for member in people {
+                let dealt = deal.iter().position(|seat| *seat == member.seat);
+                let want = match dealt {
+                    Some(place) if split => place % 2,
+                    _ => usize::from(member.is_bot),
+                };
+                let team = if sizes[want] < side { want } else { 1 - want };
+                sizes[team] += 1;
+                self.teams.push((member.seat, team as u8));
+            }
+        } else {
+            let mut shuffled = seats;
+            rand::seq::SliceRandom::shuffle(&mut shuffled[..], &mut self.rng);
+            for (index, seat) in shuffled.into_iter().enumerate() {
+                self.teams.push((seat, (index % 2) as u8));
+            }
+        }
+    }
+    fn crownfall_splits(&self) -> bool {
+        let side = crate::pet_arena::side_size(&self.minigame);
+        let people = self.members.iter().filter(|m| !m.is_bot).count();
+        self.crownfall_split.unwrap_or(people > side)
+    }
+    /// The playable lesson: a Rush for one person against Easy bots, with
+    /// the steps in the snapshot's `lesson`.
+    pub fn start_crownfall_lesson(&mut self, user_id: &str) -> Result<(), RoomError> {
+        self.choose_game(user_id, crate::pet_arena::SHORT_KEY)?;
+        self.crownfall_lesson = true;
+        let started = self.start(user_id);
+        if started.is_err() { self.crownfall_lesson = false; }
+        started
+    }
+    pub fn set_cross_lobby(&mut self, cross_lobby: bool, ranked: bool) {
+        self.cross_lobby = cross_lobby;
+        self.ranked = ranked;
+        if cross_lobby {
+            self.crownfall_split = Some(true);
+        }
+        if let Some(arena) = self.arena() {
+            arena.set_cross_lobby(cross_lobby);
+            arena.set_ranked(ranked);
+        }
+        self.dirty = true;
+    }
+
+    pub fn set_member_team_lock(&mut self, user_id: &str, team: Option<u8>, origin_lobby: Option<String>) {
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            member.team_lock = team.map(|t| t.min(1));
+            member.origin_lobby_id = origin_lobby;
+            self.dirty = true;
         }
     }
 
+    pub fn set_member_rank(&mut self, user_id: &str, label: Option<String>) {
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            if member.rank_label != label {
+                member.rank_label = label;
+                self.dirty = true;
+            }
+        }
+    }
+
+    pub fn set_member_lifetime_props(&mut self, user_id: &str, lifetime_total: u64) {
+        self.props_lifetime.insert(user_id.to_string(), lifetime_total);
+    }
+
+    fn reset_props_for_new_match(&mut self) {
+        self.props_seq = self.props_seq.saturating_add(1);
+        self.props_match_id = if self.props_seq <= 1 {
+            self.match_id.clone()
+        } else {
+            format!("{}:{}", self.match_id, self.props_seq)
+        };
+        self.props_given.clear();
+        self.props_counts.clear();
+    }
+
+    pub fn seat_props_counts(&self) -> Vec<crate::ranked::SeatProps> {
+        let mut humans: Vec<&Member> = self.members.iter().filter(|m| !m.is_bot).collect();
+        humans.sort_by_key(|m| m.seat);
+        humans
+            .into_iter()
+            .map(|m| {
+                let (gg, clutch, team_player) =
+                    self.props_counts.get(&m.seat).copied().unwrap_or((0, 0, 0));
+                let lifetime_total = self.props_lifetime.get(&m.user_id).copied().unwrap_or(0);
+                crate::ranked::SeatProps {
+                    seat: m.seat,
+                    gg,
+                    clutch,
+                    team_player,
+                    total: gg + clutch + team_player,
+                    lifetime_total,
+                }
+            })
+            .collect()
+    }
+
+    /// Commends `target_seat` once per `(giver_seat, target_seat)` per match.
+    pub fn give_props(
+        &mut self,
+        giver_user_id: &str,
+        target_seat: u8,
+        kind: &str,
+    ) -> Result<GivePropsResult, RoomError> {
+        let parsed_kind = crate::ranked::PropsKind::parse(kind)
+            .ok_or(RoomError::InvalidProps("Unknown commendation kind."))?;
+        let giver = self
+            .members
+            .iter()
+            .find(|m| m.user_id == giver_user_id && !m.is_bot)
+            .ok_or(RoomError::NotInMatch)?;
+        let giver_seat = giver.seat;
+        let giver_uid = giver.user_id.clone();
+
+        let target = self
+            .members
+            .iter()
+            .find(|m| m.seat == target_seat)
+            .ok_or(RoomError::InvalidProps("No player at that seat."))?;
+        if target.is_bot {
+            return Err(RoomError::InvalidProps("Cannot give props to a bot."));
+        }
+        if target.seat == giver_seat || target.user_id == giver_uid {
+            return Err(RoomError::InvalidProps("Cannot give props to yourself."));
+        }
+        let recipient_uid = target.user_id.clone();
+
+        if !self.props_given.insert((giver_seat, target_seat)) {
+            return Err(RoomError::InvalidProps(
+                "You already gave props to that player this match.",
+            ));
+        }
+
+        let entry = self.props_counts.entry(target_seat).or_insert((0, 0, 0));
+        match parsed_kind {
+            crate::ranked::PropsKind::Gg => entry.0 += 1,
+            crate::ranked::PropsKind::Clutch => entry.1 += 1,
+            crate::ranked::PropsKind::TeamPlayer => entry.2 += 1,
+        }
+        *self.props_lifetime.entry(recipient_uid.clone()).or_insert(0) += 1;
+
+        Ok(GivePropsResult {
+            match_id: self.props_match_id.clone(),
+            giver_user_id: giver_uid,
+            recipient_user_id: recipient_uid,
+            giver_seat,
+            target_seat,
+            kind: parsed_kind,
+            counts: self.seat_props_counts(),
+        })
+    }
+
+    /// Returns `(bout_number, format_key, winner_team, [(user_id, team)])` when a ranked
+    /// Crownfall match finishes.
+    pub fn ranked_bout_outcome(&self) -> Option<(u32, &'static str, u8, Vec<(String, u8)>)> {
+        if !self.ranked || !self.crownfall() {
+            return None;
+        }
+        let Phase::Results { placements, .. } = &self.phase else {
+            return None;
+        };
+        let bout = self.last_bout.as_ref()?;
+        if bout.number != self.bouts || !crate::pet_arena::is_crownfall(bout.key) {
+            return None;
+        }
+        let mut seat_teams: std::collections::HashMap<u8, u8> = std::collections::HashMap::new();
+        if let Some(snap) = self.snapshot() {
+            if let Some(players) = snap.get("players").and_then(|v| v.as_array()) {
+                for p in players {
+                    if let (Some(seat), Some(team)) = (
+                        p.get("seat").and_then(|v| v.as_u64()).map(|s| s as u8),
+                        p.get("team").and_then(|v| v.as_u64()).map(|t| t as u8),
+                    ) {
+                        seat_teams.insert(seat, team);
+                    }
+                }
+            }
+        }
+        let team_of_member = |m: &Member| -> Option<u8> {
+            m.team_lock.or_else(|| seat_teams.get(&m.seat).copied())
+        };
+        let first_group = placements.first()?;
+        let mut winning_teams: Vec<u8> = first_group
+            .iter()
+            .filter_map(|seat| {
+                seat_teams.get(seat).copied().or_else(|| {
+                    self.members
+                        .iter()
+                        .find(|m| m.seat == *seat)
+                        .and_then(|m| m.team_lock)
+                })
+            })
+            .collect();
+        winning_teams.sort_unstable();
+        winning_teams.dedup();
+        if winning_teams.len() != 1 {
+            return None;
+        }
+        let winner_team = winning_teams[0];
+        let participants: Vec<(String, u8)> = bout
+            .players
+            .iter()
+            .filter_map(|(user_id, _)| {
+                let m = self
+                    .members
+                    .iter()
+                    .find(|m| &m.user_id == user_id && !m.is_bot)?;
+                let team = team_of_member(m)?;
+                Some((user_id.clone(), team))
+            })
+            .collect();
+        if participants.is_empty() {
+            return None;
+        }
+        Some((bout.number, bout.key, winner_team, participants))
+    }
+
+    pub fn is_cross_lobby(&self) -> bool {
+        self.cross_lobby
+    }
+
+    pub fn origin_lobby_of(&self, user_id: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|m| m.user_id == user_id)
+            .and_then(|m| m.origin_lobby_id.as_deref())
+    }
+
+    /// Starts a cross-lobby Snowdrift match in `format` (`split = true`, `cross_lobby = true`),
+    /// auto-seating all connected human members onto their locked team (`0` or `1`), and
+    /// immediately entering `LastCall`.
+    pub fn start_cross_lobby_crownfall(&mut self, format: &str) -> Result<(), RoomError> {
+        if !crate::pet_arena::is_crownfall(format) {
+            return Err(RoomError::UnknownMinigame);
+        }
+        let found = bout::find(format).ok_or(RoomError::UnknownMinigame)?;
+        self.minigame = found.key;
+        self.party_mode = false;
+        self.city_mode = false;
+        self.board = None;
+        self.table = None;
+        self.hosted = true;
+        self.cross_lobby = true;
+        self.crownfall_split = Some(true);
+        self.crownfall_lesson = false;
+        self.fresh_crownfall_room();
+        let ranked = self.ranked;
+        if let Some(arena) = self.arena() {
+            arena.set_cross_lobby(true);
+            arena.set_ranked(ranked);
+        }
+        let users: Vec<String> = self
+            .members
+            .iter()
+            .filter(|m| !m.is_bot && m.connected)
+            .map(|m| m.user_id.clone())
+            .collect();
+        for user_id in users {
+            let _ = self.crownfall_join(&user_id, &[], None);
+        }
+        if let Some(arena) = self.arena() {
+            arena.start_last_call();
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// The host's Crownfall setup card.
+    pub fn crownfall_setup(&mut self, user_id: &str, split: Option<bool>) -> Result<(), RoomError> {
+        self.crownfall_setup_sized(user_id, split, None)
+    }
+    /// The host's Crownfall setup card with optional Showdown team size (`1..=5`).
+    pub fn crownfall_setup_sized(
+        &mut self,
+        user_id: &str,
+        split: Option<bool>,
+        side: Option<u8>,
+    ) -> Result<(), RoomError> {
+        if self.cross_lobby { return Err(RoomError::Hosted); }
+        if !self.is_host(user_id) { return Err(RoomError::NotHost); }
+        let new_side = side.map(|s| s.clamp(1, 5));
+        if self.phase != Phase::Lobby {
+            if let Some(target_side) = new_side {
+                if self.minigame != crate::pet_arena::SHORT_KEY {
+                    return Err(RoomError::WrongPhase);
+                }
+                let open = self.crownfall_seating().ok().and_then(|arena| arena.room_stage())
+                    == Some(crate::pet_arena::RoomStage::Open);
+                if !open { return Err(RoomError::WrongPhase); }
+                if self.members.iter().filter(|m| !m.is_bot).count() > usize::from(target_side) * 2 {
+                    return Err(RoomError::TooManyPlayers);
+                }
+                if target_side != self.crownfall_side {
+                    let playing = self.crownfall_joined.iter()
+                        .filter(|user| self.members.iter().any(|m| &m.user_id == *user && m.in_round))
+                        .cloned().collect::<Vec<_>>();
+                    let watching = self.members.iter().filter(|m| m.watching).map(|m| m.user_id.clone())
+                        .collect::<Vec<_>>();
+                    self.crownfall_side = target_side;
+                    if let Some(split) = split { self.crownfall_split = Some(split); }
+                    self.fresh_crownfall_room();
+                    for user in &playing {
+                        if self.crownfall_join(user, &[], None).is_err() {
+                            if let Some(member) = self.members.iter_mut().find(|m| &m.user_id == user) {
+                                member.watching = true;
+                            }
+                        }
+                    }
+                    for member in &mut self.members {
+                        if watching.contains(&member.user_id) { member.watching = true; }
+                    }
+                    self.dirty = true;
+                    return Ok(());
+                }
+            }
+            // In the open room the host may still change who plays whom.
+            let Some(split) = split else {
+                if new_side.is_some() { return Ok(()); }
+                return Err(RoomError::WrongPhase);
+            };
+            self.crownfall_seating().map_err(|_| RoomError::WrongPhase)?
+                .set_split(split).map_err(RoomError::Seat)?;
+            self.crownfall_split = Some(split);
+            self.dirty = true;
+            return Ok(());
+        }
+        if let Some(target_side) = new_side { self.crownfall_side = target_side; }
+        if split.is_some() { self.crownfall_split = split; }
+        self.dirty = true;
+        Ok(())
+    }
+    /// The host's Clash, Rush or Duel. In the lobby it is the bout the lobby
+    /// plays; in the open room the room starts again in the new format, with
+    /// everyone who had joined sitting down again and watchers still watching.
+    pub fn crownfall_format(&mut self, user_id: &str, key: &str) -> Result<(), RoomError> {
+        if self.cross_lobby { return Err(RoomError::Hosted); }
+        if !crate::pet_arena::is_crownfall(key) { return Err(RoomError::UnknownMinigame); }
+        if self.phase == Phase::Lobby { return self.choose_game(user_id, key); }
+        if self.hosted { return if key == self.minigame { Ok(()) } else { Err(RoomError::Hosted) }; }
+        self.refuse_when_pinned()?;
+        if self.native_mode && !NATIVE_BOUTS.contains(&key) { return Err(RoomError::NativeUnsupported); }
+        if !self.is_host(user_id) { return Err(RoomError::NotHost); }
+        let open = self.crownfall_seating().ok().and_then(|arena| arena.room_stage())
+            == Some(crate::pet_arena::RoomStage::Open);
+        if !open { return Err(RoomError::WrongPhase); }
+        if key == self.minigame { return Ok(()); }
+        let found = bout::find(key).ok_or(RoomError::UnknownMinigame)?;
+        if self.members.iter().filter(|m| !m.is_bot).count() > found.max_players {
+            return Err(RoomError::TooManyPlayers);
+        }
+        let playing = self.crownfall_joined.iter()
+            .filter(|user| self.members.iter().any(|m| &m.user_id == *user && m.in_round))
+            .cloned().collect::<Vec<_>>();
+        let watching = self.members.iter().filter(|m| m.watching).map(|m| m.user_id.clone())
+            .collect::<Vec<_>>();
+        self.minigame = found.key;
+        self.fresh_crownfall_room();
+        for user in &playing {
+            if self.crownfall_join(user, &[], None).is_err() {
+                if let Some(member) = self.members.iter_mut().find(|m| &m.user_id == user) {
+                    member.watching = true;
+                }
+            }
+        }
+        for member in &mut self.members {
+            if watching.contains(&member.user_id) { member.watching = true; }
+        }
+        Ok(())
+    }
+    fn crownfall(&self) -> bool {
+        crate::pet_arena::is_crownfall(&self.minigame)
+    }
+    /// A Crownfall room or match of its own, not a bout of a Tawkathon.
+    fn crownfall_open(&self) -> bool {
+        self.crownfall() && self.board.is_none()
+            && matches!(self.phase, Phase::Countdown { .. } | Phase::Playing | Phase::Results { .. })
+    }
+    fn arena(&mut self) -> Option<&mut crate::pet_arena::PetArena> {
+        self.game.as_mut()?.as_any_mut()?.downcast_mut()
+    }
+    pub fn in_crownfall_draft(&mut self) -> bool {
+        self.crownfall_open()
+            && self.phase == Phase::Playing
+            && self.arena().is_some_and(|arena| arena.is_drafting())
+    }
+    /// The Crownfall room while people can still sit down or get up.
+    fn crownfall_seating(&mut self) -> Result<&mut crate::pet_arena::PetArena, RoomError> {
+        if !self.crownfall_open() || self.phase != Phase::Playing {
+            return Err(RoomError::NotInMatch);
+        }
+        self.arena().filter(|arena| arena.room_stage().is_some()).ok_or(RoomError::NotInMatch)
+    }
+    fn crownfall_state(&self, member: &Member) -> &'static str {
+        if member.is_bot || !self.crownfall_open() { "out" }
+        else if member.in_round { "playing" }
+        else if member.watching { "watching" }
+        else { "out" }
+    }
+    fn crownfall_starter(&self) -> Option<String> {
+        if !self.crownfall_open() { return None; }
+        let here = |user: &String| self.members.iter()
+            .any(|m| &m.user_id == user && m.connected && !m.is_bot);
+        self.host_id.clone().filter(here)
+            .or_else(|| self.crownfall_joined.iter().find(|user| here(user)
+                && self.members.iter().any(|m| &m.user_id == *user && m.in_round)).cloned())
+            .or_else(|| self.members.iter().find(|m| m.connected && !m.is_bot)
+                .map(|m| m.user_id.clone()))
+    }
+    /// Solo practice: the match begins once the player has locked in, with
+    /// no Start to press.
+    pub fn crownfall_start_when_ready(&mut self, on: bool) {
+        self.crownfall_start_when_ready = on;
+        if let Some(arena) = self.arena() { arena.start_when_ready(on); }
+    }
+    /// Starting Crownfall opens its match room: every seat a bot of the
+    /// arena's own, only the host seated, nothing timed until Start.
+    fn open_crownfall_room(&mut self, user_id: &str) -> Result<(), RoomError> {
+        self.fresh_crownfall_room();
+        self.crownfall_join(user_id, &[], None)
+    }
+    fn fresh_crownfall_room(&mut self) {
+        self.members.retain(|m| !m.is_bot);
+        for member in &mut self.members {
+            member.in_round = false;
+            member.watching = false;
+            member.presses.clear();
+        }
+        self.crownfall_ended_by = None;
+        self.crownfall_joined.clear();
+        self.teams.clear();
+        self.reset_props_for_new_match();
+        let mut arena = crate::pet_arena::PetArena::new_format_room_sized(
+            self.minigame,
+            self.crownfall_splits(),
+            crate::pet_arena::lobby_skill(self.bot_skill),
+            self.rng.random(),
+            usize::from(self.crownfall_side),
+        );
+        arena.start_when_ready(self.crownfall_start_when_ready);
+        arena.set_ranked(self.ranked);
+        let game: Box<dyn Bout> = Box::new(arena);
+        self.game = Some(game);
+        self.phase_ticks = 0;
+        self.phase = Phase::Playing;
+        self.dirty = true;
+    }
+    /// Sits a member down in the Crownfall room: in the seat the room
+    /// suggests from the positions they like, most played first, or in the
+    /// bot seat they name (team * 4 + slot). In a running match they wait
+    /// for the bot to be somewhere safe.
+    pub fn crownfall_join(&mut self, user_id: &str, prefer: &[u8], seat: Option<u8>)
+        -> Result<(), RoomError> {
+        let (who, team_lock) = self.contestants(true).into_iter().zip(&self.members)
+            .find(|(_, m)| m.user_id == user_id && !m.is_bot && m.connected)
+            .map(|(contestant, m)| (Contestant { is_bot: false, ..contestant }, m.team_lock))
+            .ok_or(RoomError::NotInMatch)?;
+        self.crownfall_seating()?.join_seat_locked(&who, prefer, seat, team_lock).map_err(RoomError::Seat)?;
+        self.sync_arena_unlocks();
+        if let Some(member) = self.members.iter_mut().find(|m| m.user_id == user_id) {
+            member.in_round = true;
+            member.watching = false;
+            member.input_tick = 0;
+            member.stick = Stick::default();
+            member.fire = false;
+            member.presses.clear();
+        }
+        if !self.crownfall_joined.iter().any(|user| user == user_id) {
+            self.crownfall_joined.push(user_id.to_string());
+        }
+        self.dirty = true;
+        Ok(())
+    }
+    /// Watch the match the room has open without a seat in it.
+    pub fn crownfall_watch(&mut self, user_id: &str) -> Result<(), RoomError> {
+        self.crownfall_seating()?;
+        if self.members.iter().any(|m| m.user_id == user_id && m.in_round) {
+            self.crownfall_leave(user_id)?;
+            if self.phase != Phase::Playing { return Ok(()); }
+        }
+        let member = self.members.iter_mut().find(|m| m.user_id == user_id && !m.is_bot)
+            .ok_or(RoomError::NotInMatch)?;
+        member.watching = true;
+        self.dirty = true;
+        Ok(())
+    }
+    /// Opens a fresh Crownfall room for `self.minigame`, marks `user_id` as
+    /// watching, and advances past open/draft into an all-bot match ready to watch.
+    pub fn start_crownfall_watch(&mut self, user_id: &str) -> Result<(), RoomError> {
+        self.settle_pin();
+        if !self.is_host(user_id) { return Err(RoomError::NotHost); }
+        if self.phase != Phase::Lobby { return Err(RoomError::WrongPhase); }
+        if !self.crownfall() { return Err(RoomError::UnknownMinigame); }
+        self.crownfall_lesson = false;
+        self.fresh_crownfall_room();
+        let member = self.members.iter_mut()
+            .find(|m| m.user_id == user_id && !m.is_bot)
+            .ok_or(RoomError::NotInMatch)?;
+        member.watching = true;
+        self.crownfall_seating()?.begin_or_watch(true).map_err(RoomError::Seat)?;
+        for _ in 0..(TICK_HZ * 5) {
+            if self.arena().and_then(|arena| arena.room_stage())
+                == Some(crate::pet_arena::RoomStage::Match) {
+                break;
+            }
+            self.step();
+        }
+        self.dirty = true;
+        Ok(())
+    }
+    /// The host's Start, or with the host away the longest-seated person's:
+    /// Last call for anyone not locked in, or the three seconds before the gates.
+    pub fn crownfall_begin(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if self.crownfall_starter().as_deref() != Some(user_id) { return Err(RoomError::NotHost); }
+        let has_watchers = self.members.iter().any(|m| !m.is_bot && m.connected && m.watching);
+        self.crownfall_seating()?.begin_or_watch(has_watchers).map_err(RoomError::Seat)?;
+        self.dirty = true;
+        Ok(())
+    }
+    /// A person stops playing for good, or stops watching: a bot keeps
+    /// their champion as it stands and the seat is anyone's to take by
+    /// joining. They stay in the lobby.
+    pub fn crownfall_leave(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if !self.crownfall_open() || matches!(self.phase, Phase::Results { .. }) {
+            return Err(RoomError::NotInMatch);
+        }
+        let member = self.members.iter_mut()
+            .find(|m| m.user_id == user_id && !m.is_bot && (m.in_round || m.watching))
+            .ok_or(RoomError::NotInMatch)?;
+        let playing = std::mem::take(&mut member.in_round);
+        member.watching = false;
+        member.stick = Stick::default();
+        member.fire = false;
+        member.arena_target = None;
+        member.presses.clear();
+        let seat = member.seat;
+        self.crownfall_joined.retain(|user| user != user_id);
+        self.dirty = true;
+        if playing {
+            if let Some(arena) = self.arena() { arena.leave_seat(seat); }
+        }
+        self.close_crownfall_if_empty();
+        Ok(())
+    }
+    /// A match nobody is playing or watching any more ends for the room. The open room
+    /// stays: people can still sit down.
+    fn close_crownfall_if_empty(&mut self) {
+        if self.members.iter().any(|m| !m.is_bot && (m.in_round || (m.connected && m.watching))) {
+            return;
+        }
+        let stage = self.arena().map(|arena| arena.room_stage());
+        if !matches!(stage, Some(Some(crate::pet_arena::RoomStage::Open | crate::pet_arena::RoomStage::Call))) {
+            self.close_crownfall();
+        }
+    }
+    /// The host ends the Crownfall room or match for everyone, with no
+    /// result: every member is back in the lobby.
+    pub fn crownfall_end(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if self.cross_lobby { return Err(RoomError::Hosted); }
+        if !self.is_host(user_id) { return Err(RoomError::NotHost); }
+        if !self.crownfall_open() { return Err(RoomError::NotInMatch); }
+        self.crownfall_ended_by = self.members.iter().find(|m| m.user_id == user_id)
+            .map(|m| m.name.clone());
+        self.close_crownfall();
+        Ok(())
+    }
+    fn close_crownfall(&mut self) {
+        self.game = None;
+        self.teams.clear();
+        self.members.retain(|m| !m.is_bot);
+        for member in &mut self.members {
+            member.in_round = false;
+            member.watching = false;
+            member.presses.clear();
+        }
+        self.crownfall_joined.clear();
+        self.phase = Phase::Lobby;
+        self.rebuild_preview();
+        self.dirty = true;
+    }
+
+    /// True once gameplay has actually started (not lobby, practice warm-up,
+    /// countdown, vote, or post-game results).
+    pub fn game_started(&self) -> bool {
+        match &self.phase {
+            Phase::Lobby
+            | Phase::Practice { .. }
+            | Phase::Countdown { .. }
+            | Phase::Vote { .. }
+            | Phase::Results { .. }
+            | Phase::GameOver { .. } => false,
+            Phase::Playing | Phase::CityHeist => {
+                if let Some(snap) = self.snapshot() {
+                    if snap["draft"] == true
+                        || snap["summary"].is_object()
+                        || snap["ended"] == true
+                        || snap["winner"].is_string()
+                        || snap["started"] == false
+                    {
+                        return false;
+                    }
+                }
+                true
+            }
+            Phase::Board | Phase::MapFinale | Phase::Table => true,
+        }
+    }
+
+    /// True if at least one connected human player other than `excluding` is still alive in the active game.
+    pub fn any_other_human_alive(&self, excluding: Option<&str>) -> bool {
+        let humans: Vec<u8> = self
+            .members
+            .iter()
+            .filter(|m| {
+                !m.is_bot
+                    && m.connected
+                    && excluding != Some(m.user_id.as_str())
+                    && (m.in_round || matches!(self.phase, Phase::CityHeist))
+            })
+            .map(|m| m.seat)
+            .collect();
+        if humans.is_empty() {
+            return false;
+        }
+        let Some(snap) = self.snapshot() else {
+            return true;
+        };
+        let list = ["players", "actors", "fighters", "racers", "crew", "runners"]
+            .iter()
+            .find_map(|key| snap[*key].as_array());
+        let Some(list) = list else {
+            return true;
+        };
+        humans.iter().any(|&seat| {
+            let Some(entry) = list.iter().find(|p| p["seat"].as_u64() == Some(u64::from(seat)))
+            else {
+                return false;
+            };
+            !player_entry_eliminated(entry)
+        })
+    }
+
+    /// True if at least one connected human player is still alive in the active game.
+    pub fn any_human_alive(&self) -> bool {
+        self.any_other_human_alive(None)
+    }
+
+    /// Return the room to the lobby / game picker when the game hasn't started yet
+    /// or when no other human players are still alive.
+    pub fn return_to_lobby(&mut self, user_id: &str) -> Result<(), RoomError> {
+        if self.cross_lobby {
+            return Err(RoomError::Hosted);
+        }
+        if !self.members.iter().any(|m| m.user_id == user_id) {
+            return Err(RoomError::NotInMatch);
+        }
+        if self.phase == Phase::Lobby {
+            return Ok(());
+        }
+        if self.game_started() && self.any_other_human_alive(Some(user_id)) {
+            return Err(RoomError::WrongPhase);
+        }
+        self.city = None;
+        self.city_mode = false;
+        self.board = None;
+        self.game = None;
+        self.table = None;
+        self.table_order.clear();
+        self.teams.clear();
+        self.crownfall_joined.clear();
+        self.finale_preview = false;
+        self.crawler_preview = false;
+        self.opening_minigame = false;
+        for member in &mut self.members {
+            member.in_round = false;
+            member.ready = false;
+            member.watching = false;
+            member.presses.clear();
+        }
+        self.phase = Phase::Lobby;
+        self.rebuild_preview();
+        self.dirty = true;
+        Ok(())
+    }
     /// In the lobby the arena shows everyone on their starting spots.
     fn rebuild_preview(&mut self) {
         if self.table_spec().is_some() {
@@ -2279,38 +4329,98 @@ impl Room {
             let contestants = self.contestants(true);
             self.game = bout::create(self.minigame, &contestants, self.rng.random());
             if let Some(game) = self.game.as_mut() { game.rotate_lead(&self.leads); }
+            self.sync_arena_unlocks();
         }
     }
 
     fn rebuild_game(&mut self) {
+        self.reset_props_for_new_match();
         self.pick_teams();
         let contestants = self.contestants(false);
         self.game = bout::create(self.minigame, &contestants, self.rng.random());
+        if self.crownfall() {
+            let lesson = std::mem::take(&mut self.crownfall_lesson);
+            let options = serde_json::json!({"lesson":lesson,
+                "bot_skill":crate::pet_arena::lobby_skill(self.bot_skill)});
+            if let Some(game) = self.game.as_mut() { game.configure(&options); }
+        } else if self.party_mode {
+            // Multi-round Tawkathon board parties run brisk ~75 s bouts while standalone keeps 3-4 m.
+            let options = serde_json::json!({"seconds": 75.0});
+            if let Some(game) = self.game.as_mut() { game.configure(&options); }
+        }
         if let Some(game) = self.game.as_mut() { game.rotate_lead(&self.leads); }
+        self.sync_arena_unlocks();
         for member in &mut self.members {
             member.presses.clear();
         }
     }
 
+    /// Opens the ballot at once, for scripted reviews.
+    #[cfg(any(test, feature = "qa"))]
+    pub fn qa_open_vote(&mut self) {
+        self.open_vote();
+    }
+
+    /// Puts `user_id` in a portal duel against the first enemy, for scripted
+    /// reviews.
+    /// `game` names one of the portal minigames by its place in the list.
+    #[cfg(any(test, feature = "qa"))]
+    pub fn qa_portal_duel(&mut self, user_id: &str, game: Option<usize>) -> bool {
+        let Some(seat) = self.seat_of(user_id) else { return false };
+        self.arena().is_some_and(|arena| {
+            if let Some(game) = game.filter(|game| *game < crate::pet_arena::PORTAL_GAMES.len()) {
+                arena.qa_portal_games(std::slice::from_ref(&crate::pet_arena::PORTAL_GAMES[game]));
+            }
+            arena.qa_portal_duel(seat)
+        })
+    }
+
     /// The ballot holds a few random bouts that fit the round, leaving out the
-    /// one just played when there are enough others.
+    /// one just played when there are enough others. Guarantees team games can
+    /// trigger alongside free-for-alls, and keeps long MOBA arenas off party/city ballots.
     fn open_vote(&mut self) {
         let players = self.members.iter().filter(|m| m.in_round).count();
         let mut pool: Vec<&'static str> = BOUTS
             .iter()
-            .filter(|spec| spec.fits(players) && (!self.native_mode || NATIVE_BOUTS.contains(&spec.key)))
+            .filter(|spec| {
+                spec.fits(players)
+                    && !crate::pet_arena::is_crownfall(spec.key)
+                    && if self.native_mode {
+                        NATIVE_BOUTS.contains(&spec.key)
+                    } else {
+                        crate::classic::BOUTS.contains(&spec.key)
+                    }
+            })
             .map(|spec| spec.key)
             .collect();
         if pool.len() > VOTE_OPTIONS {
             pool.retain(|key| *key != self.minigame);
         }
         let mut options = Vec::new();
+        // Ensure at least one team minigame is offered on every intermission/round ballot
+        // whenever a fitting team game exists, so team games can always trigger!
+        let team_indices: Vec<usize> = pool
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| {
+                BOUTS
+                    .iter()
+                    .find(|s| s.key == **key)
+                    .is_some_and(|s| s.format == bout::Format::Teams)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if !team_indices.is_empty() && VOTE_OPTIONS > 0 {
+            let pick = team_indices[self.rng.random_range(0..team_indices.len())];
+            options.push(pool.swap_remove(pick));
+        }
         while options.len() < VOTE_OPTIONS && !pool.is_empty() {
             options.push(pool.swap_remove(self.rng.random_range(0..pool.len())));
         }
         if options.is_empty() {
             options.push(self.minigame);
         }
+        rand::seq::SliceRandom::shuffle(&mut options[..], &mut self.rng);
         self.phase_ticks = VOTE_TICKS;
         self.phase = Phase::Vote {
             seconds: VOTE_TICKS as f32 / TICK_HZ as f32,
@@ -2425,6 +4535,7 @@ impl Room {
 
     /// Advance one tick. Returns the minigame events from this tick.
     pub fn step(&mut self) -> Vec<Value> {
+        self.settle_pin();
         self.tick += 1;
         let mut events = Vec::new();
         self.pick_host();
@@ -2563,22 +4674,16 @@ impl Room {
                 }
             }
             Phase::Playing => {
+                let crownfall = self.crownfall();
                 if let Some(game) = self.game.as_mut() {
                     let mut inputs: Vec<(u8, Input)> = Vec::new();
                     for member in self.members.iter_mut().filter(|m| m.in_round) {
                         let input = if member.is_bot || self.city.as_ref().is_some_and(|city|city.automated(member.seat)) {
                             game.bot_input(member.seat, TICK_DT)
                         } else if member.connected {
-                            Input {
-                                stick: member.stick,
-                                yaw: member.yaw,
-                                pitch: member.pitch,
-                                fire: member.fire,
-                                jump: member.jump,
-                                crouch: member.crouch,
-                                press: member.presses.pop_front(),
-                                arena_target: member.arena_target,
-                            }
+                            human_bout_input(member, self.tick)
+                        } else if crownfall {
+                            game.absent_input(member.seat, TICK_DT)
                         } else {
                             Input::default()
                         };
@@ -2586,6 +4691,18 @@ impl Room {
                         inputs.push((member.seat, input));
                     }
                     game.step(&inputs, TICK_DT, &mut events);
+                    if crownfall {
+                        // A seat held for someone away in the open room went back to a bot.
+                        for event in events.iter().filter(|event| event["kind"] == "crownfall_player_left"
+                            && event["why"] == "away") {
+                            for member in self.members.iter_mut()
+                                .filter(|m| event["seat"].as_u64() == Some(u64::from(m.seat))) {
+                                member.in_round = false;
+                                self.crownfall_joined.retain(|user| *user != member.user_id);
+                                self.dirty = true;
+                            }
+                        }
+                    }
                     let placements = game.placements();
                     if let Some(placements) = placements.map(|placements| self.share_places(placements)) {
                         if let Some(winners) = placements.first() {
@@ -2612,9 +4729,14 @@ impl Room {
                             self.rated.clear();
         self.noted.clear();
                         }
-                        self.phase_ticks = RESULTS_TICKS;
+                        let ticks = if self.board.is_none() && !self.crownfall() {
+                            STANDALONE_RESULTS_TICKS
+                        } else {
+                            RESULTS_TICKS
+                        };
+                        self.phase_ticks = ticks;
                         self.phase = Phase::Results {
-                            seconds: RESULTS_TICKS as f32 / TICK_HZ as f32,
+                            seconds: ticks as f32 / TICK_HZ as f32,
                             placements,
                         };
                         self.dirty = true;
@@ -2664,7 +4786,9 @@ impl Room {
                     }
                     for member in self.members.iter_mut() {
                         member.in_round = false;
+                        member.watching = false;
                     }
+                    self.crownfall_joined.clear();
                     self.phase = Phase::Lobby;
                     self.rebuild_preview();
                     self.dirty = true;
@@ -2709,6 +4833,7 @@ impl Room {
     /// Offline native practice starts directly at the host's board turn.
     /// Normal online parties still earn order/coins in the opening minigame.
     pub fn start_native_board_practice(&mut self, user:&str) -> Result<(),RoomError> {
+        if self.hosted { return Err(RoomError::Hosted); }
         if !self.is_host(user) { return Err(RoomError::NotHost); }
         if self.phase != Phase::Lobby { return Err(RoomError::WrongPhase); }
         self.enable_native_mode();
@@ -2727,23 +4852,77 @@ impl Room {
     pub fn enable_native_mode(&mut self) {
         self.native_mode = true;
         if self.phase == Phase::Lobby {
-            self.map = Map::Frozen;
             if !NATIVE_BOUTS.contains(&self.minigame) { self.minigame="bumper"; }
             self.rebuild_preview();
         }
         self.dirty=true;
     }
     pub fn native_compatible(&self) -> bool {
-        self.phase==Phase::Lobby || (self.map==Map::Frozen &&
-            (!matches!(self.phase,Phase::Practice{..}|Phase::Countdown{..}|Phase::Playing) || NATIVE_BOUTS.contains(&self.minigame)))
+        self.phase==Phase::Lobby
+            || !matches!(self.phase,Phase::Practice{..}|Phase::Countdown{..}|Phase::Playing)
+            || NATIVE_BOUTS.contains(&self.minigame)
     }
     pub fn choose_city(&mut self,user:&str,police:u8,jobs:u8,host_police:bool)->Result<(),RoomError>{
+        if self.hosted { return Err(RoomError::Hosted); }
+        self.refuse_when_pinned()?;
         if !self.is_host(user){return Err(RoomError::NotHost);}if self.phase!=Phase::Lobby{return Err(RoomError::WrongPhase);}
         if police>2||![1,3,5,7].contains(&jobs){return Err(RoomError::InvalidRounds);}
         self.city_mode=true;self.party_mode=false;self.pairs_on=false;self.city=None;self.board=None;self.map=Map::Frozen;self.minigame=BOUTS[0].key;
-        self.city_config=crate::city_heist::CityConfig{police,jobs,host_police,..Default::default()};self.rebuild_preview();self.dirty=true;Ok(())
+        self.city_config=crate::city_heist::CityConfig{police,jobs,host_police,..self.city_config.clone()};self.rebuild_preview();self.dirty=true;Ok(())
+    }
+    /// The host switches one optional city rule; choosing the city again keeps them.
+    pub fn city_rule(&mut self,user:&str,rule:crate::city_heist::Rule,on:bool)->Result<(),RoomError>{
+        if !self.is_host(user){return Err(RoomError::NotHost);}if self.phase!=Phase::Lobby{return Err(RoomError::WrongPhase);}
+        self.city_config.set_rule(rule,on);self.dirty=true;Ok(())
+    }
+    /// The server tells the room whose apps hold a voice companion socket.
+    pub fn set_voice_linked(&mut self, mut users: Vec<String>) {
+        users.sort();
+        users.dedup();
+        if users != self.voice_linked {
+            self.voice_linked = users;
+            self.dirty = true;
+        }
+    }
+    /// A seated player's app reports whether they are talking.
+    pub fn voice_speaking(&mut self, user: &str, speaking: bool) {
+        if self.phase != Phase::CityHeist {
+            return;
+        }
+        let Some(seat) = self.seat_of(user) else { return };
+        if let Some(city) = self.city.as_mut() {
+            city.set_speaking(seat, speaking);
+        }
+    }
+    /// This user's proximity mix by seat, or None when voice should be left
+    /// alone: not in a night, the rule off, or the user not playing. Only
+    /// people seated in this room can appear, and bots have no voice.
+    pub fn voice_mix_for(&self, user: &str) -> Option<Vec<(String, crate::city_heist::voice::VoiceGain)>> {
+        if self.phase != Phase::CityHeist {
+            return None;
+        }
+        let me = self.members.iter().find(|m| m.user_id == user && !m.is_bot && m.in_round)?;
+        let mix = self.city.as_ref()?.voice_mix(me.seat)?;
+        Some(
+            mix.into_iter()
+                .filter_map(|gain| {
+                    let member = self.members.iter().find(|m| m.seat == gain.seat && !m.is_bot)?;
+                    Some((member.user_id.clone(), gain))
+                })
+                .collect(),
+        )
+    }
+    pub fn city_deal(&mut self,user:&str)->Result<(),RoomError>{
+        if self.phase!=Phase::CityHeist{return Ok(());}let seat=self.seat_of(user).ok_or(RoomError::WrongPhase)?;
+        if let Some(city)=self.city.as_mut(){if city.deal(seat){self.dirty=true;}}Ok(())
+    }
+    pub fn city_watch(&mut self,user:&str,target:u8)->Result<(),RoomError>{
+        if self.phase!=Phase::CityHeist{return Ok(());}let seat=self.seat_of(user).ok_or(RoomError::WrongPhase)?;
+        if let Some(city)=self.city.as_mut(){if city.watch(seat,target){self.dirty=true;}}Ok(())
     }
     pub fn start_city(&mut self,user:&str,watch:bool)->Result<(),RoomError>{
+        if self.hosted { return Err(RoomError::Hosted); }
+        self.refuse_when_pinned()?;
         if !self.is_host(user){return Err(RoomError::NotHost);}if self.phase!=Phase::Lobby||!self.city_mode{return Err(RoomError::WrongPhase);}
         if watch&&self.members.iter().filter(|m|!m.is_bot).count()>1{return Err(RoomError::WrongPhase);}
         if self.members.len()==1{for _ in 0..3{self.add_bot(user)?;}}
@@ -2751,7 +4930,17 @@ impl Room {
         let police=match self.city_config.police{0=>crate::city_heist::formats::police_for(players),n=>n};
         if !crate::city_heist::formats::allowed(police,players){return Err(RoomError::NotEnoughPlayers);}
         let mut config=self.city_config.clone();config.police=police;
+        config.rude_words=self.mature;if config.quick{config.jobs=1;}
         config.skill.get_or_insert(self.bot_skill);
+        let map_seed:u64=config.map_seed.unwrap_or_else(||self.rng.random());
+        config.map_size=if config.classic_map{
+            crate::city_map::MapSize::Classic
+        }else if config.large_map||players>=5||config.getaway{
+            crate::city_map::MapSize::Large
+        }else{
+            crate::city_map::MapSize::Standard
+        };
+        config.map_seed=Some(map_seed);
         let host=self.seat_of(user).ok_or(RoomError::WrongPhase)?;
         let mut seats:Vec<_>=self.members.iter().map(|m|(m.seat,m.is_bot)).collect();
         seats.sort_by_key(|(seat,_)|if *seat==host{if self.city_config.host_police{0}else{2}}else{1});
@@ -2828,11 +5017,28 @@ impl Room {
     }
     fn step_city(&mut self){
         let movement:Vec<_>=self.members.iter().filter(|m|m.connected&&self.tick.saturating_sub(m.input_tick)<=15).map(|m|(m.seat,m.stick,m.yaw)).collect();
+        let crouches:Vec<_>=self.members.iter().filter(|m|m.connected&&!m.is_bot).map(|m|(m.seat,self.tick.saturating_sub(m.input_tick)<=15 && m.crouch)).collect();
         let eligible:Vec<_>=self.members.iter().filter(|m|m.connected).map(|m|m.seat).collect();
+        let mut end_session=None;
+        let mut start_intermission=false;
         if let (Some(city),Some(board))=(self.city.as_mut(),self.board.as_mut()){
-            if city.resolved.is_none(){let world=TICK_DT*city.time_scale();board.traffic_tick_city(world,&city.patrol_traffic_obstacles(),&city.patrol_sirens());board.pedestrians_tick(world);}
+            for (seat,sneaking) in crouches {city.set_crouch(seat,sneaking);}
+            if city.resolved.is_none() && city.life.is_none(){let world=TICK_DT;board.traffic_tick_city(world,&city.patrol_traffic_obstacles(),&city.patrol_sirens());board.pedestrians_tick(world);}
             city.tick_streets(TICK_DT,&movement,&eligible,board);
-            if city.resolved_for>=4.{self.open_vote();}
+            if city.resolved_for>=4.{
+                if city.round>=city.config.jobs{
+                    end_session=Some(city.standings());
+                }else{
+                    start_intermission=true;
+                }
+            }
+        }
+        if let Some(standings)=end_session{
+            self.phase_ticks=GAME_OVER_TICKS;
+            self.phase=Phase::GameOver{seconds:GAME_OVER_TICKS as f32/TICK_HZ as f32,standings};
+            self.dirty=true;
+        }else if start_intermission{
+            self.open_vote();
         }
         if self.tick%3==0{self.dirty=true;}
     }

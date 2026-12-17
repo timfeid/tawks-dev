@@ -32,7 +32,6 @@ export const BOUT_RENDERERS: Record<string, Loader> = {
   coins: floor,
   tug: floor,
   tank: battle,
-  titan: battle,
   race,
   redlight: race,
 };

@@ -253,6 +253,31 @@ fn malformed_presses_are_ignored_without_a_lockout() {
 }
 
 #[test]
+fn wrong_picks_cannot_cover_all_four_choices_before_the_reveal() {
+    let mut game = Blueprints::new(&people(2), 8);
+    let mut events = Vec::new();
+    idle(&mut game, CHOICES_AT, &mut events);
+    let answer = vocabulary()[game.answer_term()].object;
+    let wrong: Vec<usize> = game.snapshot()["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["term"].as_u64().unwrap() as usize)
+        .filter(|term| vocabulary()[*term].object != answer)
+        .collect();
+    let mut tried = 0;
+    while game.snapshot()["stage"] == "looking" {
+        let before = events.iter().filter(|e| e["kind"] == "miss").count();
+        press(&mut game, 0, pick(wrong[tried % wrong.len()]), &mut events);
+        if events.iter().filter(|e| e["kind"] == "miss").count() > before {
+            tried += 1;
+        }
+    }
+    assert_eq!(tried, 2, "two blind picks at most, never all four");
+    assert_eq!(game.points(0), 0);
+}
+
+#[test]
 fn controller_choices_open_with_the_blueprint() {
     let mut game = Blueprints::new(&people(2), 8);
     let mut events = Vec::new();

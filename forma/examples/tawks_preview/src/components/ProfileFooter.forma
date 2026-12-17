@@ -1,0 +1,710 @@
+// ProfileFooter.forma — Translucent profile pill straddling the 64px DM rail & 288px sidebar seam
+// with exact 1:1 `sidebar-footer.svelte` 288px `Popover(side="top")` user options dropdown menu!
+
+props {
+    username: String,
+    avatar_url: String,
+    rank_label: String,
+    rank: i64,
+    xp: i64,
+    tickets: u32,
+    bind active_hub: String,
+    bind active_channel: String,
+    bind search_open: bool,
+    bind show_userlist: bool,
+    bind settings_open: bool,
+    bind settings_tab: String,
+    bind session_rev: u64,
+}
+
+state {
+    menu_open: bool = std::env::var("FORMA_OPEN_PROFILE_MENU").map(|v| !v.is_empty()).unwrap_or(false),
+    status_editing: bool = false,
+    status_text: String = String::new(),
+    status_draft: String = String::new(),
+}
+
+derived {
+    is_guest: bool = {
+        let _ = session_rev;
+        crate::stack::is_guest_session() && !cfg!(test)
+    },
+    tier_name: String = crate::rank_tier_label(rank).to_string(),
+    prog_label: String = crate::rank_progress_label(xp),
+    xp_fmt: String = crate::format_commas(xp),
+    tickets_fmt: String = crate::format_commas(tickets as i64),
+    banner_src: String = format!("blur://{}", avatar_url),
+    subtitle: String = if status_text.is_empty() { rank_label.clone() } else { status_text.clone() },
+}
+
+view {
+    Col .footer_anchor {
+        if is_guest {
+            // Exact `sidebar-footer.svelte` + `tauri-login-page.svelte` guest bar:
+            // Log in opens browser passkey login (`?app_redirect=true` -> `tawks://auth/...`)!
+            Row .guest_card {
+                Row(on_press: || {
+                    crate::deep_link::launch_browser_login();
+                    settings_tab = "account".into();
+                    settings_open = true;
+                }) .guest_login_btn {
+                    Icon("log-in") .guest_login_ico
+                    Text("Log in") .guest_login_txt
+                }
+                Row(on_press: || {
+                    settings_tab = "account".into();
+                    settings_open = true;
+                }) .guest_signup_btn {
+                    Text("Sign up") .guest_signup_txt
+                }
+                Row(on_press: || {
+                    settings_tab = "account".into();
+                    settings_open = true;
+                }) .icon_btn {
+                    Icon("settings") .footer_icon
+                }
+            }
+        } else {
+        Row .card {
+            Row(on_press: || {
+                menu_open = !menu_open;
+                status_editing = false;
+            }) .profile_btn [active: menu_open] {
+                Stack .avatar_wrap {
+                    Image(avatar_url.clone()) .avatar
+                    Col .status_dot
+                }
+                Col .meta {
+                    Text(username.clone()) .name
+                    Text(subtitle) .xp
+                }
+                if menu_open {
+                    Popover(side: "top", on_dismiss: || {
+                        menu_open = false;
+                        status_editing = false;
+                    }) .menu {
+                // Exact `sidebar-footer.svelte` blurred avatar banner + 56x56 ringed avatar + identity
+                Stack .banner_stack {
+                    Col .banner_bg {
+                        Image(banner_src) .banner_img
+                    }
+                    Row .hero_row {
+                        Image(avatar_url.clone()) .hero_avatar
+                        Col .hero_meta {
+                            Text(username.clone()) .hero_name
+                            Row .hero_sub_row {
+                                Text("Online") .hero_sub
+                                Col .hero_vsep
+                                Text("member") .hero_sub
+                            }
+                        }
+                    }
+                }
+
+                // Exact `footer-rank` progress block (`rank.ts` math + `Progress` h-4 + CURRENCIES_LINE)
+                Col .rank_block {
+                    Row .rank_top {
+                        Row .rank_left {
+                            Text("Rank {rank}") .rank_num
+                            Text("· {tier_name}") .rank_tier
+                        }
+                        Text(prog_label) .rank_prog_lbl
+                    }
+                    Row .prog_track {
+                        Col .prog_fill
+                    }
+                    Row .stats_row {
+                        Row .stat_chip {
+                            Icon("sparkles") .stat_ico
+                            Text("{xp_fmt} XP") .stat_txt
+                        }
+                        Row .stat_chip {
+                            Icon("ticket") .stat_ico
+                            Text("{tickets_fmt} tickets") .stat_txt
+                        }
+                    }
+                    Text("XP levels you up. Tickets get you the good stuff.") .curr_line
+                }
+
+                if status_editing {
+                    Col .status_box {
+                        Text("Set a status") .status_hdr
+                        Input(
+                            placeholder: "What are you up to?",
+                            bind value: status_draft,
+                            on_submit: || {
+                                let next = status_draft.trim().to_string();
+                                status_editing = false;
+                                menu_open = false;
+                                let next_c = next.clone();
+                                forma_core::spawn_bg(move || {
+                                    let ok = crate::stack::set_my_status_with_expiry(
+                                        if next_c.is_empty() { None } else { Some(&next_c) },
+                                        None,
+                                    ).is_some();
+                                    forma_core::post_ui_task(move || {
+                                        if ok {
+                                            status_text = next;
+                                            crate::tawks_runtime::toast_success("Status updated");
+                                        } else {
+                                            crate::tawks_runtime::toast_error("Failed to update status");
+                                        }
+                                    });
+                                });
+                            }
+                        ) .status_input
+                        Row .status_btns {
+                            Button("Save", on_press: || {
+                                let next = status_draft.trim().to_string();
+                                status_editing = false;
+                                menu_open = false;
+                                let next_c = next.clone();
+                                forma_core::spawn_bg(move || {
+                                    let ok = crate::stack::set_my_status_with_expiry(
+                                        if next_c.is_empty() { None } else { Some(&next_c) },
+                                        None,
+                                    ).is_some();
+                                    forma_core::post_ui_task(move || {
+                                        if ok {
+                                            status_text = next;
+                                            crate::tawks_runtime::toast_success("Status updated");
+                                        } else {
+                                            crate::tawks_runtime::toast_error("Failed to update status");
+                                        }
+                                    });
+                                });
+                            }) .status_save
+                            Button("Clear", on_press: || {
+                                status_text = String::new();
+                                status_draft = String::new();
+                                status_editing = false;
+                                forma_core::spawn_bg(|| {
+                                    let _ = crate::stack::set_my_status(None);
+                                });
+                            }) .status_clear
+                        }
+                    }
+                }
+
+                // Exact `FOOTER_MENU` rows from `destinations.ts` + `dropdown-menu-item.svelte`
+                Col .menu_items {
+                    Row(on_press: || {
+                        menu_open = false;
+                        forma_core::spawn_bg(|| {
+                            let base = crate::stack::web_base_url();
+                            let group_id = crate::stack::fetch_friend_groups()
+                                .and_then(|v| v.as_array().cloned())
+                                .and_then(|arr| {
+                                    arr.into_iter().find_map(|g| {
+                                        if g.get("is_direct").and_then(|d| d.as_bool()).unwrap_or(false) {
+                                            None
+                                        } else {
+                                            g.get("id").and_then(|id| id.as_str()).map(String::from)
+                                        }
+                                    })
+                                });
+                            let res = match group_id.as_deref() {
+                                Some(gid) => crate::stack::create_invite_link(None, Some(gid), Some(1))
+                                    .map(|v| {
+                                        v.get("link")
+                                            .and_then(|l| l.as_str())
+                                            .filter(|l| !l.is_empty())
+                                            .map(String::from)
+                                            .or_else(|| v.get("code").and_then(|c| c.as_str()).map(|c| format!("{base}/accept-invite/{c}")))
+                                            .unwrap_or_else(|| format!("{base}/groups/{gid}"))
+                                    }),
+                                None => Err("Create a friend group first to generate an invite link.".into()),
+                            };
+                            forma_core::post_ui_task(move || match res {
+                                Ok(url) => {
+                                    forma_core::write_clipboard(&url);
+                                    crate::tawks_runtime::toast_success("Invite link copied");
+                                }
+                                Err(msg) => {
+                                    crate::tawks_runtime::toast_info(&msg);
+                                }
+                            });
+                        });
+                    }) .menu_item {
+                        Icon("user-plus") .menu_ico
+                        Text("Invite people") .menu_lbl
+                    }
+
+                    Row(on_press: || {
+                        if status_text.is_empty() {
+                            let me = crate::seed_current_user();
+                            let existing = crate::shell_data::load_profile_card_info(&me.id).status_text;
+                            if !existing.is_empty() {
+                                status_text = existing;
+                            }
+                        }
+                        status_draft = status_text.clone();
+                        status_editing = !status_editing;
+                    }) .menu_item {
+                        Icon("message-square-quote") .menu_ico
+                        if status_text.is_empty() {
+                            Text("Set a status") .menu_lbl
+                        } else {
+                            Text(status_text.clone()) .menu_lbl
+                        }
+                    }
+
+                    Row(on_press: || {
+                        active_hub = "app".into();
+                        active_channel = "Customize".into();
+                        menu_open = false;
+                    }) .menu_item {
+                        Icon("user-round") .menu_ico
+                        Text("Customize") .menu_lbl
+                    }
+
+                    Row(on_press: || {
+                        crate::set_profile_target_user(&crate::current_username());
+                        active_hub = "app".into();
+                        active_channel = "Profile".into();
+                        menu_open = false;
+                    }) .menu_item {
+                        Icon("panels-top-left") .menu_ico
+                        Text("Your profile page") .menu_lbl
+                    }
+
+                    Row(on_press: || {
+                        active_hub = "app".into();
+                        active_channel = "Medals".into();
+                        menu_open = false;
+                    }) .menu_item {
+                        Icon("trophy") .menu_ico
+                        Text("Medals and trophies") .menu_lbl
+                    }
+
+                    Row(on_press: || {
+                        active_hub = "app".into();
+                        active_channel = "Store".into();
+                        menu_open = false;
+                    }) .menu_item_between {
+                        Row .menu_item_left {
+                            Icon("shopping-bag") .menu_ico
+                            Text("Store") .menu_lbl
+                        }
+                        Row .store_tickets {
+                            Icon("ticket") .ticket_ico_sm
+                            Text(tickets_fmt) .ticket_txt_sm
+                        }
+                    }
+
+                    Row(on_press: || {
+                        settings_tab = "account".into();
+                        settings_open = true;
+                        menu_open = false;
+                    }) .menu_item {
+                        Icon("settings") .menu_ico
+                        Text("Settings") .menu_lbl
+                    }
+
+                    Row(on_press: || {
+                        menu_open = false;
+                        crate::lobby_rtc::leave_lobby();
+                        crate::stack::sign_out_to_guest();
+                        crate::invalidate_session_caches();
+                        crate::events::start_events_client();
+                        crate::lobby_rtc::reconnect_for_new_session();
+                        session_rev = session_rev.wrapping_add(1);
+                        crate::tawks_runtime::toast_info("Signed out");
+                    }) .menu_item {
+                        Icon("log-out") .menu_ico_muted
+                        Text("Sign out") .menu_lbl_muted
+                    }
+                }
+                    }
+                }
+            }
+            Row .icons {
+                Row(on_press: || {
+                    menu_open = false;
+                    active_hub = "app".into();
+                    active_channel = "Requests".into();
+                }) .icon_btn {
+                    Icon("bug") .footer_icon
+                }
+                Row(on_press: || {
+                    menu_open = false;
+                    active_hub = "app".into();
+                    active_channel = "Customize".into();
+                }) .icon_btn {
+                    Icon("user-round") .footer_icon
+                }
+                Row(on_press: || {
+                    menu_open = false;
+                    settings_tab = "account".into();
+                    settings_open = true;
+                }) .icon_btn {
+                    Icon("settings") .footer_icon
+                }
+            }
+        }
+        }
+    }
+}
+
+style {
+    .footer_anchor { w: fill; h: fill }
+
+    .guest_card {
+        w: fill
+        h: 46
+        pad: (4, 6, 4, 6)
+        gap: 6
+        radius: 8
+        bg: #ffffff0a
+        border: 1 #ffffff12
+        align: center
+    }
+    .guest_login_btn {
+        w: fill
+        h: 34
+        gap: 6
+        radius: 6
+        bg: @tawks.primary
+        align: center
+        justify: center
+        animate: 120ms
+
+        :hover { bg: #52ff33 }
+        :pressed { scale: 0.97 }
+    }
+    .guest_login_ico { w: 15; h: 15; color: @tawks.primary_fg }
+    .guest_login_txt { size: 13; weight: 700; color: @tawks.primary_fg }
+
+    .guest_signup_btn {
+        w: fill
+        h: 34
+        radius: 6
+        bg: #ffffff0d
+        border: 1 #ffffff1a
+        align: center
+        justify: center
+        animate: 120ms
+
+        :hover { bg: #ffffff1a }
+        :pressed { scale: 0.97 }
+    }
+    .guest_signup_txt { size: 13; weight: 600; color: #fafafa }
+
+    .card {
+        w: fill
+        h: 46
+        pad: (3, 4, 3, 4)
+        gap: 2
+        radius: 8
+        bg: #ffffff0a
+        border: 1 #ffffff12
+        align: center
+        justify: between
+    }
+
+    .profile_btn {
+        w: fill
+        h: fill
+        pad: (1, 4, 1, 4)
+        gap: 22
+        radius: 6
+        bg: transparent
+        align: center
+        animate: 120ms
+
+        :hover { bg: #ffffff14 }
+        [active] { bg: #ffffff14 }
+    }
+
+    .avatar_wrap {
+        w: 32
+        h: 32
+        align: end
+        justify: end
+    }
+
+    .avatar {
+        w: 32
+        h: 32
+        radius: 6
+        bg: #1e1e22
+        align: center
+        justify: center
+    }
+
+    .status_dot {
+        w: 11
+        h: 11
+        radius: 6
+        bg: #10b981
+        border: 2 #181818
+    }
+
+    .meta { w: fill; gap: 0 }
+    .name { size: 14; weight: 500; color: #ffffff }
+    .xp { size: 11.5; color: @tawks.muted }
+    .icons { gap: 0; align: center }
+
+    .icon_btn {
+        w: 40
+        h: 40
+        radius: 6
+        align: center
+        justify: center
+        bg: transparent
+        color: @tawks.muted
+        animate: 130ms
+
+        :hover { bg: #ffffff0f; color: #ffffff }
+        :pressed { scale: 0.93 }
+    }
+    .footer_icon { w: 20; h: 20 }
+
+    // Exact `sidebar-footer.svelte` + `dropdown-menu-content.svelte` (`w-72 p-1 rounded-md bg-popover`)
+    .menu {
+        w: 288
+        pad: 4
+        gap: 0
+        radius: 8
+        bg: #0d0d0d
+        border: 1 #ffffff1a
+        overflow: clip
+    }
+
+    .banner_stack {
+        w: fill
+        h: 88
+        overflow: clip
+    }
+    .banner_bg {
+        w: fill
+        h: 64
+        radius: (4, 4, 0, 0)
+        overflow: clip
+        bg: #0d0d0d
+    }
+    .banner_img {
+        w: fill
+        h: 64
+        overflow: clip
+    }
+    .hero_row {
+        w: fill
+        h: fill
+        pad: (28, 12, 0, 12)
+        gap: 12
+        align: end
+    }
+    .hero_avatar {
+        w: 56
+        h: 56
+        radius: 10
+        bg: #18181b
+        border: 4 #0d0d0d
+    }
+    .hero_meta {
+        w: fill
+        pad: (0, 0, 11, 0)
+        gap: 2
+    }
+    .hero_name {
+        size: 14
+        weight: 600
+        color: #ffffff
+    }
+    .hero_sub_row {
+        gap: 8
+        align: center
+    }
+    .hero_sub {
+        size: 12
+        color: #ffffff99
+    }
+    .hero_vsep {
+        w: 1
+        h: 12
+        bg: #ffffff26
+    }
+
+    .rank_block {
+        w: fill
+        pad: (10, 12, 8, 12)
+        gap: 6
+    }
+    .rank_top {
+        w: fill
+        align: center
+        justify: between
+        gap: 6
+    }
+    .rank_left {
+        gap: 5
+        align: center
+    }
+    .rank_num {
+        size: 12
+        weight: 500
+        color: #ffffff
+    }
+    .rank_tier {
+        size: 12
+        color: #ffffff80
+    }
+    .rank_prog_lbl {
+        size: 12
+        color: #ffffff99
+    }
+    // Exact `progress.svelte`: `bg-secondary h-4 w-full rounded-full` + `bg-primary`
+    .prog_track {
+        w: fill
+        h: 16
+        radius: 999
+        bg: #262626
+        overflow: clip
+    }
+    .prog_fill {
+        w: 21%
+        h: fill
+        radius: 999
+        bg: @tawks.primary
+        animate: 320ms
+    }
+    .stats_row {
+        w: fill
+        gap: 12
+        align: center
+    }
+    .stat_chip {
+        gap: 4
+        align: center
+    }
+    .stat_ico {
+        w: 14
+        h: 14
+        color: #ffffffb3
+    }
+    .stat_txt {
+        size: 12
+        color: #ffffffb3
+    }
+    .curr_line {
+        w: 252
+        size: 11.48
+        color: #ffffff80
+        wrap: true
+    }
+
+    .status_box {
+        w: fill
+        pad: (10, 12, 10, 12)
+        gap: 8
+        bg: #ffffff06
+    }
+    .status_hdr {
+        size: 12
+        weight: 600
+        color: #fafafa
+    }
+    .status_input {
+        w: fill
+        h: 32
+        pad: (0, 10)
+        radius: 6
+        bg: #00000066
+        border: 1 #ffffff22
+        size: 12.5
+        color: #fafafa
+    }
+    .status_btns {
+        w: fill
+        gap: 6
+        align: center
+    }
+    .status_save {
+        h: 28
+        pad: (0, 12)
+        radius: 6
+        bg: @tawks.primary
+        color: @tawks.primary_fg
+        size: 12
+        weight: 600
+    }
+    .status_clear {
+        h: 28
+        pad: (0, 10)
+        radius: 6
+        bg: #ffffff10
+        color: #d4d4d8
+        size: 12
+        :hover { bg: #ffffff1c; color: #ffffff }
+    }
+
+    // Exact `dropdown-menu-item.svelte`: `px-1.5 py-2 gap-2 rounded-sm text-sm font-medium [&_svg]:size-4`
+    .menu_items {
+        w: fill
+        pad: (2, 0, 0, 0)
+        gap: 0
+    }
+    .menu_item {
+        w: fill
+        h: 36
+        pad: (0, 6)
+        gap: 8
+        radius: 6
+        align: center
+        bg: transparent
+        animate: 120ms
+
+        :hover { bg: #161817 }
+        [focused] { bg: #161817 }
+    }
+    .menu_item_between {
+        w: fill
+        h: 36
+        pad: (0, 6)
+        radius: 4
+        align: center
+        justify: between
+        bg: transparent
+        animate: 120ms
+
+        :hover { bg: #161817 }
+    }
+    .menu_item_left {
+        gap: 8
+        align: center
+    }
+    .menu_ico {
+        w: 16
+        h: 16
+        color: #a3a3a3
+    }
+    .menu_ico_muted {
+        w: 16
+        h: 16
+        color: #a3a3a3
+    }
+    .menu_lbl {
+        size: 14
+        weight: 500
+        color: #fafafa
+    }
+    .menu_lbl_muted {
+        size: 14
+        weight: 500
+        color: #a3a3a3
+    }
+    .store_tickets {
+        gap: 4
+        align: center
+    }
+    .ticket_ico_sm {
+        w: 14
+        h: 14
+        color: #a3a3a3
+    }
+    .ticket_txt_sm {
+        size: 12
+        color: #a3a3a3
+    }
+}

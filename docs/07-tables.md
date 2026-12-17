@@ -100,6 +100,7 @@ tawks loads your URL in a sandboxed frame:
 
 - Scripts run, and pointer lock, fullscreen, gamepads and autoplay are allowed.
 - The frame has no origin of its own, so there are no cookies, `localStorage` or IndexedDB. Keep everything that matters in your bot's state.
+- For small per-player settings such as key bindings, call `activity.saveSetting(key, value)` and read them back from `activity.settings`. tawks keeps up to 16 entries of 4 KB each for that player and game, in the browser they play in. They do not follow the player to another device, so anything that matters still belongs in your bot's state.
 - Popups, form submission and navigating the tawks page are blocked. Use buttons and your own UI instead of `<form>` submits, `alert` or `window.open`.
 - Every request your app makes, including its own scripts, sends `Origin: null`. Your server must answer with `Access-Control-Allow-Origin: *` for scripts, styles, fonts, JSON and images. The same goes for images you draw into WebGL or read back from a canvas: set `crossOrigin = "anonymous"` and serve them with that header.
 - Size the app to fill its window. The frame fills the game tab, and players can make it fullscreen.
@@ -277,7 +278,7 @@ The sandbox behaves like devhost, with a few differences:
 - Lobbies live in memory and close after half an hour without use. Each visitor gets lobbies of their own, and the Copy link button shares one.
 - A sandbox bot can register 20 workflows and 100 server actions, and each workflow can be at most 256 KB. An activity must use one of the bot's own workflows.
 - Each tawks account can have five sandbox bots. Delete one on the token page to make another; deleting it stops its token at once.
-- Nothing reaches real tawks: no hubs, no notifications, no XP or tokens.
+- Nothing reaches real tawks: no hubs, no notifications, no XP or tickets.
 
 The sandbox is devhost with `DEVHOST_PUBLIC_HOST` set, so you can run one yourself from the tawks-dev repository with `docker build -f tools/devhost/Dockerfile .`.
 

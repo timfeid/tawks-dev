@@ -215,21 +215,22 @@ pub fn step_body_profile(
     }
 }
 
-/// Distance along the ray to an axis-aligned box, if it hits one.
-pub fn ray_box(
+/// Distance and outward surface normal along the ray to an axis-aligned box, if it hits one.
+pub fn ray_box_hit(
     origin: (f32, f32, f32),
     dir: (f32, f32, f32),
     min: (f32, f32, f32),
     max: (f32, f32, f32),
-) -> Option<f32> {
+) -> Option<(f32, (f32, f32, f32))> {
     let axes = [
-        (origin.0, dir.0, min.0, max.0),
-        (origin.1, dir.1, min.1, max.1),
-        (origin.2, dir.2, min.2, max.2),
+        (origin.0, dir.0, min.0, max.0, 0usize),
+        (origin.1, dir.1, min.1, max.1, 1usize),
+        (origin.2, dir.2, min.2, max.2, 2usize),
     ];
     let mut near = 0.0f32;
     let mut far = f32::INFINITY;
-    for (o, d, lo, hi) in axes {
+    let mut normal = (0.0, 1.0, 0.0);
+    for (o, d, lo, hi, axis) in axes {
         if d.abs() < 1e-6 {
             if o < lo || o > hi {
                 return None;
@@ -237,16 +238,91 @@ pub fn ray_box(
             continue;
         }
         let (mut t0, mut t1) = ((lo - o) / d, (hi - o) / d);
+        let mut face_sign = -1.0f32;
         if t0 > t1 {
             std::mem::swap(&mut t0, &mut t1);
+            face_sign = 1.0;
         }
-        near = near.max(t0);
+        if t0 > near {
+            near = t0;
+            normal = match axis {
+                0 => (face_sign, 0.0, 0.0),
+                1 => (0.0, face_sign, 0.0),
+                _ => (0.0, 0.0, face_sign),
+            };
+        }
         far = far.min(t1);
         if near > far {
             return None;
         }
     }
-    if far < 0.0 { None } else { Some(near) }
+    if far < 0.0 {
+        None
+    } else {
+        Some((near, normal))
+    }
+}
+
+/// Distance along the ray to an axis-aligned box, if it hits one.
+pub fn ray_box(
+    origin: (f32, f32, f32),
+    dir: (f32, f32, f32),
+    min: (f32, f32, f32),
+    max: (f32, f32, f32),
+) -> Option<f32> {
+    ray_box_hit(origin, dir, min, max).map(|(t, _)| t)
+}
+
+/// How far a ray travels before a block, a wall or the floor stops it, along with
+/// the hit surface's outward normal (or `None` when stopped by max range or sky).
+pub fn clear_hit(
+    origin: (f32, f32, f32),
+    dir: (f32, f32, f32),
+    blocks: &[Block],
+    half_x: f32,
+    half_z: f32,
+    range: f32,
+) -> (f32, Option<(f32, f32, f32)>) {
+    let mut nearest = range;
+    let mut normal = None;
+    for block in blocks {
+        if let Some((t, n)) = ray_box_hit(
+            origin,
+            dir,
+            (block.x - block.hx, block.bottom, block.z - block.hz),
+            (block.x + block.hx, block.top, block.z + block.hz),
+        ) {
+            if t < nearest {
+                nearest = t;
+                normal = Some(n);
+            }
+        }
+    }
+    if dir.0.abs() > 1e-4 {
+        let edge = if dir.0 > 0.0 { half_x } else { -half_x };
+        let t = (edge - origin.0) / dir.0;
+        if t > 0.0 && t < nearest {
+            nearest = t;
+            normal = Some((if dir.0 > 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0));
+        }
+    }
+    if dir.2.abs() > 1e-4 {
+        let edge = if dir.2 > 0.0 { half_z } else { -half_z };
+        let t = (edge - origin.2) / dir.2;
+        if t > 0.0 && t < nearest {
+            nearest = t;
+            normal = Some((0.0, 0.0, if dir.2 > 0.0 { -1.0 } else { 1.0 }));
+        }
+    }
+    if dir.1.abs() > 1e-4 {
+        let ceiling = if dir.1 > 0.0 { 8.0 } else { 0.0 };
+        let t = (ceiling - origin.1) / dir.1;
+        if t > 0.0 && t < nearest {
+            nearest = t;
+            normal = if dir.1 < 0.0 { Some((0.0, 1.0, 0.0)) } else { None };
+        }
+    }
+    (nearest, normal)
 }
 
 /// How far a ray travels before a block, a wall or the floor stops it.
@@ -258,34 +334,7 @@ pub fn clear_distance(
     half_z: f32,
     range: f32,
 ) -> f32 {
-    let mut nearest = range;
-    for block in blocks {
-        if let Some(t) = ray_box(
-            origin,
-            dir,
-            (block.x - block.hx, block.bottom, block.z - block.hz),
-            (block.x + block.hx, block.top, block.z + block.hz),
-        ) {
-            nearest = nearest.min(t);
-        }
-    }
-    for (o, d, half) in [(origin.0, dir.0, half_x), (origin.2, dir.2, half_z)] {
-        if d.abs() > 1e-4 {
-            let edge = if d > 0.0 { half } else { -half };
-            let t = (edge - o) / d;
-            if t > 0.0 {
-                nearest = nearest.min(t);
-            }
-        }
-    }
-    if dir.1.abs() > 1e-4 {
-        let ceiling = if dir.1 > 0.0 { 8.0 } else { 0.0 };
-        let t = (ceiling - origin.1) / dir.1;
-        if t > 0.0 {
-            nearest = nearest.min(t);
-        }
-    }
-    nearest
+    clear_hit(origin, dir, blocks, half_x, half_z, range).0
 }
 
 /// Distance along the ray to a standing player, treated as a vertical cylinder.

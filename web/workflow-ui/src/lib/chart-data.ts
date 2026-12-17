@@ -17,7 +17,8 @@ export type ChartInput = {
 type XKind = 'text' | 'number' | 'date' | 'datetime';
 type XValue = number | Date;
 
-export type Point = { x: XValue; end?: XValue; [series: `s${number}`]: number | null };
+/** `absent` names the series with no row at this x: a line joins across them, where a null it was sent breaks it. */
+export type Point = { x: XValue; end?: XValue; absent?: `s${number}`[]; [series: `s${number}`]: number | null };
 
 export type Series = { key: `s${number}`; label: string; color: string };
 
@@ -199,6 +200,7 @@ export function readChart(rows: unknown, input: ChartInput): ReadChart {
     const point: Point = { x: bucket.x };
     shown.forEach((s, index) => {
       point[`s${index}`] = bucket.values.get(s.read) ?? null;
+      if (splitBy && !bucket.values.has(s.read)) (point.absent ??= []).push(`s${index}`);
     });
     return point;
   });

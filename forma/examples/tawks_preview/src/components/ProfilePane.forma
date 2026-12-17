@@ -1,0 +1,435 @@
+// ProfilePane.forma — 1:1 Web `/u/[name]` Profile Page (excluding 3D Room):
+// Supports viewing both your own profile and any other user's `/u/[name]` page,
+// with real `profile_page_get`, About/bio, Status line, Top Friends, Badges/Medals,
+// Trophy Case, Keepsakes, Groups, live Wall (post + delete), and inline Bio/Status editor!
+
+use crate::CurrentUser;
+use crate::shell_data::{DailyGameItem, ProfilePageData};
+
+props {
+    me: CurrentUser,
+    bind show_userlist: bool,
+    bind settings_open: bool,
+    bind settings_tab: String,
+    bind active_hub: String,
+    bind active_channel: String,
+}
+
+state {
+    target_user: String = crate::profile_target_user(),
+    page_data: ProfilePageData = ProfilePageData::default(),
+    wall_draft: String = String::new(),
+    editing: bool = false,
+    bio_draft: String = String::new(),
+    status_input: String = String::new(),
+    dailies: Vec<DailyGameItem> = crate::shell_data::load_dailies_today(),
+    reload_rev: u64 = 0,
+}
+
+effect {
+    crate::register_profile_nav_cb(move || {
+        reload_rev.update(|r| *r = r.wrapping_add(1));
+    });
+}
+
+effect {
+    let _rev = reload_rev;
+    let tgt = crate::profile_target_user();
+    let effective = if tgt.is_empty() { me.username.clone() } else { tgt };
+    target_user = effective.clone();
+    let me_clone = me.clone();
+    forma_core::spawn_bg(move || {
+        let data = crate::shell_data::load_profile_page_data(&effective, &me_clone);
+        let b = data.bio.clone();
+        let st = data.status_line.clone();
+        forma_core::post_ui_task(move || {
+            page_data = data;
+            if editing.try_get() == Some(false) {
+                bio_draft = b;
+                status_input = st;
+            }
+        });
+    });
+}
+
+fn save_profile_edits() {
+    let bio_val = bio_draft.trim().to_string();
+    let st_val = status_input.trim().to_string();
+    forma_core::spawn_bg(move || {
+        let r1 = crate::stack::update_profile(None, Some(&bio_val), None);
+        let st_arg = if st_val.is_empty() { None } else { Some(st_val.as_str()) };
+        let _ = crate::stack::set_my_status(st_arg);
+        forma_core::post_ui_task(move || match r1 {
+            Ok(_) => {
+                editing = false;
+                crate::shell_data::clear_profile_card_cache();
+                reload_rev.update(|r| *r = r.wrapping_add(1));
+                crate::tawks_runtime::toast_success("Profile updated!");
+            }
+            Err(e) => crate::tawks_runtime::toast_error(&format!("Save failed: {e}")),
+        });
+    });
+}
+
+fn submit_wall_post() {
+    let body = wall_draft.trim().to_string();
+    let owner_id = page_data.user_id.clone();
+    if body.is_empty() || owner_id.is_empty() {
+        return;
+    }
+    wall_draft = String::new();
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::post_profile_wall(&owner_id, &body);
+        forma_core::post_ui_task(move || match res {
+            Ok(_) => {
+                reload_rev.update(|r| *r = r.wrapping_add(1));
+                crate::tawks_runtime::toast_success("Posted to wall");
+            }
+            Err(e) => crate::tawks_runtime::toast_error(&format!("Wall post failed: {e}")),
+        });
+    });
+}
+
+view {
+    Col .pane {
+        Row .titlebar {
+            Row .titlebar_left {
+                Icon("circle-user") .title_icon
+                Text(if target_user.is_empty() { "Profile".to_string() } else { format!("/u/{}", target_user) }) .title_text
+            }
+            Row .titlebar_right {
+                if page_data.is_own {
+                    Row(on_press: || {
+                        active_hub = "app".into();
+                        active_channel = "Customize".into();
+                    }) .pill_btn {
+                        Icon("sparkles") .pill_ico
+                        Text("Customize") .pill_lbl
+                    }
+                    Row(on_press: || editing = !editing) .pill_btn [active: editing] {
+                        Icon("pencil") .pill_ico
+                        Text(if editing { "Done" } else { "Edit bio" }) .pill_lbl
+                    }
+                } else {
+                    if !page_data.user_id.is_empty() {
+                    Row(on_press: || {
+                        let uid = page_data.user_id.clone();
+                        let dname = page_data.display_name.clone();
+                        crate::open_direct_dm_for_user(&uid, &dname);
+                        active_hub = "dm".into();
+                        active_channel = dname;
+                    }) .pill_btn {
+                        Icon("message-circle") .pill_ico
+                        Text("Message") .pill_lbl
+                    }
+                    Row(on_press: || {
+                        let uid = page_data.user_id.clone();
+                        let dname = page_data.display_name.clone();
+                        crate::start_direct_call_with_user(&uid, &dname);
+                        active_hub = "voice".into();
+                        active_channel = "Voice".into();
+                    }) .pill_btn {
+                        Icon("phone") .pill_ico
+                        Text("Call") .pill_lbl
+                    }
+                    }
+                }
+                Row(on_press: || reload_rev = reload_rev.wrapping_add(1)) .icon_btn {
+                    Icon("refresh-cw") .btn_icon
+                }
+            }
+        }
+        Col .divider
+
+        Scroll .scroll {
+            Col .content {
+                Row .hero_card {
+                    Image(page_data.avatar_url.clone()) .avatar
+                    Col .hero_meta {
+                        Text(if page_data.display_name.is_empty() { target_user.clone() } else { page_data.display_name.clone() }) .hero_name
+                        Text(format!("@{} · Rank {} · {} · {} XP", page_data.username, page_data.rank, page_data.tier_label, crate::format_commas(page_data.xp))) .hero_sub
+                        if !page_data.status_line.is_empty() {
+                            Text(page_data.status_line.clone()) .status_tag
+                        }
+                    }
+                    if page_data.is_own {
+                        Button("Account", on_press: || {
+                            settings_tab = "account".into();
+                            settings_open = true;
+                        }) .sec_btn
+                    }
+                }
+
+                if page_data.limited {
+                    Col .card {
+                        Text("This profile is private or limited to friends.") .hint
+                    }
+                }
+
+                if editing && page_data.is_own {
+                    Col .card {
+                        Text("EDIT BIO & STATUS") .section_label
+                        Input(bind value: bio_draft, placeholder: "Write a short bio (max 190 chars)", on_submit: save_profile_edits) .status_input
+                        Input(bind value: status_input, placeholder: "Custom status line", on_submit: save_profile_edits) .status_input
+                        Row .edit_row {
+                            Button("Save changes", on_press: save_profile_edits) .primary_btn
+                            Button("Cancel", on_press: || editing = false) .sec_btn
+                        }
+                    }
+                }
+
+                if !page_data.bio.is_empty() {
+                    Col .card {
+                        Text("ABOUT") .section_label
+                        Text(page_data.bio.clone()) .body_text
+                    }
+                }
+
+                if !page_data.top_friends.is_empty() {
+                    Col .section {
+                        Text("TOP FRIENDS") .section_label
+                        Row .chip_grid {
+                            for fr in page_data.top_friends {
+                                Row(on_press: || {
+                                    crate::set_profile_target_user(&fr.0);
+                                    reload_rev = reload_rev.wrapping_add(1);
+                                }) .chip_card {
+                                    Text(fr.1.clone()) .chip_title
+                                    Text(format!("@{}", fr.0)) .hint
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !page_data.badges.is_empty() {
+                    Col .section {
+                        Text("MEDALS & SHOWCASE") .section_label
+                        Row .chip_grid {
+                            for b in page_data.badges {
+                                Col(on_press: || {
+                                    active_hub = "app".into();
+                                    active_channel = "Medals".into();
+                                }) .chip_card {
+                                    Text(b.0.clone()) .chip_title
+                                    Text(b.1.clone()) .status_tag
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !page_data.trophies.is_empty() {
+                    Col .section {
+                        Text("TROPHY CASE") .section_label
+                        Row .chip_grid {
+                            for tr in page_data.trophies {
+                                Col(on_press: || {
+                                    active_hub = "app".into();
+                                    active_channel = "Trophies".into();
+                                }) .chip_card {
+                                    Text(tr.0.clone()) .chip_title
+                                    if !tr.1.is_empty() {
+                                        Text(tr.1.clone()) .hint
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !page_data.keepsakes.is_empty() {
+                    Col .section {
+                        Text("PINNED KEEPSAKES") .section_label
+                        Row .chip_grid {
+                            for ks in page_data.keepsakes {
+                                Col(on_press: || {
+                                    crate::set_keepsake_target_id(&ks.0);
+                                    active_hub = "app".into();
+                                    active_channel = "Keepsake".into();
+                                }) .chip_card {
+                                    Text(ks.1.clone()) .chip_title
+                                    Text("View keepsake") .hint
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !page_data.groups.is_empty() {
+                    Col .section {
+                        Text("GROUPS") .section_label
+                        Row .chip_grid {
+                            for g in page_data.groups {
+                                Col .chip_card {
+                                    Text(g.clone()) .chip_title
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Profile Wall (`profile_wall_post` + `profile_wall_delete`)
+                Col .section {
+                    Text(format!("WALL ({})", page_data.wall_posts.len())) .section_label
+                    if page_data.wall_open && !crate::stack::is_guest_session() {
+                        Row .status_row {
+                            Input(
+                                bind value: wall_draft,
+                                placeholder: "Leave a note on the wall…",
+                                on_submit: submit_wall_post,
+                            ) .status_input
+                            Button("Post", on_press: submit_wall_post) .primary_btn
+                        }
+                    } else {
+                        if !page_data.wall_open {
+                            Text("This wall is closed to new posts.") .hint
+                        }
+                    }
+                    if page_data.wall_posts.is_empty() {
+                        Text("No wall posts yet.") .hint
+                    } else {
+                        for wp in page_data.wall_posts {
+                            Row .wall_card {
+                                Image(wp.author_avatar.clone()) .wall_av
+                                Col .wall_body {
+                                    Row .wall_head {
+                                        Row(on_press: || {
+                                            crate::set_profile_target_user(&wp.author_username);
+                                            reload_rev = reload_rev.wrapping_add(1);
+                                        }) .wall_author_btn {
+                                            Text(wp.author_name.clone()) .chip_title
+                                        }
+                                        Text(wp.at.clone()) .hint
+                                    }
+                                    Text(wp.body.clone()) .body_text
+                                }
+                                if wp.can_delete {
+                                    Row(on_press: || {
+                                        let pid = wp.id.clone();
+                                        forma_core::spawn_bg(move || {
+                                            let res = crate::stack::delete_profile_wall(&pid);
+                                            forma_core::post_ui_task(move || match res {
+                                                Ok(_) => {
+                                                    reload_rev.update(|r| *r = r.wrapping_add(1));
+                                                    crate::tawks_runtime::toast_info("Wall post deleted");
+                                                }
+                                                Err(e) => crate::tawks_runtime::toast_error(&e),
+                                            });
+                                        });
+                                    }) .icon_btn {
+                                        Icon("trash-2") .btn_icon
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if page_data.is_own {
+                    Col .section {
+                        Text("TODAY'S DAILY STREAKS") .section_label
+                        Row .daily_grid {
+                            for d in dailies {
+                                Col(on_press: || {
+                                    active_hub = "tawks".into();
+                                    active_channel = d.name.clone();
+                                }) .daily_card {
+                                    Text(d.name.clone()) .card_title
+                                    Text(d.streak_label.clone()) .hint
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .pane {
+        w: fill; h: fill; bg: @tawks.bg
+        radius: (0, 8, 0, 0); overflow: clip
+    }
+    .titlebar {
+        w: fill; h: 48; pad: (0, 16)
+        align: center; justify: between; bg: @tawks.bg
+    }
+    .titlebar_left { gap: 8; align: center }
+    .titlebar_right { gap: 6; align: center }
+    .title_icon { w: 16; h: 16; color: @tawks.primary }
+    .title_text { size: 14; weight: 600; color: @tawks.fg }
+    .pill_btn {
+        h: 30; pad: (0, 10); gap: 6; radius: 8; align: center; justify: center
+        bg: #ffffff0e; border: 1 #ffffff18
+        :hover { bg: #ffffff1a }
+        [active] { bg: #39ff1420; border: 1 #39ff1466 }
+    }
+    .pill_ico { w: 13; h: 13; color: #e4e4e7 }
+    .pill_lbl { size: 12; weight: 600; color: #fafafa }
+    .icon_btn {
+        w: 32; h: 32; radius: 6; align: center; justify: center
+        color: @tawks.muted
+        :hover { bg: @tawks.hover; color: @tawks.fg }
+    }
+    .btn_icon { w: 15; h: 15 }
+    .divider { w: fill; h: 1; bg: @tawks.border }
+    .scroll { w: fill; h: fill }
+    .content { w: fill; pad: 24; gap: 20 }
+    .hero_card {
+        w: fill; pad: 20; gap: 16; radius: 16
+        bg: #ffffff08; border: 1 #ffffff14; align: center
+    }
+    .card {
+        w: fill; pad: 16; gap: 10; radius: 12
+        bg: #ffffff06; border: 1 #ffffff12
+    }
+    .avatar { w: 64; h: 64; radius: 10; bg: #1e1e22 }
+    .hero_meta { w: fill; gap: 4 }
+    .hero_name { size: 20; weight: 700; color: #fafafa }
+    .hero_sub { size: 13; color: @tawks.muted }
+    .status_tag { size: 12; color: @tawks.primary }
+    .body_text { size: 13; color: #e4e4e7; wrap: true }
+    .section { w: fill; gap: 10 }
+    .section_label { size: 11; weight: 700; color: @tawks.muted }
+    .status_row { w: fill; gap: 10; align: center }
+    .edit_row { gap: 8; align: center }
+    .status_input {
+        w: fill; h: 36; pad: (0, 12); radius: 8
+        bg: #00000066; border: 1 #ffffff1a; size: 13; color: #ffffff
+    }
+    .primary_btn {
+        pad: (8, 16); radius: 8; size: 13; weight: 700
+        bg: @tawks.primary; color: @tawks.primary_fg
+        :hover { bg: #52ff33 }
+    }
+    .sec_btn {
+        pad: (8, 14); radius: 8; size: 12.5; weight: 600
+        bg: #ffffff12; color: #e4e4e7
+        :hover { bg: #ffffff1f }
+    }
+    .hint { size: 12; color: @tawks.muted }
+    .chip_grid { w: fill; gap: 10; wrap: true }
+    .chip_card {
+        pad: (10, 14); gap: 4; radius: 10
+        bg: #ffffff08; border: 1 #ffffff14
+        :hover { bg: #ffffff14; border: 1 @tawks.primary }
+    }
+    .chip_title { size: 13; weight: 600; color: #fafafa }
+    .wall_card {
+        w: fill; pad: 12; gap: 12; radius: 10
+        bg: #ffffff06; border: 1 #ffffff12; align: start
+    }
+    .wall_av { w: 32; h: 32; radius: 8; bg: #27272a }
+    .wall_body { w: fill; gap: 4 }
+    .wall_head { gap: 8; align: center }
+    .wall_author_btn { :hover { opacity: 0.85 } }
+    .daily_grid { w: fill; gap: 10; wrap: true }
+    .daily_card {
+        w: 170; pad: 12; gap: 4; radius: 12
+        bg: #ffffff08; border: 1 #ffffff14
+        :hover { bg: #ffffff12; border: 1 @tawks.primary }
+    }
+    .card_title { size: 14; weight: 600; color: #fafafa }
+}

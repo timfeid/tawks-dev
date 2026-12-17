@@ -14,7 +14,7 @@ everywhere else.
 
 | Tab | What it shows |
 | --- | --- |
-| Leaderboards | Online Ranked, Linked Career and Lab Rivals, per roster or league. Each name opens the player's Tawks profile when their account is linked; the arrow beside it opens their PuckLab page (`/skaters/<account>`, or `/clubs/<roster>/<account>` for a Lab club). |
+| Leaderboards | Online Ranked, Linked Career and Lab Rivals, per roster or league. Each name opens the player's Tawks player card when their account is linked; the arrow beside it opens their PuckLab page (`/skaters/<account>`, or `/clubs/<roster>/<account>` for a Lab club). |
 | My stats | Your rows from those same boards (rating and tier, Career points, Lab Rivals record and club), with a "Full stats and club on PuckLab" link to your PuckLab page. One `GET /v1/account` per open finds your account; nothing else is read. Without a link it says how to link. |
 | Chat | The channel's own chat (chat id `hockey-pucklab`), the way the NHL team hubs show theirs. Migration 0159 gives the channel its chats row. |
 

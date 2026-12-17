@@ -1,0 +1,479 @@
+// StudioModal.forma — Exact 3-Column OBS `studio-dialog.svelte` Modal
+
+use crate::lobby_rtc::{LobbyStateSnapshot, StudioSceneItem, StudioSourceItem};
+use crate::voice::{LobbyVideoSurface, LobbyVideoSurfaceProps};
+
+props {
+    bind rtc: LobbyStateSnapshot,
+}
+
+state {
+    add_source_open: bool = false,
+}
+
+derived {
+    indexed_studio_scenes: Vec<(usize, StudioSceneItem)> = rtc
+        .studio_scenes
+        .iter()
+        .cloned()
+        .enumerate()
+        .collect(),
+    active_studio_sources: Vec<(usize, StudioSourceItem)> = rtc
+        .studio_scenes
+        .get(rtc.studio_active_scene_idx)
+        .map(|sc| sc.sources.iter().cloned().enumerate().collect())
+        .unwrap_or_default(),
+    sel_src_name: String = rtc
+        .studio_scenes
+        .get(rtc.studio_active_scene_idx)
+        .and_then(|sc| sc.sources.get(rtc.studio_selected_source_idx))
+        .map(|s| s.name.clone())
+        .unwrap_or_default(),
+    sel_src_kind: String = rtc
+        .studio_scenes
+        .get(rtc.studio_active_scene_idx)
+        .and_then(|sc| sc.sources.get(rtc.studio_selected_source_idx))
+        .map(|s| s.kind.clone())
+        .unwrap_or_default(),
+}
+
+fn toggle_go_live() {
+    if crate::lobby_rtc::snapshot().go_live {
+        crate::lobby_rtc::stop_go_live();
+        crate::tawks_runtime::toast_info("Stream ended");
+    } else {
+        let cur = crate::lobby_rtc::snapshot();
+        crate::lobby_rtc::start_go_live(&cur.go_live_title, &cur.go_live_scene);
+        crate::tawks_runtime::toast_success("You are now LIVE!");
+    }
+    rtc = crate::lobby_rtc::snapshot();
+}
+
+view {
+    Overlay(on_dismiss: || {
+        crate::lobby_rtc::close_studio();
+        rtc = crate::lobby_rtc::snapshot();
+    }) .modal_backdrop {
+        Col .studio_dialog {
+            Col .studio_hdr {
+                Row .studio_hdr_top {
+                    Row .studio_hdr_left {
+                        Text("Stream studio") .modal_title
+                        if rtc.go_live {
+                            Row .studio_live_badge {
+                                Col .red_dot
+                                Text("LIVE {crate::lobby_rtc::format_elapsed(rtc.go_live_elapsed_secs)}") .studio_live_txt
+                            }
+                        } else {
+                            Text("Preview only. Nobody sees this yet.") .modal_sub
+                        }
+                    }
+                    Row .studio_hdr_actions {
+                        if rtc.go_live {
+                            Button("End stream", on_press: toggle_go_live) .danger_btn
+                        } else {
+                            Row(on_press: toggle_go_live) .primary_icon_btn {
+                                Icon("radio") .primary_btn_ico
+                                Text("Go live") .primary_btn_txt
+                            }
+                        }
+                        Button("Close", on_press: || {
+                            crate::lobby_rtc::close_studio();
+                            rtc = crate::lobby_rtc::snapshot();
+                        }) .ghost_text_btn
+                    }
+                }
+                Text(if rtc.go_live {
+                    "The lobby sees the preview below as your stream. Closing this window keeps you live."
+                } else {
+                    "Build your scenes, then go live. The lobby sees it where a shared screen would be."
+                }) .modal_sub
+            }
+            Col .divider
+
+            Scroll .studio_body_scroll {
+                Row .studio_grid {
+                    // Column 1: Scenes + Sources
+                    Col .studio_col_left {
+                        Col .studio_section {
+                            Row .sec_head {
+                                Text("Scenes") .sec_title
+                                Row(on_press: || {
+                                    crate::lobby_rtc::studio_add_scene();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .icon_sm_btn {
+                                    Icon("plus") .sm_ico
+                                }
+                            }
+                            Col .scene_list {
+                                for sc in indexed_studio_scenes.clone() {
+                                    Row(on_press: || {
+                                        crate::lobby_rtc::studio_select_scene(sc.0);
+                                        rtc = crate::lobby_rtc::snapshot();
+                                    }) .scene_row [active: rtc.studio_active_scene_idx == sc.0] {
+                                        Text(sc.1.name.clone()) .scene_name
+                                        if rtc.studio_active_scene_idx == sc.0 && rtc.go_live {
+                                            Text("LIVE") .scene_live_tag
+                                        } else {
+                                            if !sc.1.hotkey.is_empty() {
+                                                Text(sc.1.hotkey.clone()) .scene_hotkey
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Row .scene_tools {
+                                Row(on_press: || {
+                                    crate::lobby_rtc::studio_duplicate_scene();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .tool_btn {
+                                    Icon("copy") .sm_ico
+                                    Text("Copy") .tool_txt
+                                }
+                                Row(on_press: || {
+                                    crate::lobby_rtc::studio_delete_scene();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .tool_btn {
+                                    Icon("trash-2") .sm_ico
+                                    Text("Delete") .tool_txt
+                                }
+                            }
+                        }
+
+                        Col .studio_section {
+                            Row .sec_head {
+                                Text("Sources") .sec_title
+                                Col .act_anchor {
+                                    Row(on_press: || add_source_open = !add_source_open) .icon_sm_btn {
+                                        Icon("plus") .sm_ico
+                                    }
+                                    if add_source_open {
+                                        Popover(side: "right", on_dismiss: || add_source_open = false) .src_popover {
+                                            Text("Adding a source captures nothing until you press its capture button.") .src_pop_hint
+                                            Row(on_press: || { crate::lobby_rtc::studio_add_source("display", "Whole screen"); add_source_open = false; rtc = crate::lobby_rtc::snapshot(); }) .act_pop_row {
+                                                Icon("monitor") .act_pop_ico
+                                                Text("Whole screen") .act_pop_lbl
+                                            }
+                                            Row(on_press: || { crate::lobby_rtc::studio_add_source("window", "One window"); add_source_open = false; rtc = crate::lobby_rtc::snapshot(); }) .act_pop_row {
+                                                Icon("app-window") .act_pop_ico
+                                                Text("One window") .act_pop_lbl
+                                            }
+                                            Row(on_press: || { crate::lobby_rtc::studio_add_source("camera", "Camera"); add_source_open = false; rtc = crate::lobby_rtc::snapshot(); }) .act_pop_row {
+                                                Icon("camera") .act_pop_ico
+                                                Text("Camera") .act_pop_lbl
+                                            }
+                                            Row(on_press: || { crate::lobby_rtc::studio_add_source("text", "Text"); add_source_open = false; rtc = crate::lobby_rtc::snapshot(); }) .act_pop_row {
+                                                Icon("type") .act_pop_ico
+                                                Text("Text") .act_pop_lbl
+                                            }
+                                            Row(on_press: || { crate::lobby_rtc::studio_add_source("color", "Colour"); add_source_open = false; rtc = crate::lobby_rtc::snapshot(); }) .act_pop_row {
+                                                Icon("palette") .act_pop_ico
+                                                Text("Colour") .act_pop_lbl
+                                            }
+                                            Row(on_press: || { crate::lobby_rtc::studio_add_source("nameplate", "Name plate"); add_source_open = false; rtc = crate::lobby_rtc::snapshot(); }) .act_pop_row {
+                                                Icon("user") .act_pop_ico
+                                                Text("Name plate") .act_pop_lbl
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Col .scene_list {
+                                for item in active_studio_sources.clone() {
+                                    Row .source_item_row {
+                                        Row(on_press: || {
+                                            crate::lobby_rtc::studio_select_source(item.0);
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .scene_row [active: rtc.studio_selected_source_idx == item.0] {
+                                            Text(item.1.name.clone()) .scene_name
+                                            if (item.1.kind == "display" && rtc.studio_capturing_screen) || (item.1.kind == "camera" && rtc.studio_capturing_camera) {
+                                                Col .red_dot
+                                            }
+                                        }
+                                        Row(on_press: || {
+                                            crate::lobby_rtc::studio_toggle_source_visible(item.0);
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .icon_sm_btn {
+                                            Icon(if item.1.visible { "eye" } else { "eye-off" }) .sm_ico
+                                        }
+                                        Row(on_press: || {
+                                            crate::lobby_rtc::studio_toggle_source_locked(item.0);
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .icon_sm_btn {
+                                            Icon(if item.1.locked { "lock" } else { "lock-open" }) .sm_ico
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Column 2: Preview + Properties
+                    Col .studio_col_mid {
+                        Col .studio_preview_box [live: rtc.go_live] {
+                            LobbyVideoSurface()
+                        }
+                        Col .props_card {
+                            if !sel_src_name.is_empty() {
+                                Row .props_top {
+                                    Text(sel_src_name.clone()) .sec_title
+                                    Row .props_actions {
+                                        if sel_src_kind == "display" || sel_src_kind == "window" {
+                                            if rtc.studio_capturing_screen {
+                                                Button("Stop capturing", on_press: || {
+                                                    let k = sel_src_kind;
+                                                    crate::lobby_rtc::studio_toggle_capture(&k);
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .danger_btn_sm
+                                            } else {
+                                                Button(if sel_src_kind == "window" { "Choose a window" } else { "Choose a screen" }, on_press: || {
+                                                    let k = sel_src_kind;
+                                                    crate::lobby_rtc::studio_toggle_capture(&k);
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .sec_btn_sm
+                                            }
+                                        }
+                                        if sel_src_kind == "camera" {
+                                            if rtc.studio_capturing_camera {
+                                                Button("Stop camera", on_press: || {
+                                                    crate::lobby_rtc::studio_toggle_capture("camera");
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .danger_btn_sm
+                                            } else {
+                                                Button("Start camera", on_press: || {
+                                                    crate::lobby_rtc::studio_toggle_capture("camera");
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .sec_btn_sm
+                                            }
+                                        }
+                                        Row(on_press: || {
+                                            crate::lobby_rtc::studio_remove_selected_source();
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .icon_sm_btn {
+                                            Icon("trash-2") .sm_ico
+                                        }
+                                    }
+                                }
+                                Text("Hold Shift while dragging to stop snapping. Real X11 desktop and V4L2 camera captures stream directly to LiveKit.") .props_hint
+                            } else {
+                                Text("Select a source to move, resize or change it. Hold Shift while dragging to stop it snapping.") .props_hint
+                            }
+                        }
+                    }
+
+                    // Column 3: Capturing now + Audio + Output
+                    Col .studio_col_right {
+                        Col .studio_section {
+                            Text("Capturing now") .sec_title
+                            if rtc.studio_capturing_screen || rtc.studio_capturing_camera || rtc.studio_mic_in_stream {
+                                if rtc.studio_capturing_screen {
+                                    Row .cap_row {
+                                        Col .red_dot
+                                        Text("Whole screen, with sound") .cap_txt
+                                    }
+                                }
+                                if rtc.studio_capturing_camera {
+                                    Row .cap_row {
+                                        Col .red_dot
+                                        Text("Camera (/dev/video0)") .cap_txt
+                                    }
+                                }
+                                if rtc.studio_mic_in_stream {
+                                    Row .cap_row {
+                                        Col .red_dot
+                                        Text("Microphone") .cap_txt
+                                    }
+                                }
+                            } else {
+                                Row .cap_row {
+                                    Icon("video") .sm_ico
+                                    Text("Nothing. Captures start when you press their button.") .props_hint
+                                }
+                            }
+                        }
+
+                        Col .studio_section {
+                            Text("Sound in the stream") .sec_title
+                            Row .sec_head {
+                                Text("Microphone") .cap_txt
+                                Text("{rtc.studio_mic_vol}%") .scene_hotkey
+                            }
+                            Row .cap_row {
+                                Row(on_press: || {
+                                    crate::lobby_rtc::studio_toggle_mic_mute();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .icon_sm_btn [danger: rtc.studio_mic_muted] {
+                                    Icon(if rtc.studio_mic_muted { "volume-x" } else { "volume-2" }) .sm_ico
+                                }
+                                Row(on_press: || {
+                                    crate::lobby_rtc::studio_toggle_mic_in_stream();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .mic_toggle_row {
+                                    Col .sw_track [on: rtc.studio_mic_in_stream] {
+                                        Col .sw_knob [on: rtc.studio_mic_in_stream]
+                                    }
+                                    Text("Add my microphone to the stream") .cap_txt
+                                }
+                            }
+                            Text("Lobby voices are never mixed in, so nobody hears themselves back.") .props_hint
+                        }
+
+                        Col .studio_section {
+                            Text("Output") .sec_title
+                            Row .out_grid {
+                                Row(on_press: || { crate::lobby_rtc::studio_cycle_res(); rtc = crate::lobby_rtc::snapshot(); }) .out_select {
+                                    Text(rtc.studio_res.clone()) .cap_txt
+                                }
+                                Row(on_press: || { crate::lobby_rtc::studio_cycle_fps(); rtc = crate::lobby_rtc::snapshot(); }) .out_select {
+                                    Text("{rtc.studio_fps} fps") .cap_txt
+                                }
+                            }
+                            Row .out_grid {
+                                Row(on_press: || { crate::lobby_rtc::studio_cycle_quality(); rtc = crate::lobby_rtc::snapshot(); }) .out_select {
+                                    Text(if rtc.studio_quality == "low" { "Light" } else { if rtc.studio_quality == "high" { "Sharp" } else { "Balanced" } }) .cap_txt
+                                }
+                                Row(on_press: || { crate::lobby_rtc::studio_toggle_transition(); rtc = crate::lobby_rtc::snapshot(); }) .out_select {
+                                    Text(if rtc.studio_transition == "cut" { "Cut" } else { "Fade" }) .cap_txt
+                                }
+                            }
+                            Text(crate::lobby_rtc::studio_bitrate_label(&rtc.studio_res, rtc.studio_fps, &rtc.studio_quality)) .props_hint
+                            Row .sec_head {
+                                Text("Picture") .props_hint
+                                Text("{rtc.studio_fps} fps") .scene_hotkey
+                            }
+                            Row .sec_head {
+                                Text("Sent frames") .props_hint
+                                Text("{rtc.video_frames_sent}") .scene_hotkey
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .divider { w: fill; h: 1; bg: @tawks.border }
+    .red_dot { w: 8; h: 8; radius: 99; bg: #ef4444 }
+    .modal_backdrop {
+        w: fill; h: fill; bg: #000000aa; align: center; justify: center
+    }
+    .modal_title { size: 16; weight: 600; color: #fafafa }
+    .modal_sub { size: 12.5; color: #a1a1aa }
+    .act_anchor { align: start }
+    .act_pop_row {
+        w: fill; pad: (8, 10); gap: 8; radius: 6; align: center
+        :hover { bg: #ffffff14 }
+    }
+    .act_pop_ico { w: 14; h: 14; color: #a1a1aa }
+    .act_pop_lbl { size: 13; color: #fafafa }
+    .primary_icon_btn {
+        h: 36; pad: (0, 14); gap: 7; radius: 6; bg: @tawks.primary; align: center
+        :hover { bg: #4cff2e }
+    }
+    .primary_btn_ico { w: 15; h: 15; color: @tawks.primary_fg }
+    .primary_btn_txt { size: 13; weight: 600; color: @tawks.primary_fg }
+    .danger_btn {
+        h: 36; pad: (0, 14); radius: 6; bg: #dc2626; color: #ffffff; size: 13; weight: 600
+        :hover { bg: #ef4444 }
+    }
+    .danger_btn_sm {
+        h: 28; pad: (0, 10); radius: 6; bg: #dc2626; color: #ffffff; size: 12; weight: 600
+        :hover { bg: #ef4444 }
+    }
+    .sec_btn_sm {
+        h: 28; pad: (0, 10); radius: 6; bg: #27272a; color: #fafafa; size: 12; weight: 500
+        :hover { bg: #3f3f46 }
+    }
+    .ghost_text_btn {
+        h: 36; pad: (0, 14); radius: 6; bg: transparent; color: #d4d4d8
+        size: 13; weight: 500
+        :hover { bg: #ffffff14; color: #ffffff }
+    }
+
+    .studio_dialog {
+        w: 1240; max_h: 820; radius: 12; overflow: clip
+        bg: #0c0c0e; border: 1 #ffffff1c
+    }
+    .studio_hdr { w: fill; pad: (16, 20); gap: 6 }
+    .studio_hdr_top { w: fill; align: center; justify: between; gap: 12 }
+    .studio_hdr_left { gap: 12; align: center }
+    .studio_hdr_actions { gap: 8; align: center }
+    .studio_live_badge {
+        pad: (4, 9); gap: 6; radius: 6; align: center
+        bg: #ef44441a; border: 1 #ef444466
+    }
+    .studio_live_txt { size: 12; font: mono; weight: 700; color: #ef4444 }
+
+    .studio_body_scroll { w: fill; max_h: 700; pad: 18 }
+    .studio_grid { w: fill; gap: 16; align: start }
+    .studio_col_left { w: 236; gap: 16 }
+    .studio_col_mid { w: fill; gap: 12 }
+    .studio_col_right { w: 276; gap: 18 }
+
+    .studio_section { w: fill; gap: 8 }
+    .sec_head { w: fill; align: center; justify: between }
+    .sec_title { size: 13.5; weight: 600; color: #fafafa }
+    .icon_sm_btn {
+        w: 28; h: 28; radius: 6; align: center; justify: center
+        :hover { bg: #ffffff14 }
+        [danger] { bg: #dc2626 }
+    }
+    .sm_ico { w: 14; h: 14; color: #d4d4d8 }
+    .scene_list { w: fill; gap: 4 }
+    .scene_row {
+        w: fill; h: 34; pad: (0, 10); gap: 8; radius: 6; align: center; justify: between
+        :hover { bg: #ffffff10 }
+        [active] { bg: #27272a }
+    }
+    .scene_name { size: 13; color: #fafafa }
+    .scene_live_tag { size: 11; font: mono; weight: 700; color: #ef4444 }
+    .scene_hotkey { size: 11.5; font: mono; color: #71717a }
+    .scene_tools { w: fill; gap: 6 }
+    .tool_btn {
+        w: fill; h: 30; gap: 6; radius: 6; align: center; justify: center
+        bg: #141417; border: 1 #ffffff14
+        :hover { bg: #27272a }
+    }
+    .tool_txt { size: 12; color: #d4d4d8 }
+
+    .source_item_row { w: fill; gap: 2; align: center }
+    .src_popover {
+        w: 260; pad: 6; gap: 2; radius: 8
+        bg: #141417; border: 1 #ffffff1f
+    }
+    .src_pop_hint { size: 11.5; color: #a1a1aa; pad: (6, 8) }
+
+    .studio_preview_box {
+        w: fill; radius: 6; overflow: clip
+        bg: #000000; border: 1 #ffffff1a
+        [live] { border: 2 #ef4444aa }
+    }
+    .props_card {
+        w: fill; pad: 14; gap: 10; radius: 6
+        bg: #111114; border: 1 #ffffff16
+    }
+    .props_top { w: fill; align: center; justify: between; gap: 10 }
+    .props_actions { gap: 6; align: center }
+    .props_hint { w: fill; size: 12; color: #a1a1aa }
+
+    .cap_row { w: fill; gap: 8; align: center }
+    .cap_txt { w: fill; size: 12.5; color: #e4e4e7 }
+    .mic_toggle_row { w: fill; gap: 8; align: center }
+    .sw_track {
+        w: 34; h: 20; pad: (0, 2); radius: 999; align: center; justify: start
+        bg: #27272a; border: 1 #ffffff1f
+        [on] { bg: @tawks.primary; justify: end }
+    }
+    .sw_knob {
+        w: 14; h: 14; radius: 999; bg: #ffffff
+        [on] { bg: #09090b }
+    }
+    .out_grid { w: fill; gap: 8 }
+    .out_select {
+        w: fill; h: 34; pad: (0, 10); radius: 6; align: center; justify: center
+        bg: #141417; border: 1 #ffffff1a
+        :hover { bg: #27272a }
+    }
+}

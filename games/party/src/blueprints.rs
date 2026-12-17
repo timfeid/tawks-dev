@@ -29,6 +29,9 @@ pub const LOOK_SECONDS: f32 = SHOT_SECONDS * 4.0;
 pub const AFTER_FIRST_SECONDS: f32 = 5.0;
 pub const REVEAL_SECONDS: f32 = 3.5;
 pub const LOCKOUT_SECONDS: f32 = 2.0;
+/// A wrong pick from the four choices costs more than a wrong typed word, so
+/// the choices cannot all be tried in turn before the object is revealed.
+pub const PICK_LOCKOUT_SECONDS: f32 = 4.5;
 /// When the controller's four choices open: the start of the blueprint shot.
 pub const CHOICES_AT: f32 = SHOT_SECONDS * 2.0;
 /// Points by the order of right answers; everyone after the last gets the last.
@@ -592,7 +595,12 @@ impl Blueprints {
             events.push(json!({ "kind": "solved", "seat": seat, "rank": rank, "points": points }));
         } else {
             let player = &mut self.players[index];
-            player.locked_until = clock + LOCKOUT_SECONDS;
+            player.locked_until = clock
+                + if picked {
+                    PICK_LOCKOUT_SECONDS
+                } else {
+                    LOCKOUT_SECONDS
+                };
             player.misses += 1;
             events.push(json!({
                 "kind": "miss",

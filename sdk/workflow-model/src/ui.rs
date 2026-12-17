@@ -250,6 +250,16 @@ pub fn discussion(
     })
 }
 
+/// A player showcase card read from the response object at `key`.
+pub fn player_card(key: impl Into<String>) -> WorkflowDisplay {
+    display(DisplayType::PlayerCard { key: key.into() })
+}
+
+/// A cosmetic / award / item showcase preview read from the response object at `key`.
+pub fn cosmetic_preview(key: impl Into<String>) -> WorkflowDisplay {
+    display(DisplayType::CosmeticPreview { key: key.into() })
+}
+
 /// A whole panel that opens `href`.
 pub fn link_card(href: impl Into<String>, content: Vec<WorkflowDisplay>) -> WorkflowDisplay {
     link(href, LinkStyle::Card, content)
@@ -375,7 +385,7 @@ pub fn stat(value: impl Into<String>, label: impl Into<String>) -> WorkflowDispl
 }
 
 pub fn meter(percent: impl Into<String>) -> WorkflowDisplay {
-    display(DisplayType::Meter { label: None, value: None, percent: percent.into(), tone: String::new() })
+    display(DisplayType::Meter { label: None, value: None, percent: percent.into(), tone: String::new(), ranked: false })
 }
 
 /// A line, bar or area chart of the rows at `items_key`. `x` and `y` name fields
@@ -468,6 +478,27 @@ pub fn media(src: impl Into<String>, alt: impl Into<String>, aspect: Aspect, siz
         caption: vec![],
         tint: String::new(),
         caption_placement: CaptionPlacement::Over,
+    })
+}
+
+/// The first renderer that plays a private hub's videos from their stable
+/// addresses, with captions and chapters.
+pub const HUB_VIDEO_RENDERER: u32 = 6;
+
+/// A video player with English captions from `captions` and chapters from the
+/// response list `chapters_key`; see `DisplayType::Video`. Older renderers can't
+/// play a private hub's video, so gate it on `renderer_at_least(HUB_VIDEO_RENDERER)`.
+pub fn video_player(
+    src: impl Into<String>,
+    poster: impl Into<String>,
+    captions: impl Into<String>,
+    chapters_key: impl Into<String>,
+) -> WorkflowDisplay {
+    display(DisplayType::Video {
+        src: src.into(),
+        poster_src: Some(poster.into()),
+        captions_src: Some(captions.into()),
+        chapters_key: Some(chapters_key.into()),
     })
 }
 
@@ -571,7 +602,7 @@ impl HeroBuilder {
 }
 
 pub fn section(title: impl Into<String>) -> SectionBuilder {
-    SectionBuilder { eyebrow: None, title: title.into(), lead: None, aside: vec![], content: vec![] }
+    SectionBuilder { eyebrow: None, title: title.into(), lead: None, aside: vec![], content: vec![], open: false, info: vec![] }
 }
 
 pub struct SectionBuilder {
@@ -580,9 +611,23 @@ pub struct SectionBuilder {
     lead: Option<String>,
     aside: Vec<WorkflowDisplay>,
     content: Vec<WorkflowDisplay>,
+    open: bool,
+    info: Vec<WorkflowDisplay>,
 }
 
 impl SectionBuilder {
+    /// Leaves out the rule above the section.
+    pub fn open(mut self) -> Self {
+        self.open = true;
+        self
+    }
+
+    /// An explanation of the section behind a small button beside its title.
+    pub fn info(mut self, content: Vec<WorkflowDisplay>) -> Self {
+        self.info = content;
+        self
+    }
+
     pub fn eyebrow(mut self, s: impl Into<String>) -> Self {
         self.eyebrow = Some(s.into());
         self
@@ -610,6 +655,8 @@ impl SectionBuilder {
             lead: self.lead,
             aside: self.aside,
             content: self.content,
+            open: self.open,
+            info: self.info,
         })
     }
 }
@@ -811,6 +858,14 @@ impl WorkflowDisplay {
     pub fn valued(mut self, text: impl Into<String>) -> Self {
         if let DisplayType::Meter { value, .. } = &mut self.r#type {
             *value = Some(text.into());
+        }
+        self
+    }
+
+    /// Draws a meter as a standing among others; see `DisplayType::Meter`.
+    pub fn ranked(mut self) -> Self {
+        if let DisplayType::Meter { ranked, .. } = &mut self.r#type {
+            *ranked = true;
         }
         self
     }
@@ -1117,6 +1172,26 @@ mod tests {
     }
 
     #[test]
+    fn a_page_takes_one_accent_and_reads_without_one() {
+        let page = |accent: &str| {
+            crate::builder::WorkflowVisualBuilder::new("p")
+                .page(PageWidth::Normal, vec![])
+                .accent_from(accent)
+                .build()
+        };
+        let wire = serde_json::to_value(page("{tp_accent}")).unwrap();
+        assert_eq!(wire["display"]["Page"]["accent"], "{tp_accent}");
+        let wire = serde_json::to_value(page("red; background: url(x)")).unwrap();
+        assert!(wire["display"]["Page"].get("accent").is_none());
+
+        let older = json!({ "id": "p", "display": { "Page": { "width": "Normal", "content": [] } } });
+        let read: crate::WorkflowVisual = serde_json::from_value(older).unwrap();
+        assert!(matches!(read.display, crate::DisplayVisual::Page { accent: None, .. }));
+        let unsafe_accent = json!({ "Page": { "width": "Normal", "content": [], "accent": "url(x)" } });
+        assert!(serde_json::from_value::<crate::DisplayVisual>(unsafe_accent).is_err());
+    }
+
+    #[test]
     fn an_accent_is_only_ever_a_colour() {
         let row = list_row("Devils").accent_from("{r.accent}");
         assert!(matches!(&row.r#type, DisplayType::Row { accent: Some(a), .. } if a.as_str() == "{r.accent}"));
@@ -1211,6 +1286,24 @@ mod tests {
         assert!(matches!(read.r#type, DisplayType::Discussion { inline: false, start: None, .. }));
         let page = discussion("{c}", "{m}", "r", "c").inline().about("{story.title}");
         assert!(matches!(&page.r#type, DisplayType::Discussion { inline: true, title: Some(t), .. } if t == "{story.title}"));
+    }
+
+    #[test]
+    fn plain_meters_and_sections_serialize_as_before() {
+        let plain = serde_json::to_value(meter("{pct}")).unwrap();
+        assert!(plain["type"]["Meter"].get("ranked").is_none());
+        assert_eq!(serde_json::to_value(meter("{pct}").ranked()).unwrap()["type"]["Meter"]["ranked"], true);
+        let ruled = serde_json::to_value(section("News").build()).unwrap();
+        assert!(ruled["type"]["Section"].get("open").is_none());
+        assert_eq!(serde_json::to_value(section("News").open().build()).unwrap()["type"]["Section"]["open"], true);
+        assert!(ruled["type"]["Section"].get("info").is_none());
+        let explained = serde_json::to_value(section("News").info(vec![body("Why")]).build()).unwrap();
+        assert_eq!(explained["type"]["Section"]["info"].as_array().unwrap().len(), 1);
+        let older: WorkflowDisplay = serde_json::from_value(json!({
+            "type": { "Meter": { "label": null, "value": null, "percent": "5", "tone": "" } }
+        }))
+        .unwrap();
+        assert!(matches!(older.r#type, DisplayType::Meter { ranked: false, .. }));
     }
 
     #[test]

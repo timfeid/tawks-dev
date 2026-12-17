@@ -44,7 +44,7 @@ impl CityGame {
         let best = self
             .bags
             .iter_mut()
-            .filter(|b| b.carrier.is_none() && reach(at, b.at, range))
+            .filter(|b| b.carrier.is_none() && self.map.reach(at, b.at, range))
             .min_by(|a, b| distance(a.at, at).total_cmp(&distance(b.at, at)));
         if let Some(b) = best {
             b.carrier = Some(seat);
@@ -73,7 +73,8 @@ impl CityGame {
         };
         let Some(index) = index else { return };
         self.bags.remove(index);
-        self.night_score[if side == Side::Police { 0 } else { 1 }] += 1;
+        self.night_score[if side == Side::Police { 0 } else { 1 }] +=
+            if self.last_call() { 2 } else { 1 };
         if let Some(job) = self.jobs.last_mut() {
             if side == Side::Crew {
                 job.bags_delivered += 1;
@@ -82,6 +83,20 @@ impl CityGame {
                 job.bags_recovered += 1;
             }
         }
+        self.story(
+            match (side, carrier) {
+                (Side::Crew, _) => "bag_delivered",
+                (Side::Police, Some(_)) => "bag_seized",
+                (Side::Police, None) => "bag_recovered",
+            },
+            carrier,
+        );
+        if self.config.quick {
+            self.resolve(
+                side,
+                if side == Side::Crew { "The crew got the bag out" } else { "Police got the bag" },
+            );
+        }
         if self.bags.is_empty() {
             self.end_job(message);
         }
@@ -89,10 +104,24 @@ impl CityGame {
     /// The vault opens and spills its bags on the vault floor.
     pub(super) fn spill_bags(&mut self) {
         let count = self.config.bags.unwrap_or(self.tuning.bags);
+        let bank = self.bank_spot();
         self.bags = (0..count)
-            .map(|i| Bag {
-                at: (BANK.0 - 0.6 + i as f32 * 0.9, BANK.1 - 1.4),
-                carrier: None,
+            .map(|i| {
+                let candidate = (bank.0 - 0.6 + i as f32 * 0.9, bank.1 - 1.4);
+                let at = if self.map.walkable(candidate)
+                    && self.map.room_at(candidate) == self.map.room_at(bank)
+                {
+                    candidate
+                } else {
+                    let angle = i as f32 * 1.4;
+                    let alt = (bank.0 + angle.cos() * 0.8, bank.1 + angle.sin() * 0.8);
+                    if self.map.walkable(alt) && self.map.room_at(alt) == self.map.room_at(bank) {
+                        alt
+                    } else {
+                        bank
+                    }
+                };
+                Bag { at, carrier: None }
             })
             .collect();
     }

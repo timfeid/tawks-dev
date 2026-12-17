@@ -13,7 +13,7 @@ use physics::{Body, V2, World};
 
 pub const KEY: &str = "teeter";
 /// Building time, until the horn.
-pub const PLAY_SECONDS: f32 = 68.0;
+pub const PLAY_SECONDS: f32 = 200.0;
 /// After the horn the sea gets one last say before the towers are measured.
 pub const SETTLE_SECONDS: f32 = 4.0;
 pub const ROUND_SECONDS: f32 = PLAY_SECONDS + SETTLE_SECONDS;
@@ -24,7 +24,7 @@ pub const HOVER_RANGE: f32 = 4.2;
 pub const DROP_COOLDOWN: f32 = 0.9;
 /// Height lost for every piece that ends up in the water.
 pub const LOST_PENALTY: f32 = 0.5;
-pub const MAX_PIECES: usize = 40;
+pub const MAX_PIECES: usize = 120;
 /// Rafts sit side by side this far apart; the client lays them out.
 pub const LANE_SPACING: f32 = 11.0;
 /// A piece whose centre of mass sinks below this is in the sea.
@@ -454,6 +454,7 @@ pub struct TowerTeeter {
     rng: StdRng,
     brains: Vec<(u8, Brain)>,
     horn: bool,
+    play_seconds: f32,
     /// Imagined drops this tick, shared by every bot so a room of them
     /// thinking at once never makes one tick slow.
     imagined: u32,
@@ -506,6 +507,7 @@ impl TowerTeeter {
             rng,
             brains,
             horn: false,
+            play_seconds: PLAY_SECONDS,
             imagined: 0,
             warned: Vec::new(),
             placements: None,
@@ -525,7 +527,7 @@ impl TowerTeeter {
     }
 
     pub fn building(&self) -> bool {
-        self.time < PLAY_SECONDS && self.placements.is_none()
+        self.time < self.play_seconds && self.placements.is_none()
     }
 
     /// Takes one player's aim and, if they let go and may, drops their piece.
@@ -583,7 +585,7 @@ impl TowerTeeter {
         events.push(json!({
             "kind": "final",
             "standings": groups,
-            "scores": self.rafts.iter().map(|r| json!({"seat": r.seat, "height": round(r.height), "lost": r.lost, "score": round(r.score())})).collect::<Vec<_>>(),
+            "scores": self.rafts.iter().map(|r| json!({"seat": r.seat, "height": round(r.height.max(0.0)), "lost": r.lost, "score": round(r.score().max(0.0))})).collect::<Vec<_>>(),
         }));
         self.placements = Some(groups);
     }
@@ -596,7 +598,7 @@ impl TowerTeeter {
         let level = Skill(brain.skill).level();
         let raft = &self.rafts[index];
         let mut nerve = 5.5 + brain.greed * 8.0;
-        let left = PLAY_SECONDS - self.time;
+        let left = self.play_seconds - self.time;
         if left < 8.0 {
             nerve += 2.0 + brain.greed * 6.0;
         }
@@ -619,7 +621,7 @@ impl TowerTeeter {
         if behind > 1.5 && self.time > 30.0 {
             greed += 0.15;
         }
-        if self.time > PLAY_SECONDS - 14.0 {
+        if self.time > self.play_seconds - 14.0 {
             greed += 0.15;
         }
         let greedy = self.rng.random_bool(greed.clamp(0.0, 0.9) as f64);
@@ -790,22 +792,32 @@ impl Bout for TowerTeeter {
         KEY
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.play_seconds = secs.clamp(35.0, PLAY_SECONDS);
+            }
+        }
+    }
+
     fn setup(&self) -> Value {
         json!({
             "game": KEY,
             "lane_spacing": LANE_SPACING,
             "raft": [RAFT_HALF_WIDTH, RAFT_HALF_HEIGHT],
             "hover": HOVER_RANGE,
-            "horn": PLAY_SECONDS,
+            "horn": self.play_seconds,
             "lanes": self.rafts.iter().map(|r| json!({"seat": r.seat, "x": self.lane_x(r.lane)})).collect::<Vec<_>>(),
         })
     }
 
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
         self.imagined = 0;
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         for i in 0..self.rafts.len() {
             let seat = self.rafts[i].seat;
             if let Some((_, input)) = inputs.iter().find(|(s, _)| *s == seat) {
@@ -817,7 +829,7 @@ impl Bout for TowerTeeter {
             if !self.warned.iter().any(|w| (w - start).abs() < 0.01) {
                 self.warned.push(start);
                 events.push(
-                    json!({"kind": "swell", "in": round(due), "final": start >= PLAY_SECONDS}),
+                    json!({"kind": "swell", "in": round(due), "final": start >= self.play_seconds}),
                 );
             }
         }
@@ -865,11 +877,11 @@ impl Bout for TowerTeeter {
             }
             raft.peak = (raft.peak - dt * 0.4).max(raft.height);
         }
-        if !self.horn && self.time >= PLAY_SECONDS {
+        if !self.horn && self.time >= self.play_seconds {
             self.horn = true;
             events.push(json!({"kind": "horn"}));
         }
-        if self.time >= ROUND_SECONDS {
+        if self.time >= self.play_seconds + SETTLE_SECONDS {
             self.settle(events);
         }
     }
@@ -955,8 +967,8 @@ impl Bout for TowerTeeter {
         json!({
             "game": KEY,
             "time": r2(self.time),
-            "limit": ROUND_SECONDS,
-            "horn": PLAY_SECONDS,
+            "limit": self.play_seconds + SETTLE_SECONDS,
+            "horn": self.play_seconds,
             "building": self.building(),
             "sea": {
                 "level": r2(Sea::level(self.time)),
@@ -980,11 +992,11 @@ impl Bout for TowerTeeter {
                     "y": r2(0.2 + pose.y * 0.4),
                     "yaw": 0.0,
                     "lane": lane,
-                    "tower": r2(r.height),
-                    "best": r2(r.best),
+                    "tower": r2(r.height.max(0.0)),
+                    "best": r2(r.best.max(0.0)),
                     "lost": r.lost,
                     "placed": r.placed,
-                    "score": r2(r.score()),
+                    "score": r2(r.score().max(0.0)),
                     "cursor": r2(r.cursor),
                     "angle": round(r.angle),
                     "held": held,

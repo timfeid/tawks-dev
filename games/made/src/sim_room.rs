@@ -227,6 +227,10 @@ impl SimRoom {
             RoomCmd::Join { conn, claims, out } => {
                 if self.config.is_none()
                     || claims.version > self.config.as_ref().map(|c| c.version).unwrap_or(0)
+                    || self
+                        .config
+                        .as_ref()
+                        .is_some_and(|c| c.activity_id != claims.activity_id)
                 {
                     self.load_config().await;
                 }

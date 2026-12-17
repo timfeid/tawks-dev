@@ -48,6 +48,8 @@
     parked=false,
     poppedOut=false,
     onpopout,
+    oneditcopy,
+    copying=false,
   }: {
     workflow?: WorkflowResource;
     /** A recorder's watch-only pass, in place of joining through a workflow. */
@@ -55,6 +57,10 @@
     parked?:boolean;
     poppedOut?:boolean;
     onpopout?:()=>void;
+    /** Opens the viewer's own editable copy of this classic, when they may make one. */
+    oneditcopy?:()=>void;
+    /** The copy is being made. */
+    copying?:boolean;
   } = $props();
   const provider = getContext<WorkflowStateProvider>('workflow-provider');
   const filming = $derived(!!watchPass);
@@ -81,6 +87,15 @@
   let status = $state<ConnectionStatus>('connecting');
   let feedbackResult=$state<import('./party/protocol').FeedbackResult|null>(null);
   let errorMessage = $state<string | null>(null);
+  /** Each seated character as it is dressed, for the table games' portraits. */
+  const seatLooks = $derived.by(() => {
+    const looks = new Map(roster.map((c) => [c.id, c]));
+    for (const member of room?.members ?? []) {
+      const base = looks.get(member.character);
+      if (base && member.costume) looks.set(member.character, { ...base, costume: member.costume });
+    }
+    return looks;
+  });
   let timeLeft = $state<number | null>(null);
   let showGo = $state(false);
   let muted = $state(false);
@@ -100,6 +115,7 @@
   const briefing = $derived(room?.phase.name === 'countdown' || room?.phase.name === 'practice');
   const briefHidden = $derived(pointerLocked && clickedIntoBout);
   let hud = $state<BoutHud | null>(null);
+  let nativeOnlyBout = $state<string | null>(null);
   let replayStatus=$state<ReplayStatus|null>(null);
   let mySeatNow = $derived(room?.members.find((m) => m.user_id === me)?.seat ?? null);
   let drainingMe = $derived(
@@ -171,12 +187,22 @@
     recamera?.();
   }
 
+  /** Each lobby entry for the room has its own join action, named after its workflow. */
+  function joinAction(workflowId: string) {
+    if (/^wf-classic-.+-bot$/.test(workflowId)) return 'games.classic.join';
+    const entry = /^wf-(coven|landlord)-bot$/.exec(workflowId)?.[1];
+    return `games.${entry ?? 'party'}.join`;
+  }
+
   function refreshPass() {
     if (refreshing || filming || !workflow) return;
     refreshing = true;
-    void submitServerAction(provider, workflow.instance_id, { lobby_id: (workflow.responses?.lobby_id as string) ?? null }, 'games.party.join');
+    void submitServerAction(provider, workflow.instance_id, { lobby_id: (workflow.responses?.lobby_id as string) ?? null }, joinAction(workflow.workflow_id));
     setTimeout(() => (refreshing = false), 3000);
   }
+
+  /** Landlord explains a refused move beside the hand, where the player is looking. */
+  const tableShowsErrors = $derived(room?.minigame === 'landlord' && room.phase.name !== 'lobby');
 
   function send(msg: ClientMsg) {
     if(msg.type==='join_candy_visit'){candyJoining=true;captureCandy?.();}
@@ -361,11 +387,19 @@
       recamera?.();
       if (!key) {
         loading = '';
+        nativeOnlyBout = null;
         return;
       }
       if (loading === key) return;
+      const promise = loadBout(key);
+      if (!promise) {
+        loading = '';
+        nativeOnlyBout = key;
+        return;
+      }
+      nativeOnlyBout = null;
       loading = key;
-      loadBout(key)?.then((module) => {
+      promise.then((module) => {
         if (stopped || loading !== key) return;
         loading = '';
         bout = { key, module, renderer: module.create(host) };
@@ -512,7 +546,7 @@
       if (!atTable) return;
       onPointerMove(event);
       aimRay.setFromCamera(pointer, camera);
-      const found = room?.minigame === 'landlord' ? landlordTable.pick(aimRay) : covenTable.pick(aimRay);
+      const found = room?.minigame === 'coven' ? covenTable.pick(aimRay) : null;
       if (found) covenHit = { ...found, at: performance.now() };
     };
     canvas.addEventListener('click', onTableClick);
@@ -1081,6 +1115,8 @@
       if (!connection) return;
       if(parked!==wasParked){sfx?.setSuspended(parked);wasParked=parked;}
       if(parked){controls.enabled=false;controls.clearHeld();controls.capture(false);if(input)input.enabled=false;actionPressed=false;rightVacuumHeld=false;rightVacuumOwned=false;chargeFrom=null;lobTurn.clear();pendingFacing=null;return;}
+      // Landlord's HUD draws the whole table over the stage, so the scene behind it is never seen.
+      if(currentRoom()?.minigame==='landlord'&&['table','game_over'].includes(currentRoom()?.phase.name??'')){controls.enabled=false;controls.clearHeld();controls.capture(false);if(input)input.enabled=false;return;}
       const boardPlayback=connection.replay.sampleBoard(time);
       const room=boardPlayback?.room??currentRoom();
       if(boardPlayback){dt=boardPlayback.dt;time=boardPlayback.time;}
@@ -1129,7 +1165,7 @@
         covenTable.sync(covenView, members, rosterMap);
         covenTable.update(time, dt);
       } else if (tableKey === 'landlord') {
-        landlordTable.sync(landlordView, members, rosterMap);
+        landlordTable.sync(members, rosterMap);
         landlordTable.update(time);
       }
       if (room?.phase.name === 'lobby') {
@@ -1801,6 +1837,33 @@
   {#if drainingMe && room?.board?.vacuum && mySeatNow !== null}
     <BraceBeat vacuum={room.board.vacuum} seat={mySeatNow} button={keyName(settings().keys.action[0] ?? 'Space')} />
   {/if}
+  {#if nativeOnlyBout && room && ['practice', 'countdown', 'playing'].includes(room.phase.name)}
+    <div
+      class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-slate-950/80 p-6 backdrop-blur-sm"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="w-full max-w-md rounded-2xl border border-amber-400/30 bg-slate-900/95 p-6 text-slate-100 shadow-2xl">
+        <div class="text-xs font-bold uppercase tracking-[0.18em] text-amber-300">Native Tawkathon Bout</div>
+        <h2 class="mt-1 text-2xl font-black text-white">{room.minigame_name || nativeOnlyBout}</h2>
+        <p class="mt-2 text-sm text-slate-300">
+          This bout renders in the native Tawkathon desktop client. Live room standings remain synced below while the match runs.
+        </p>
+        {#if room.members.length > 0}
+          <div class="mt-4 divide-y divide-white/10 rounded-xl border border-white/10 bg-slate-950/60">
+            {#each [...room.members].sort((a, b) => (b.wins ?? 0) - (a.wins ?? 0)) as member (member.seat)}
+              <div class="flex items-center justify-between px-3 py-2 text-sm">
+                <span class="truncate font-semibold text-white">
+                  {member.name}{#if member.is_bot} <span class="text-xs font-normal text-slate-400">BOT</span>{/if}
+                </span>
+                <span class="tabular-nums text-xs font-bold text-amber-300">{member.wins ?? 0} wins</span>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+    </div>
+  {/if}
   {#if hud?.award}
     {#key hud.award.id}
       <div class="target-award pointer-events-none absolute left-1/2 top-[38%] z-30 -translate-x-1/2 text-center" aria-live="polite">
@@ -1841,8 +1904,10 @@
     {lobView}
     {teleporting}
     onteleport={(on) => (teleporting = on)}
-    {errorMessage}
+    errorMessage={tableShowsErrors ? null : errorMessage}
     {feedbackResult}
+    {oneditcopy}
+    {copying}
     {onpopout}
     {poppedOut}
     {send}
@@ -1859,9 +1924,16 @@
   {#if myDrivingNow&&!spectating}<DrivingHud driver={myDrivingNow} onhorn={setDriveHorn}/>{/if}
   {#if !spectating}<RaidHud {room} seat={mySeatNow} {send}/>{/if}
   {#if room?.minigame === 'coven'}
-    <CovenHud view={covenView} {room} hit={covenHit} {send} />
+    <CovenHud view={covenView} {room} roster={seatLooks} hit={covenHit} {send} />
   {:else if room?.minigame === 'landlord'}
-    <LandlordHud view={landlordView} {room} hit={covenHit} {send} />
+    <LandlordHud
+      view={landlordView}
+      {room}
+      roster={seatLooks}
+      {errorMessage}
+      {send}
+      oncue={(cue) => (cue === 'turn' ? sfx?.turn() : cue === 'alert' ? sfx?.beep(1) : cue === 'win' ? sfx?.win() : sfx?.lose())}
+    />
   {/if}
   {/if}
 </div>

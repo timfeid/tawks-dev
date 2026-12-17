@@ -85,6 +85,21 @@ impl TawksBot {
         Ok(())
     }
 
+    /// Gives a channel whose page this bot draws an accent colour, `#rrggbb`:
+    /// the page's tabs, labels, links and buttons and the channel's marker in
+    /// the sidebar take it in place of the app's own, until the hub's team
+    /// chooses another in the channel's settings. `None` takes it back.
+    pub async fn set_channel_accent(&self, channel_id: &str, color: Option<&str>) -> anyhow::Result<()> {
+        self.sdk
+            .web_client
+            .mutate::<_, serde_json::Value>(
+                "channel_accent_default_set",
+                &serde_json::json!({ "channel_id": channel_id, "color": color }),
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn remove_channel_action(&self, channel_id: &str, key: &str) -> anyhow::Result<()> {
         self.sdk
             .web_client

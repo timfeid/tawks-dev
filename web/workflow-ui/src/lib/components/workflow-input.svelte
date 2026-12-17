@@ -10,6 +10,8 @@
   import MultiSelectFromList from './inputs/multi-select-from-list.svelte';
   import ServerActionLoader from './inputs/server-action-loader.svelte';
   import Select from './inputs/select.svelte';
+  import DateInput from './inputs/date.svelte';
+  import PhotoInput from './inputs/photo.svelte';
   import Wysiwyg from './inputs/wysiwyg.svelte';
   import { getNestedValue, setNestedValue, evaluateCondition, resolveInputValue } from '../utils';
 
@@ -129,6 +131,10 @@
     <Wysiwyg {...finalProps}></Wysiwyg>
   {:else if 'Select' in finalProps.input.input.type}
     <Select {...finalProps}></Select>
+  {:else if 'Date' in finalProps.input.input.type}
+    <DateInput {...finalProps}></DateInput>
+  {:else if 'Photo' in finalProps.input.input.type}
+    <PhotoInput {...finalProps}></PhotoInput>
   {:else if 'ServerActionLoader' in finalProps.input.input.type}
     <ServerActionLoader {...finalProps}></ServerActionLoader>
   {:else if 'MultiSelectFromList' in finalProps.input.input.type}

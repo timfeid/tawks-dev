@@ -6,6 +6,12 @@
   } from 'svelte/elements';
   import { type VariantProps, tv } from 'tailwind-variants';
 
+  // On touch screens small buttons reach a little past their edges, short of a neighbour a gap away.
+  const coarseReach = {
+    all: 'relative pointer-coarse:after:absolute pointer-coarse:after:-inset-1',
+    y: 'relative pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
+  };
+
   export const buttonVariants = tv({
     base: 'cursor-pointer ring-offset-background focus-visible:ring-ring inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none  [&_svg]:shrink-0',
     variants: {
@@ -28,14 +34,14 @@
       },
       size: {
         default: 'h-9 px-3 py-1.5 [&_svg]:size-4',
-        sm: 'h-8 rounded-md px-2.5 [&_svg]:size-4',
-        md: 'h-8 rounded-md px-2.5 [&_svg]:size-4',
+        sm: `h-8 rounded-md px-2.5 [&_svg]:size-4 ${coarseReach.y}`,
+        md: `h-8 rounded-md px-2.5 [&_svg]:size-4 ${coarseReach.y}`,
         lg: 'h-10 rounded-md px-8 [&_svg]:size-4',
-        icon: 'h-8 w-8 [&_svg]:size-4',
+        icon: `h-8 w-8 [&_svg]:size-4 ${coarseReach.all}`,
         'icon-md': 'h-9 w-9 [&_svg]:size-4',
-        'icon-lgsvg': 'h-8 w-8 [&_svg]:size-5',
+        'icon-lgsvg': `h-8 w-8 [&_svg]:size-5 ${coarseReach.all}`,
         'icon-lg': 'h-10 w-10 [&_svg]:size-5',
-        'icon-sm': 'h-6 w-6 [&_svg]:size-3.5',
+        'icon-sm': `h-6 w-6 [&_svg]:size-3.5 ${coarseReach.all}`,
         'icon-xs': 'h-3.5 w-3.5 [&_svg]:size-3 p-0',
       },
     },

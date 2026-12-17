@@ -9,6 +9,7 @@
   import { getContext, type Snippet } from 'svelte';
   import { needsPageTitle } from '../../page-title';
   import DockTabs from './dock-tabs.svelte';
+  import { ACCENT_CLASS, accentStyle } from '@tawks/ui/accent.js';
 
   let {
     workflow,
@@ -103,9 +104,12 @@
       {@const hostTitle = !!title && visual.id === titledPage && needsPageTitle(visual.display.Page.content, workflow.responses)}
       {@const headed = visual.id === firstMain}
       {@const ownTitle = headed && !hostTitle && (isTitle(visual.display.Page.content[0]) || !!titleRow(visual.display.Page.content[0]))}
+      {@const accent = accentStyle(look.accentOf(visual.display.Page.accent, workflow.responses))}
       <div
         id={visual.id}
+        style={accent}
         class={[
+          accent && ACCENT_CLASS,
           look.page[visual.display.Page.width],
           atFoot(index) && look.pageEnd,
           look.backdrop[visual.display.Page.backdrop ?? 'Default'],

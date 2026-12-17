@@ -1,9 +1,11 @@
 import {
   PROTOCOL,
   SINGING_HEARTBEAT_MS,
+  SOUND_ON,
   VERSION,
   isWelcome,
   mouseBinding,
+  readSound,
   type GameMessage,
   type HostMessage,
   type Json,
@@ -12,9 +14,12 @@ import {
   type MicrophoneState,
   type PitchSample,
   type Presence,
+  type Settings,
+  type Sound,
 } from './protocol';
 
-export type { Json, Lobby, Me, MicrophoneState, PitchSample, Presence } from './protocol';
+export type { Json, Lobby, Me, MicrophoneState, PitchSample, Presence, Settings, Sound } from './protocol';
+export { soundLevel } from './protocol';
 
 export type Activity<State = Json> = {
   /** The player this frame belongs to. */
@@ -61,6 +66,26 @@ export type Activity<State = Json> = {
    * frame closes, or when the game stops saying so.
    */
   singing(on: boolean): void;
+  /**
+   * What this player saved in this game before, such as key bindings. tawks
+   * keeps it for them in the browser they play in. Empty on a first visit.
+   */
+  readonly settings: Settings;
+  /**
+   * How loud the game may be right now: the player's tawks output volume,
+   * whether they have silenced tawks, and whether the frame is off screen.
+   * Put `soundLevel(activity.sound)` on everything the game plays, or use
+   * `hostOutput` from `@tawks/activity-sdk/audio` to have it done for you.
+   */
+  readonly sound: Sound;
+  /** Calls `listener` whenever that changes; returns a function that stops it. */
+  onSound(listener: (sound: Sound) => void): () => void;
+  /**
+   * Keeps one small setting for this player, or forgets it with null. Keys
+   * are letters, digits, dots, dashes and underscores; a value is JSON of up
+   * to 4 KB.
+   */
+  saveSetting(key: string, value: Json): void;
 };
 
 export type ConnectOptions = {
@@ -106,6 +131,8 @@ function attach<State>(port: MessagePort, resolve: (activity: Activity<State>) =
   let nextId = 1;
   const listeners = new Set<(state: State) => void>();
   const pitchListeners = new Set<(samples: PitchSample[]) => void>();
+  let sound: Sound = { ...SOUND_ON };
+  const soundListeners = new Set<(sound: Sound) => void>();
   let microphoneWaiters: ((state: MicrophoneState) => void)[] = [];
   let fullscreenWaiters: ((on: boolean) => void)[] = [];
   const pending = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
@@ -145,8 +172,10 @@ function attach<State>(port: MessagePort, resolve: (activity: Activity<State>) =
   port.onmessage = (event: MessageEvent<HostMessage>) => {
     const message = event.data;
     switch (message.type) {
-      case 'init':
+      case 'init': {
         state = message.state as State;
+        const settings: Settings = { ...(message.settings ?? {}) };
+        sound = readSound(message.sound);
         resolve({
           me: message.me,
           lobby: message.lobby,
@@ -176,14 +205,32 @@ function attach<State>(port: MessagePort, resolve: (activity: Activity<State>) =
           fullscreen: askFullscreen,
           singing,
           setPresence(presence) {
-            const full = presence && { details: presence.details ?? null, state: presence.state ?? null, started_at: presence.started_at ?? null };
+            const full = presence && { details: presence.details ?? null, state: presence.state ?? null, started_at: presence.started_at ?? null, party: presence.party ?? null };
             port.postMessage({ type: 'presence', presence: full } satisfies GameMessage);
           },
           onFullscreen(listener) {
             fullscreenListeners.add(listener);
             return () => fullscreenListeners.delete(listener);
           },
+          get sound() {
+            return sound;
+          },
+          onSound(listener) {
+            soundListeners.add(listener);
+            return () => soundListeners.delete(listener);
+          },
+          settings,
+          saveSetting(key, value) {
+            if (value === null) delete settings[key];
+            else settings[key] = value;
+            port.postMessage({ type: 'setting', key, value } satisfies GameMessage);
+          },
         });
+        break;
+      }
+      case 'sound':
+        sound = readSound(message.sound);
+        for (const listener of soundListeners) listener(sound);
         break;
       case 'state':
         state = message.state as State;

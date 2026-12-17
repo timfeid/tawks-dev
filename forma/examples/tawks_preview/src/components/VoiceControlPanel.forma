@@ -1,0 +1,328 @@
+// VoiceControlPanel.forma — Exact 1:1 `voice-control-panel.svelte` + `lounge-dock.svelte` + `go-live-dock.svelte`
+// Sits in the left sidebar directly above ProfileFooter whenever connected to a lobby.
+
+use crate::lobby_rtc::LobbyStateSnapshot;
+use crate::voice::{LobbyVideoSurface, LobbyVideoSurfaceProps};
+
+props {
+    bind active_hub: String,
+    bind active_channel: String,
+}
+
+state {
+    rtc: LobbyStateSnapshot = crate::lobby_rtc::snapshot(),
+    dock_collapsed: bool = false,
+    dock_muted: bool = false,
+    last_dock_lobby: String = String::new(),
+}
+
+effect {
+    let gen = crate::lobby_rtc::start_ui_poll(move |snap| {
+        rtc = snap;
+    });
+    forma_core::on_cleanup(move || {
+        crate::lobby_rtc::stop_ui_poll(gen);
+    });
+}
+
+effect {
+    // Switching or leaving lobbies resets the mini-player collapsed state (`lounge-dock.svelte:68-73`)
+    let lid = rtc.joined_lobby_id.clone();
+    let prev = last_dock_lobby.try_get().unwrap_or_default();
+    if lid != prev {
+        last_dock_lobby = lid;
+        dock_collapsed = false;
+    }
+}
+
+derived {
+    // Exact `lounge-dock.svelte:25-27`: show mini player when connected to a lobby with live video
+    // AND currently navigated off that lobby's Multimedia stage (e.g. Chat, DMs, Store, or Game tab)!
+    show_lounge_dock: bool = !rtc.joined_lobby_id.is_empty()
+        && crate::lobby_rtc::has_lobby_stage_video(&rtc)
+        && rtc.visible_lounge_lobby_id != rtc.joined_lobby_id,
+    dock_label: String = {
+        let cur = rtc;
+        if cur.lobby_tv_on {
+            if cur.lobby_tv_label.is_empty() { "TV".into() } else { cur.lobby_tv_label }
+        } else if cur.go_live {
+            "LIVE".into()
+        } else if cur.screen_on {
+            "Your screen".into()
+        } else if cur.camera_on {
+            "Camera".into()
+        } else if !cur.stage_source.is_empty() {
+            cur.stage_source
+        } else {
+            cur.joined_lobby_name
+        }
+    },
+}
+
+fn go_to_lobby() {
+    crate::lobby_rtc::request_return_to_lounge();
+    dock_collapsed = false;
+    active_hub = "voice".into();
+    active_channel = "Voice".into();
+}
+
+view {
+    if !rtc.joined_lobby_id.is_empty() {
+        Col .wrap {
+            Row .card {
+                Col .accent_bar
+                Col .inner {
+                    // Top row: AudioLines + Lobby Name + Live dot + Latency (exact voice-control-panel.svelte)
+                    Row(on_press: go_to_lobby) .top_link {
+                        Icon("audio-lines") .top_ico
+                        Text(rtc.joined_lobby_name.clone()) .lobby_name
+                        Row .lat_group {
+                            Col .lat_dot
+                            Text("{rtc.latency_ms}ms") .lat_txt
+                        }
+                    }
+
+                    // Exact `lounge-dock.svelte` 16:9 Mini Multimedia Player when navigated off the lobby!
+                    if show_lounge_dock {
+                        Col .lounge_dock {
+                            if dock_collapsed {
+                                Row .mini_toolbar {
+                                    Row(on_press: || dock_collapsed = false) .mini_show_btn {
+                                        Icon("chevron-up") .mini_act_ico
+                                        Text("Show player") .mini_show_txt
+                                    }
+                                    Row(on_press: go_to_lobby) .mini_icon_btn {
+                                        Icon("external-link") .mini_act_ico
+                                    }
+                                }
+                            } else {
+                                Stack .dock_picture {
+                                    if !rtc.pip_open {
+                                        LobbyVideoSurface()
+                                    }
+                                    Col .dock_overlay {
+                                        Row .dock_top_row {
+                                            Row .mini_actions {
+                                                Row(on_press: go_to_lobby) .mini_icon_btn {
+                                                    Icon("external-link") .mini_act_ico
+                                                }
+                                                Row(on_press: || dock_collapsed = true) .mini_icon_btn {
+                                                    Icon("chevron-down") .mini_act_ico
+                                                }
+                                            }
+                                        }
+                                        Row .dock_cap_bar {
+                                            Row(on_press: go_to_lobby) .dock_cap_left {
+                                                Icon(if rtc.lobby_tv_on { "tv" } else { "monitor-play" }) .dock_cap_ico
+                                                Text(dock_label.clone()) .dock_cap_txt
+                                            }
+                                            Row(on_press: || {
+                                                let key = if rtc.lobby_tv_on { "tv" } else { "stage" };
+                                                let cur_vol = crate::lobby_rtc::get_user_volume(key);
+                                                let next = if cur_vol > 0 { 0 } else { 100 };
+                                                dock_muted = next == 0;
+                                                crate::lobby_rtc::set_user_volume("tv", next);
+                                                crate::lobby_rtc::set_user_volume("stage", next);
+                                            }) .mini_icon_btn {
+                                                Icon(if crate::lobby_rtc::get_user_volume(if rtc.lobby_tv_on { "tv" } else { "stage" }) == 0 { "volume-x" } else { "volume-2" }) .mini_act_ico
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Middle GoLiveDock (`go-live-dock.svelte`)
+                    Col .go_live_row {
+                        if rtc.go_live {
+                            Row .live_bar {
+                                Col .live_dot
+                                Text("LIVE") .live_lbl
+                                Text("{crate::lobby_rtc::format_elapsed(rtc.go_live_elapsed_secs)}") .live_time
+                                Row(on_press: || {
+                                    crate::lobby_rtc::open_studio();
+                                    go_to_lobby();
+                                }) .mini_btn {
+                                    Icon("sliders-horizontal") .mini_ico
+                                }
+                                Button("End stream", on_press: || {
+                                    crate::lobby_rtc::stop_go_live();
+                                    crate::lobby_rtc::notify_ui_subscribers();
+                                }) .end_btn
+                            }
+                        } else {
+                            Row(on_press: || {
+                                crate::lobby_rtc::open_studio();
+                                go_to_lobby();
+                            }) .go_live_btn {
+                                Icon("radio") .go_live_ico
+                                Text("Go live") .go_live_txt
+                            }
+                        }
+                    }
+
+                    // Bottom icon control row: Screen | Camera | Deafen | Mute | TV | Music | Leave
+                    Row .controls {
+                        Row(on_press: || {
+                            let cur = crate::lobby_rtc::snapshot();
+                            if cur.go_live {
+                                crate::lobby_rtc::stop_go_live();
+                            } else if cur.screen_on {
+                                crate::lobby_rtc::stop_screen_share();
+                            } else {
+                                crate::lobby_rtc::start_screen_share();
+                            }
+                            crate::lobby_rtc::notify_ui_subscribers();
+                        }) .ctrl_btn [active: rtc.screen_on || rtc.go_live] {
+                            Icon(if rtc.screen_on || rtc.go_live { "monitor-off" } else { "monitor" }) .ctrl_ico
+                        }
+                        Row(on_press: || {
+                            if crate::lobby_rtc::snapshot().camera_on {
+                                crate::lobby_rtc::stop_camera();
+                            } else {
+                                crate::lobby_rtc::start_camera();
+                            }
+                            crate::lobby_rtc::notify_ui_subscribers();
+                        }) .ctrl_btn [active: rtc.camera_on] {
+                            Icon(if rtc.camera_on { "camera-off" } else { "camera" }) .ctrl_ico
+                        }
+                        Row(on_press: || crate::lobby_rtc::toggle_deafen()) .ctrl_btn [danger: rtc.deafened] {
+                            Icon(if rtc.deafened { "headphone-off" } else { "headphones" }) .ctrl_ico
+                        }
+                        Row(on_press: || {
+                            if !rtc.deafened {
+                                crate::lobby_rtc::toggle_mute();
+                            }
+                        }) .ctrl_btn [danger: rtc.muted && !rtc.deafened] {
+                            Icon(if rtc.muted || rtc.deafened { "mic-off" } else { "mic" }) .ctrl_ico
+                        }
+                        if rtc.tv_allowed {
+                            Row(on_press: || {
+                                if !rtc.lobby_tv_on || rtc.lobby_tv_has_remote {
+                                    crate::lobby_rtc::open_tv_picker();
+                                    go_to_lobby();
+                                } else {
+                                    crate::tawks_runtime::toast_info("Only whoever started the TV (or the host) holds the remote.");
+                                }
+                            }) .ctrl_btn {
+                                Icon("tv") .ctrl_ico
+                            }
+                        }
+                        Row(on_press: || {
+                            if rtc.lobby_tv_on && rtc.lobby_tv_source_kind == "music" {
+                                crate::lobby_rtc::open_music_picker(true);
+                                go_to_lobby();
+                            } else {
+                                crate::lobby_rtc::open_music_picker(false);
+                                go_to_lobby();
+                            }
+                        }) .ctrl_btn {
+                            Icon("music") .ctrl_ico
+                        }
+                        Row(on_press: || {
+                            crate::lobby_rtc::leave_lobby();
+                        }) .leave_btn {
+                            Icon("phone-off") .leave_ico
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .wrap { w: fill }
+    .card {
+        w: fill; radius: 4; overflow: clip
+        bg: #262626; border: 1 #ffffff26
+    }
+    .accent_bar { w: 5; h: fill; bg: #ffffff26 }
+    .inner { w: fill; pad: (6, 6, 8, 6); gap: 6 }
+
+    .top_link {
+        w: fill; pad: (6, 8); gap: 8; radius: 4; align: center; animate: 120ms
+        :hover { bg: #181818 }
+    }
+    .top_ico { w: 15; h: 15; color: #a1a1aa }
+    .lobby_name { w: fill; size: 12.5; font: mono; color: #fafafa }
+    .lat_group { gap: 5; align: center }
+    .lat_dot { w: 7; h: 7; radius: 99; bg: #22c55e }
+    .lat_txt { size: 11; font: mono; color: #22c55e }
+
+    // Exact `lounge-dock.svelte` mini 16:9 video player in sidebar
+    .lounge_dock { w: fill; pad: (0, 2) }
+    .dock_picture {
+        w: fill; h: 136; radius: 6; overflow: clip
+        bg: #000000; border: 1 #ffffff1a
+    }
+    .dock_overlay { w: fill; h: fill; justify: between }
+    .dock_top_row { w: fill; pad: (5, 5); justify: end }
+    .mini_actions {
+        gap: 2; pad: 2; radius: 5; bg: #000000b3; align: center
+    }
+    .mini_icon_btn {
+        w: 24; h: 24; radius: 4; align: center; justify: center; animate: 120ms
+        :hover { bg: #ffffff24 }
+    }
+    .mini_act_ico { w: 13; h: 13; color: #e4e4e7 }
+    .dock_cap_bar {
+        w: fill; pad: (4, 6); gap: 6; align: center; justify: between
+        bg: #000000b8
+    }
+    .dock_cap_left { w: fill; gap: 5; align: center; overflow: clip }
+    .dock_cap_ico { w: 12; h: 12; color: #39ff14 }
+    .dock_cap_txt { w: fill; size: 11; weight: 500; color: #f4f4f5; overflow: clip }
+    .mini_toolbar {
+        w: fill; pad: (3, 4); radius: 6; bg: #121215; border: 1 #ffffff18
+        align: center; justify: between
+    }
+    .mini_show_btn {
+        h: 24; pad: (0, 6); gap: 5; radius: 4; align: center; animate: 120ms
+        :hover { bg: #ffffff18 }
+    }
+    .mini_show_txt { size: 11.5; weight: 500; color: #e4e4e7 }
+
+    .go_live_row { w: fill; pad: (0, 2) }
+    .go_live_btn {
+        w: fill; h: 32; gap: 6; radius: 6; align: center; justify: center; animate: 120ms
+        bg: #0d0d0d; border: 1 #262626
+        :hover { bg: #161817; border: 1 #333333 }
+    }
+    .go_live_ico { w: 14; h: 14; color: #e4e4e7 }
+    .go_live_txt { size: 12.5; weight: 500; color: #fafafa }
+
+    .live_bar {
+        w: fill; pad: (5, 8); gap: 6; radius: 6; align: center
+        bg: #121215; border: 1 #ef444466
+    }
+    .live_dot { w: 7; h: 7; radius: 99; bg: #ef4444 }
+    .live_lbl { size: 11; font: mono; weight: 700; color: #ef4444 }
+    .live_time { w: fill; size: 11; font: mono; color: #a1a1aa }
+    .mini_btn {
+        w: 24; h: 24; radius: 5; align: center; justify: center
+        :hover { bg: #ffffff18 }
+    }
+    .mini_ico { w: 13; h: 13; color: #d4d4d8 }
+    .end_btn {
+        h: 24; pad: (0, 8); radius: 5; bg: #dc2626; color: #ffffff; size: 11; weight: 600
+        :hover { bg: #ef4444 }
+    }
+
+    .controls { w: fill; gap: 2; align: center }
+    .ctrl_btn {
+        w: fill; h: 32; radius: 6; align: center; justify: center; animate: 120ms
+        bg: transparent
+        :hover { bg: #161817 }
+        [active] { bg: #3a3a3d }
+        [danger] { bg: #d23030 }
+    }
+    .ctrl_ico { w: 15; h: 15; color: #a3a3a3 }
+    .leave_btn {
+        w: fill; h: 32; radius: 6; align: center; justify: center; animate: 120ms
+        bg: transparent
+        :hover { bg: #991b1b }
+    }
+    .leave_ico { w: 15; h: 15; color: #ef4444 }
+}

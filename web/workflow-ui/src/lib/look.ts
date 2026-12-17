@@ -29,11 +29,59 @@ import { interpolate } from './utils';
 /** A label over its input. */
 export const field = 'flex min-w-0 flex-col gap-1.5';
 
+/** A photo a member is adding to a form, with the buttons that change it. */
+export const photoInput = {
+  row: 'flex min-w-0 flex-wrap items-center gap-3',
+  preview: 'size-20 shrink-0 rounded-lg object-cover',
+  note: 'text-xs text-muted-foreground',
+  error: 'text-xs text-destructive',
+};
+
 /** A table cell with a picture before its content. */
 export const tableImageCell = 'flex min-w-0 items-center gap-2';
 /** The same size in every row, with or without a picture, so columns stay put. */
 export const tableImageSlot = 'size-6 shrink-0';
 export const tableImage = 'size-full object-contain';
+
+/** A table's rows drawn as cards or as a list, each with a picture from its row. */
+export const cards = {
+  grid: 'grid grid-cols-2 gap-3 @md:grid-cols-3 @2xl:grid-cols-4 @5xl:grid-cols-5',
+  list: 'flex flex-col gap-2',
+  section: 'col-span-full pt-2',
+  card: 'relative flex min-w-0 flex-col items-center gap-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 pt-5 pb-4 text-center',
+  line: 'flex min-w-0 items-center gap-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 py-2.5',
+  /** The same box with or without a picture, so cards line up. */
+  photo: {
+    Cards: 'size-20 text-xl',
+    List: 'size-10 text-sm',
+  },
+  photoBox: 'flex shrink-0 items-center justify-center overflow-hidden rounded-full',
+  photoPicture: 'bg-foreground/[0.06]',
+  photoInitials: 'bg-primary/15 font-bold text-primary',
+  photoImage: 'size-full object-cover object-top',
+  rankCorner: 'absolute top-2 left-3 text-xs font-semibold tabular-nums text-muted-foreground',
+  rankLead: 'w-5 shrink-0 text-center text-xs font-semibold tabular-nums text-muted-foreground',
+  words: 'flex min-w-0 flex-col gap-0.5',
+  title: 'text-sm font-semibold text-foreground [overflow-wrap:anywhere]',
+  subtitle: 'flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground',
+  centered: 'justify-center',
+  logo: 'size-4 shrink-0 object-contain',
+  stats: 'flex items-start justify-center gap-4',
+  statsTrail: 'ml-auto flex shrink-0 items-start gap-4 text-right',
+  stat: 'flex min-w-0 flex-col',
+  statValue: {
+    Cards: 'text-xl font-bold tabular-nums text-foreground',
+    List: 'text-sm font-bold tabular-nums text-foreground',
+  },
+  statLabel: 'text-[10px] font-semibold tracking-wider text-muted-foreground uppercase',
+  /** A card that is a link: the whole card is the press, with a ring for the keyboard. */
+  linked:
+    'cursor-pointer transition-colors hover:border-foreground/25 hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+} as const;
+
+/** A table row's first cell when the row links somewhere. */
+export const tableRowLink =
+  'rounded-sm underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60';
 
 /** A dropdown's open list: long choices wrap instead of running off a phone. */
 export const dropdownList = 'max-w-[calc(100vw-2rem)]';
@@ -76,7 +124,7 @@ type Paint = { text: string; soft: string; border: string; solid: string };
 const paint: Record<Exclude<Tone, 'Default'>, Paint> = {
   Strong: { text: 'text-foreground', soft: 'bg-foreground/[0.05]', border: 'border-foreground/20', solid: 'bg-foreground' },
   Muted: { text: 'text-muted-foreground', soft: 'bg-foreground/[0.03]', border: 'border-foreground/10', solid: 'bg-muted-foreground' },
-  Faint: { text: 'text-muted-foreground/70', soft: 'bg-foreground/[0.02]', border: 'border-foreground/5', solid: 'bg-muted-foreground/50' },
+  Faint: { text: 'text-muted-foreground/80', soft: 'bg-foreground/[0.02]', border: 'border-foreground/5', solid: 'bg-muted-foreground/50' },
   Primary: { text: 'text-primary', soft: 'bg-primary/10', border: 'border-primary/30', solid: 'bg-primary' },
   Success: { text: 'text-emerald-400', soft: 'bg-emerald-400/10', border: 'border-emerald-400/30', solid: 'bg-emerald-400' },
   Warning: { text: 'text-amber-400', soft: 'bg-amber-400/10', border: 'border-amber-400/30', solid: 'bg-amber-400' },
@@ -161,7 +209,7 @@ export function toneSolid(t: Tone, fallback: Exclude<Tone, 'Default'> = 'Primary
   return paint[t === 'Default' ? fallback : t].solid;
 }
 
-const STATES = ['Default', 'Selected', 'Highlight', 'Muted', 'Disabled', 'Success', 'Danger', 'Warning', 'Live', 'Pending'];
+const STATES = ['Default', 'Selected', 'Highlight', 'Muted', 'Disabled', 'Done', 'Success', 'Danger', 'Warning', 'Live', 'Pending'];
 
 export function stateOf(value: string | null | undefined, inputs: Record<string, unknown>): State {
   const name = value ? interpolate(inputs, value) : '';
@@ -241,12 +289,19 @@ export const rowState: Record<State, string> = {
   Highlight: 'border-primary/30 bg-primary/[0.06]',
   Muted: 'border-foreground/5 bg-transparent opacity-50',
   Disabled: 'border-foreground/5 bg-transparent opacity-40',
+  Done: 'border-foreground/5 bg-transparent',
   Success: 'border-emerald-400/30 bg-emerald-400/[0.06]',
   Danger: 'border-red-400/30 bg-red-400/[0.06]',
   Warning: 'border-amber-400/30 bg-amber-400/[0.06]',
   Live: 'border-rose-400/30 bg-rose-400/[0.06]',
   Pending: 'border-dashed border-foreground/15 bg-transparent',
 };
+
+/** A done row keeps its buttons at full strength, so only its words go quiet. */
+export function rowTitle(state: State): string {
+  if (state === 'Done') return 'text-muted-foreground line-through';
+  return state === 'Muted' || state === 'Disabled' ? 'text-muted-foreground' : 'text-foreground';
+}
 
 /** A tile to pick. */
 export const choiceState: Record<State, string> = {
@@ -255,6 +310,7 @@ export const choiceState: Record<State, string> = {
   Highlight: 'border-primary/40 bg-primary/[0.06] text-foreground hover:bg-primary/10',
   Muted: 'border-foreground/5 bg-transparent text-muted-foreground opacity-60',
   Disabled: 'border-foreground/5 bg-transparent text-muted-foreground opacity-40 cursor-not-allowed',
+  Done: 'border-foreground/5 bg-transparent text-muted-foreground line-through',
   Success: 'border-emerald-400/60 bg-emerald-400/15 text-foreground',
   Danger: 'border-red-400/60 bg-red-400/15 text-foreground',
   Warning: 'border-amber-400/60 bg-amber-400/15 text-foreground',
@@ -269,6 +325,7 @@ export const segmentState: Record<State, string> = {
   Highlight: 'bg-primary/60',
   Muted: 'bg-foreground/5',
   Disabled: 'bg-foreground/5',
+  Done: 'bg-foreground/30',
   Success: 'bg-emerald-400',
   Danger: 'bg-red-400',
   Warning: 'bg-amber-400',
@@ -449,8 +506,52 @@ export function columns(n: number, fixed: boolean): string {
   if (n === 3) return 'grid-cols-1 @lg:grid-cols-2 @3xl:grid-cols-3';
   if (n === 4) return 'grid-cols-2 @3xl:grid-cols-4';
   if (n === 5) return 'grid-cols-2 @lg:grid-cols-3 @2xl:grid-cols-4 @4xl:grid-cols-5';
+  if (n === 6) return 'grid-cols-3 @2xl:grid-cols-6';
+  if (n === 7) return 'grid-cols-4 @2xl:grid-cols-7';
   return 'grid-cols-4 @2xl:grid-cols-8';
 }
+
+/** The choices a share button opens. */
+export const shareMenu = 'w-52';
+
+/** A part of a page: under a rule, or `open` and set apart by space alone. */
+export const section = {
+  ruled: 'gap-5 border-t border-foreground/10 pt-6',
+  open: 'gap-4 pt-2',
+  /** The title with its explanation's button beside it. */
+  titled: 'flex min-w-0 items-center gap-2',
+};
+
+/** A section's explanation: a small round button and what it opens. */
+export const sectionInfo = {
+  // The extra layer makes a 44px target on touch without moving the title.
+  button:
+    'relative inline-flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-none aria-expanded:bg-foreground/10 aria-expanded:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
+  icon: 'size-4',
+  panel: 'flex max-h-[min(70vh,34rem)] w-[26rem] max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto rounded-xl p-4',
+};
+
+export const meter = {
+  plain: {
+    box: 'flex min-w-0 flex-col gap-1.5',
+    head: 'flex items-baseline justify-between gap-3 text-xs',
+    label: 'min-w-0 truncate text-muted-foreground',
+    value: 'shrink-0 font-semibold whitespace-nowrap text-foreground tabular-nums',
+    track: 'h-1.5 overflow-hidden rounded-full bg-foreground/10',
+    fill: 'h-full rounded-full transition-[width] duration-500',
+  },
+  /** Label, bar and value share one line once there is room, so a run of them lines up as columns. */
+  ranked: {
+    box: 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 @md:grid-cols-[11rem_minmax(0,1fr)_3rem]',
+    label: 'order-1 min-w-0 truncate text-sm text-foreground',
+    value: 'order-2 text-right text-sm font-semibold whitespace-nowrap tabular-nums @md:order-3',
+    track: 'relative order-3 col-span-2 h-2.5 overflow-hidden rounded-full bg-foreground/10 @md:order-2 @md:col-span-1',
+    alone: 'relative h-2.5 overflow-hidden rounded-full bg-foreground/10',
+    fill: 'h-full rounded-full transition-[width] duration-500',
+    /** A gap cut at the halfway mark, which shows on the fill and on the empty track alike. */
+    half: 'absolute inset-y-0 left-1/2 w-px bg-background',
+  },
+};
 
 /**
  * A row that belongs to the `Entry` link before it, such as a story's
@@ -548,4 +649,13 @@ export const popoverWidth: Record<Size, string> = {
   Large: 'w-96',
   ExtraLarge: 'w-[32rem]',
   Fill: 'w-(--bits-floating-anchor-width)',
+};
+
+/** A video's chapters under its player: tiles that seek, the playing one marked. */
+export const videoChapters = {
+  block: 'flex min-w-0 flex-col gap-3',
+  list: `grid ${columns(3, false)} gap-2`,
+  item: 'flex min-w-0 items-baseline gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors pointer-coarse:min-h-11',
+  time: 'shrink-0 text-xs tabular-nums text-muted-foreground',
+  title: 'min-w-0 text-sm font-medium',
 };

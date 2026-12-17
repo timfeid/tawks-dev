@@ -630,7 +630,7 @@ pub fn page() -> Vec<WorkflowDisplay> {
             Kind::ALL.iter().map(|kind| board(*kind)).collect(),
         ),
         ui::fine(
-            "Names that open a profile belong to PuckLab accounts linked to Tawks. The arrow opens their PuckLab page.",
+            "Names that open a player card belong to PuckLab accounts linked to Tawks. The arrow opens their PuckLab page.",
         ),
     ]
 }

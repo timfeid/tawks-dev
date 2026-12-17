@@ -19,17 +19,17 @@ A hub has a name, a logo, an owner and a short slug that appears in its URLs, fo
 The API and the URLs still call a hub a niche, so you will see `niche_id`, `niche_slug` and procedures under `niche` wherever these docs show code.
 
 - **Public hubs** are listed in Explore. Anyone with an account can join one with a single click, and guests can look around without joining.
-- **Private hubs** are not listed and can't be joined from Explore. The only way in is an invite from someone who manages the hub.
+- **Private hubs** are not listed and can't be joined from Explore. The only way in is an invitation from a friend who is already in the hub, which arrives in the app to accept or decline.
 - **Creating hubs.** People can't create hubs themselves, public or private. The tawks team creates them, so that each topic has one home instead of many small copies.
 
-The hub owner, and anyone with an admin role, manages the hub from its settings: the profile, roles, channels, invites, flairs and emojis.
+The hub owner, and anyone with an admin role, manages the hub from its settings: the profile, roles, channels, flairs and emojis.
 
 ### Friend groups
 
 A friend group is a small, invite-only space for people who already know each other, and it is what makes tawks feel like a Discord server for your friends. Anyone can create one, name it and add people. It has:
 
 - A group chat, with a member list that shows who is online.
-- Its own custom emojis and invite links.
+- Its own custom emojis and invite links. An invite link is how someone new joins tawks: it brings them in and puts them in the group.
 - A place in your conversations, next to direct messages. A direct message is a friend group with exactly two people in it.
 
 Friend groups don't have channels. When a group wants to play, its members open a lobby in a hub channel together, and the lobby shows them side by side as a group. Recordings of the games they play there are shared with the group.
@@ -141,5 +141,5 @@ The bot platform is open to outside developers as a preview. A few things are st
 - **SDKs.** The Rust SDK (`tawks-bot`), the JavaScript SDK (`@tawks/bot`), the game framework and the TypeScript packages are open source in the [tawks-dev repository](https://github.com/timfeid/tawks-dev), with examples and a local stand-in for tawks. They are not on crates.io or npm yet, so depend on them by git.
 - **Test hubs and channels.** Only the tawks team creates hubs, and that includes private ones. Ask in `dev-chat` for a private hub to test in; once you own it you can add channels, attach your workflows and invite testers from its settings.
 - **Lobby picker.** The in-lobby game menu lists first-party games and the game activities a hub has turned on. A game built from workflow displays starts from a channel page instead.
-- **XP and tokens.** Awarding XP and tokens is limited to first-party games for now.
+- **XP.** Awarding XP is limited to first-party games for now.
 - **First-party games.** Three lobby games that ship with tawks are open source in the [tawks-dev repository](https://github.com/timfeid/tawks-dev) under `games/`: Cards, Midnight and Tracklines. They run on the same game framework as your bots, so you can read real games end to end.

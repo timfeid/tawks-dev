@@ -10,6 +10,7 @@ import {toon}from'./toon';
 import {bodyWidth}from'./costumes/body-build';
 import {GRIPS,heldPoint}from'./controller';
 import {HOLIDAY_HATS}from'./costumes/selection';
+import {addKushHelmet,addLeafplate,PLATE_GREEN}from'./costumes/leafplate';
 import {buildFace,reactionWeight,REACTION_LENGTH,type Face,type FaceReaction,type Mood} from './reactions/face';
 import {chooseReaction} from './reactions/catalog';
 
@@ -126,12 +127,13 @@ export function buildCharacter(def: CharacterDef, {reactOnCheer = true}: Charact
   const cloth = (color: string) => { const material=toon(color); extraMaterials.push(material); return material; };
   const hatTint=costume?.hat?tint('hat'):undefined;
   addFeature(holidayHat ? 'none' : costume?.hat ? hat[costume.hat] ?? 'none' : def.feature, headwear, mesh, hatTint?{...materials,accent:cloth(hatTint)}:materials, glowMaterial, hatTint);
+  if(!holidayHat&&costume?.hat==='hat-kush-helmet')addKushHelmet(headwear,mesh,cloth,hatTint);
   const design=jerseyDesign(costume);
   const garment=costume?.shirt==='shirt-hockey'||!!design;
   if (costume?.shirt) {
     const fabric=garment
       ? new THREE.MeshStandardMaterial({color:design?.body??tint('shirt')??'#164b77',roughness:.9})
-      : cloth(tint('shirt')??(costume.shirt==='shirt-hoodie' ? '#26344c' : '#f5f5ef'));
+      : cloth(tint('shirt')??(costume.shirt==='shirt-hoodie' ? '#26344c' : costume.shirt==='shirt-leafplate' ? PLATE_GREEN : '#f5f5ef'));
     if(garment)extraMaterials.push(fabric);
     const shirt=shirtMesh(new THREE.SphereGeometry(0.445,24,16,0,Math.PI*2,0,2.25),fabric,bodyShape);
     shirt.scale.set(1,1.08,0.97);shirt.position.y=0.55;
@@ -151,6 +153,7 @@ export function buildCharacter(def: CharacterDef, {reactOnCheer = true}: Charact
       hood.scale.set(0.95,0.55,0.45);hood.rotation.x=-0.5;hood.position.set(0,0.86,-0.24);
       for(const side of [-1,1]) {const string=shirtMesh(new THREE.CylinderGeometry(0.012,0.012,0.16,6),materials.white,bodyShape);string.position.set(side*0.07,0.72,0.41);string.rotation.x=-0.35;}
     }
+    if(costume.shirt==='shirt-leafplate')addLeafplate(bodyShape,arms,mesh,cloth,fabric);
     if(garment) {
       const crest=shirtMesh(new THREE.CircleGeometry(0.105,6),design?cloth(design.trim??'#ffffff'):materials.accent,bodyShape);crest.position.set(0,0.67,0.445);
       const line=shirtMesh(new THREE.TorusGeometry(0.38,0.035,6,32),trim,bodyShape);line.rotation.x=Math.PI/2;line.position.y=0.32;line.scale.z=0.95;

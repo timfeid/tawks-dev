@@ -239,12 +239,12 @@
       busy = false;
     }
   }
-  async function buy(id: string) {
+  async function buy(id: string, expectedPrice?: number) {
     if (!api || guest || busy) return;
     busy = true;
     error = "";
     try {
-      accept(await api.buy(id));
+      accept(await api.buy(id, expectedPrice));
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -436,7 +436,7 @@
                   : owned.includes(item.id)
                     ? "Owned"
                     : "unlock" in item
-                      ? `Achievement: ${item.unlock}`
+                      ? `Medal: ${item.unlock}`
                       : "10 tickets",
                 () => choose(item.id),
                 "unlock" in item && !owned.includes(item.id) ? Lock : null,
@@ -549,7 +549,7 @@
       <button
         class="flex items-center justify-center gap-1.5 border-t border-white/10 py-1.5 text-xs font-medium text-neutral-200 hover:bg-white/5 disabled:opacity-50"
         disabled={guest || !api || busy || loading}
-        onclick={() => buy(sale.id)}
+        onclick={() => buy(sale.id, sale.price)}
         aria-label="Buy {name} for {sale.price} tickets"
         ><ShoppingBag class="size-3" /> Buy · {sale.price}</button
       >

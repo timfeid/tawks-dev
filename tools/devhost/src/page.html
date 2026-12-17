@@ -93,10 +93,40 @@ function allowSend(pane) {
   return true;
 }
 
+// A game's small per-player settings, kept the way tawks keeps them: per
+// player and game, in this browser, 16 entries of up to 4 KB each.
+const SETTING_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+const settingsKey = (pane) => `devhost.activity.settings.${pane.instance.user_id}.${pane.instance.workflow_id}`;
+
+function loadSettings(pane) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(settingsKey(pane)) ?? 'null');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSetting(pane, key, value) {
+  if (typeof key !== 'string' || !SETTING_KEY.test(key)) return log('warn', `${pane.name}: that setting key is not allowed`);
+  const next = loadSettings(pane);
+  delete next[key];
+  if (value !== null && value !== undefined) {
+    let encoded;
+    try { encoded = JSON.stringify(value); } catch { encoded = undefined; }
+    if (encoded === undefined || new TextEncoder().encode(encoded).length > 4096) return log('warn', `${pane.name}: the setting ${key} is too large`);
+    if (Object.keys(next).length >= 16) return log('warn', `${pane.name}: a game may keep 16 settings`);
+    next[key] = JSON.parse(encoded);
+  }
+  try { localStorage.setItem(settingsKey(pane), JSON.stringify(next)); } catch { /* kept for this page only */ }
+  log('info', `${pane.name} ${value === null ? 'forgot' : 'saved'} the setting ${key}`);
+}
+
 async function onGameMessage(pane, event) {
   const message = event.data;
   if (typeof message !== 'object' || message === null) return;
   if (message.type === 'push_to_talk') return log('info', `${pane.name} push-to-talk ${message.down ? 'down' : 'up'}`);
+  if (message.type === 'setting') return saveSetting(pane, message.key, message.value);
   if (message.type !== 'send' && message.type !== 'call') return;
   const id = message.id;
   if (!Number.isSafeInteger(id)) return;
@@ -143,7 +173,7 @@ window.addEventListener('message', (event) => {
   pane.port.onmessage = (e) => onGameMessage(pane, e);
   event.source.postMessage({ protocol: PROTOCOL, version: VERSION, type: 'welcome' }, '*', [channel.port2]);
   pane.sentState = JSON.stringify(stateOf(pane.instance));
-  post(pane, { type: 'init', me: { id: pane.instance.user_id }, lobby: { id: lobbyId }, state: stateOf(pane.instance) });
+  post(pane, { type: 'init', me: { id: pane.instance.user_id }, lobby: { id: lobbyId }, state: stateOf(pane.instance), settings: loadSettings(pane) });
   post(pane, { type: 'push_to_talk', binding: null });
 });
 

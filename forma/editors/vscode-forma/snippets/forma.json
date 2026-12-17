@@ -1,0 +1,45 @@
+{
+  "Forma Component": {
+    "prefix": "forma",
+    "body": [
+      "props {",
+      "    ${1:title}: ${2:String},",
+      "}",
+      "",
+      "state {",
+      "    ${3:active}: ${4:bool} = ${5:false},",
+      "}",
+      "",
+      "view {",
+      "    Col .root {",
+      "        Text(${1:title}) .title",
+      "        $0",
+      "    }",
+      "}",
+      "",
+      "style {",
+      "    .root {",
+      "        w: fill",
+      "        pad: 16",
+      "        gap: 8",
+      "    }",
+      "",
+      "    .title {",
+      "        size: 16",
+      "        weight: 700",
+      "        color: @tawks.fg",
+      "    }",
+      "}"
+    ],
+    "description": "Create a new Forma single-file component"
+  },
+  "Forma Modal": {
+    "prefix": "fmodal",
+    "body": [
+      "Modal(bind open: ${1:open}, title: \"${2:Title}\") {",
+      "    $0",
+      "}"
+    ],
+    "description": "Insert a Forma Modal component"
+  }
+}

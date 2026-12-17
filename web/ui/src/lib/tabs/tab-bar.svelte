@@ -29,16 +29,42 @@
   } = $props();
 
   let bar = $state<HTMLElement | null>(null);
+  let more = $state({ before: false, after: false });
 
-  // The bar scrolls sideways when it is wider than its row; the current tab stays in view.
+  function measure() {
+    if (!bar) return;
+    const before = bar.scrollLeft > 1;
+    const after = bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 1;
+    if (before !== more.before || after !== more.after) more = { before, after };
+  }
+
+  $effect(() => {
+    if (!bar) return;
+    void items.length;
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(bar);
+    measure();
+    return () => watcher.disconnect();
+  });
+
+  const FADE = 40;
+
+  // Tabs out of sight fade at the edge they are hidden behind, so the row reads as scrollable.
+  const fade = $derived(
+    more.before || more.after
+      ? `mask-image: linear-gradient(to right, ${more.before ? `transparent, #000 ${FADE}px` : '#000'}, ${more.after ? `#000 calc(100% - ${FADE}px), transparent` : '#000'});`
+      : undefined,
+  );
+
+  // The bar scrolls sideways when it is wider than its row; the current tab stays in view, clear of the fade.
   $effect(() => {
     void value;
     const on = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!bar || !on) return;
     const left = on.offsetLeft - bar.offsetLeft;
-    if (left < bar.scrollLeft) bar.scrollLeft = left;
-    else if (left + on.offsetWidth > bar.scrollLeft + bar.clientWidth) {
-      bar.scrollLeft = left + on.offsetWidth - bar.clientWidth;
+    if (left - FADE < bar.scrollLeft) bar.scrollLeft = left - FADE;
+    else if (left + on.offsetWidth + FADE > bar.scrollLeft + bar.clientWidth) {
+      bar.scrollLeft = left + on.offsetWidth + FADE - bar.clientWidth;
     }
   });
 
@@ -60,7 +86,7 @@
   }
 </script>
 
-<div bind:this={bar} class={tabsLook.bar} role="tablist" aria-label={label} aria-orientation="horizontal" tabindex="-1" {onkeydown}>
+<div bind:this={bar} class={tabsLook.bar} role="tablist" aria-label={label} aria-orientation="horizontal" tabindex="-1" style={fade} data-more-before={more.before || undefined} data-more-after={more.after || undefined} {onkeydown} onscroll={measure}>
   {#each items as item (item.value)}
     {@const on = item.value === value}
     {#if item.href}

@@ -35,6 +35,20 @@ pub struct Buttons {
     pub action: bool,
     #[serde(default)]
     pub alt: bool,
+    /// First person games: Space or the pad's south button.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub jump: bool,
+    /// First person games: C or Ctrl, or the pad's east button.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub crouch: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// Running counts of presses, so a tap shorter than one tick is not lost.
@@ -45,13 +59,45 @@ pub struct Presses {
     pub action: u32,
     #[serde(default)]
     pub alt: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub jump: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub crouch: u32,
+    /// Taps of each direction key, for games that count taps of the stick.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub up: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub down: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub left: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub right: u32,
+    /// Options picked in a `choose` game; the latest is `Input::pick`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pick: u32,
 }
+
+/// Where a first person player looks: `yaw` as everywhere in the kit (0
+/// faces +z, growing towards +x) and `pitch` in radians, up positive.
+#[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Look {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+pub const MAX_PITCH: f32 = 1.45;
+pub const MAX_CHOICES: usize = 8;
 
 /// One player's controls. `move` is the stick (keys or pad), at most length
 /// 1, with +z towards the far side of the camera's frame and +x to the right.
 /// `aim` is the floor point under the mouse (or the pad's right stick turned
 /// into one) for `move_aim` games. `action` is Space, a left click or the
 /// pad's south button; `alt` is Shift, a right click or the east button.
+/// In `first_person` games `move` is relative to the view (up is forward),
+/// `look` is where the player looks, `action` fires (a left click or a
+/// trigger) and Space jumps. In `choose` games `pick` is the option picked
+/// last, counted by `presses.pick`.
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
@@ -65,6 +111,10 @@ pub struct Input {
     pub held: Buttons,
     #[serde(default)]
     pub presses: Presses,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Look>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<u8>,
 }
 
 impl Input {
@@ -84,6 +134,19 @@ impl Input {
                 self.aim = None;
             }
         }
+        if let Some(l) = self.look {
+            if !l.yaw.is_finite() || !l.pitch.is_finite() {
+                self.look = None;
+            } else {
+                self.look = Some(Look {
+                    yaw: l.yaw.rem_euclid(std::f32::consts::TAU),
+                    pitch: l.pitch.clamp(-MAX_PITCH, MAX_PITCH),
+                });
+            }
+        }
+        if self.pick.is_some_and(|p| p as usize >= MAX_CHOICES) {
+            self.pick = None;
+        }
         self
     }
 }
@@ -97,6 +160,12 @@ pub enum Controls {
     MoveAction,
     /// Move, aim with the mouse, and the action button.
     MoveAim,
+    /// Seen through the player's own eyes: move relative to the view, look
+    /// with the mouse (or the pad's right stick), fire, jump and crouch.
+    FirstPerson,
+    /// No moving: pick one of the options the HUD offers (keys 1 to 8, a
+    /// click, or the arrows and Space).
+    Choose,
 }
 
 /// A game's `meta`, as checked by the kit's `defineGame`.
@@ -124,6 +193,17 @@ pub struct GameMeta {
     /// "action"), so the controls gate does not expect them to do anything.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unused: Vec<String>,
+}
+
+impl GameMeta {
+    /// Whether players move about: not a `choose` game, and not one that
+    /// lists every direction in `unused`.
+    pub fn moves(&self) -> bool {
+        self.controls != Controls::Choose
+            && !["up", "down", "left", "right"]
+                .iter()
+                .all(|d| self.unused.iter().any(|u| u == d))
+    }
 }
 
 #[derive(Type, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]

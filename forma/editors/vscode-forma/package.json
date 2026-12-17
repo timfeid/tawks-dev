@@ -1,0 +1,41 @@
+{
+  "name": "forma-lang",
+  "displayName": "Forma UI Language",
+  "description": "Syntax highlighting, language configuration, and snippets for .forma Rust UI single-file components.",
+  "version": "0.1.0",
+  "publisher": "forma",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "forma",
+        "aliases": [
+          "Forma",
+          "forma"
+        ],
+        "extensions": [
+          ".forma"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "forma",
+        "scopeName": "source.forma",
+        "path": "./syntaxes/forma.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "forma",
+        "path": "./snippets/forma.json"
+      }
+    ]
+  }
+}

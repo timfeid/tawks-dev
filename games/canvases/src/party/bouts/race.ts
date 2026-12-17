@@ -29,7 +29,7 @@ const race: BoutModule<RaceSnap, RaceSetup, GameEvent> = {
       if (!pumping || event.repeat || isTyping(event.target)) return;
       if (event.code !== 'KeyA' && event.code !== 'KeyD') return;
       event.preventDefault();
-      host.send({ type: 'input', x: event.code === 'KeyA' ? -1 : 1, z: 0 });
+      host.send({ type: 'input', x: 0, z: event.code === 'KeyA' ? -1 : 1 });
     };
     window.addEventListener('keydown', onPump);
 

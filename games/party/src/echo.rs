@@ -19,7 +19,7 @@ pub const KEY: &str = "echo";
 pub const CHIMES: usize = 6;
 pub const LIVES: u8 = 2;
 pub const FIRST_LENGTH: usize = 3;
-pub const MAX_ROUNDS: u32 = 7;
+pub const MAX_ROUNDS: u32 = 12;
 pub const RING_RADIUS: f32 = 6.0;
 pub const GALLERY_RADIUS: f32 = 11.5;
 pub const CHIME_HEIGHT: f32 = 1.2;
@@ -27,11 +27,11 @@ pub const CHIME_HEIGHT: f32 = 1.2;
 /// stray fire from another control can never read as a chime.
 pub const PICK_BASE: f32 = 50.0;
 pub const LEAD_IN: f32 = 1.0;
-pub const TURN_LEAD: f32 = 0.35;
-pub const SPIN_SECONDS: f32 = 1.1;
-pub const FLIP_SECONDS: f32 = 0.9;
-pub const SWAP_SECONDS: f32 = 0.9;
-pub const TURN_SETTLE: f32 = 0.3;
+pub const TURN_LEAD: f32 = 0.4;
+pub const SPIN_SECONDS: f32 = 1.85;
+pub const FLIP_SECONDS: f32 = 1.25;
+pub const SWAP_SECONDS: f32 = 1.2;
+pub const TURN_SETTLE: f32 = 0.35;
 pub const VERDICT_SECONDS: f32 = 1.8;
 const HOP_SECONDS: f32 = 0.28;
 /// A seat missing from the inputs this long has left the room.
@@ -40,10 +40,10 @@ const GONE_SECONDS: f32 = 0.5;
 pub const NAMES: [&str; CHIMES] = ["Red", "Amber", "Lime", "Teal", "Blue", "Violet"];
 
 /// Seconds each chime glows while the pattern is shown, and the gap after it.
-/// The pattern plays a little faster every round.
+/// Starts unhurried on round 1 and ramps briskly faster on later rounds.
 pub fn note_seconds(round: u32) -> (f32, f32) {
-    let quick = 0.96f32.powi(round.saturating_sub(1) as i32);
-    (0.46 * quick, 0.16 * quick)
+    let quick = 0.89f32.powi(round.saturating_sub(1) as i32);
+    (0.68 * quick, 0.24 * quick)
 }
 
 pub fn show_seconds(round: u32, length: usize) -> f32 {
@@ -53,7 +53,7 @@ pub fn show_seconds(round: u32, length: usize) -> f32 {
 
 /// Time allowed to play a pattern back.
 pub fn replay_seconds(length: usize) -> f32 {
-    2.5 + length as f32 * 0.75
+    3.2 + length as f32 * 0.9
 }
 
 pub fn slot_angle(slot: f32) -> f32 {
@@ -239,18 +239,23 @@ pub fn chime_positions(
     out
 }
 
-/// The twist for a round: none to start, then a spin, then a spin and a swap,
-/// then a spin and a mirror, then all three.
+/// The twist for a round: two steady rounds to learn the chimes, then a spin
+/// from round 3 (gentle 1-slot turn first, then 1-2 slots), swaps from round 5,
+/// and mirror from round 6.
 fn twist_for(round: u32, rng: &mut StdRng) -> Twist {
-    if round <= 1 {
+    if round <= 2 {
         return Twist::default();
     }
-    let mut spin = rng.random_range(1..=2) as i8;
+    let mut spin = if round == 3 {
+        1i8
+    } else {
+        rng.random_range(1..=2) as i8
+    };
     if rng.random_bool(0.5) {
         spin = -spin;
     }
     let mut swap = None;
-    if round >= 4 && round != 6 {
+    if round >= 5 && round != 6 {
         let mut slots: Vec<u8> = (0..CHIMES as u8).collect();
         slots.shuffle(rng);
         swap = Some((slots[0].min(slots[1]), slots[0].max(slots[1])));

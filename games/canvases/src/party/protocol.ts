@@ -20,15 +20,11 @@ export type Costume = {
   shuffle_reactions?: boolean;
   /** With shuffle on, every reaction owned, to pick from. Set by Tawks. */
   reaction_pool?: string[];
-  pet?: PetLook | null;
   /** A palette colour per slot (`extra` covers every extra) in place of each item's own main colour. */
   tints?: Partial<Record<TintSlot, string>>;
 };
 
 export type TintSlot = 'hat' | 'shirt' | 'pants' | 'shoes' | 'gloves' | 'bag' | 'extra';
-
-/** What the pet wears; `id` is an adopted pet shown in place of the hatched one. */
-export type PetLook = { id?: string | null; coat?: string | null; hat?: string | null; neck?: string | null; /** What its owner calls it. Set by Tawks. */ name?: string | null; /** Its growth stage, an index into pets/bond.json. Set by Tawks. */ stage?: number | null; /** The pet effect each pet wears, by pet id. */ effects?: Partial<Record<string, string>> | null };
 
 export type JerseyStripe = {
   pattern: 'single' | 'double' | 'triple' | 'bold' | 'thick_thin' | 'thin_thick_thin';
@@ -358,13 +354,36 @@ export type Member = {
 };
 
 export type CitySide='police'|'crew';
+export type CityMapSize='classic'|'standard'|'large';
+export type CityDistrict='downtown'|'market'|'industrial'|'park';
+export type CityMacroFeature='classic'|'central_park'|'canal_bridges'|'boulevard'|'rail_corridor';
+export type CityVehicleClass='sedan'|'taxi'|'suv'|'delivery'|'snowplow';
+export type CityTrafficCar={id:number;x:number;z:number;yaw:number;speed:number;class:CityVehicleClass;braking:boolean};
+export type CityCrowdPerson={id:number;x:number;z:number;yaw:number;variant:number;panicked:boolean;witness_yaw?:number|null};
+export type CityRoadwork={x:number;z:number;yaw:number;half_w:number;half_d:number};
+export type CityConfig={
+  police:number;
+  jobs:number;
+  host_police:boolean;
+  keep_sides?:boolean;
+  blackout?:boolean;
+  hot_loot?:boolean;
+  quick?:boolean;
+  rude_words?:boolean;
+  proximity_voice?:boolean;
+  getaway?:boolean;
+  map_size?:CityMapSize;
+  map_seed?:number|null;
+  classic_map?:boolean;
+  large_map?:boolean;
+};
 export type CityArrest={officer:number;robber:number;stage:'cuffing'|'escort';progress:number;trace:number;cursor:[number,number];mistakes:number;flash:number;escape:number;clock:number;period:number;window:number;lockout:number;jolt:number;remaining:number};
 export type CityImpact={id:number;kind:'ram'|'shove'|'grab'|'cuffed'|'escape'|'jailed'|'slip'|'struggle'|'fumble'|'perfect';x:number;z:number;age:number};
 export type CityTap={station:'power'|'vault'|'jail'|'van'|'loot';phase:number;period:number;window:number;lockout:number};
-export type CityView={tap:CityTap|null;arrests:CityArrest[];slow:number;slow_left:number;cuff_ready:number;grab:number;impacts:CityImpact[];round:number;jobs:number;remaining:number;briefing:{remaining:number;ready:number;total:number;you_ready:boolean}|null;night_score:[number,number];job_wait:number;patrol_route:[number,number][];dispatch:string|null;draw:boolean;ready:number;scores:[number,number];actors:{seat:number;side:CitySide;x:number|null;z:number|null;yaw:number;jailed:boolean;stunned:number;carrying:boolean;cuffed:number;acting:boolean;suction:boolean;automated:boolean;driving:boolean;car:[number,number]|null;jail_seconds:number;height:number;velocity:[number,number];held:boolean}[];objective:string;targets:{label:string;x:number;z:number;progress:number}[];bank:[number,number];jail:[number,number];escape:[number,number]|null;alarm:boolean;alert:[number,number]|null;loot:[number,number]|null;loot_carrier:number|null;vault_progress:number|null;power_seconds:number|null;smokes:[number,number,number][];tools:[number,number];scanner:string|null;scanner_bearing:number|null;resolved:CitySide|null;reason:string|null;resolved_for:number};
+export type CityView={tap:CityTap|null;arrests:CityArrest[];slow:number;slow_left:number;cuff_ready:number;grab:number;impacts:CityImpact[];round:number;jobs:number;remaining:number;briefing:{remaining:number;ready:number;total:number;you_ready:boolean}|null;night_score:[number,number];job_wait:number;patrol_route:[number,number][];dispatch:string|null;draw:boolean;ready:number;scores:[number,number];actors:{seat:number;side:CitySide;x:number|null;z:number|null;yaw:number;jailed:boolean;stunned:number;carrying:boolean;cuffed:number;acting:boolean;suction:boolean;automated:boolean;driving:boolean;car:[number,number]|null;jail_seconds:number;height:number;velocity:[number,number];held:boolean}[];objective:string;targets:{label:string;x:number;z:number;progress:number}[];bank:[number,number];jail:[number,number];escape:[number,number]|null;alarm:boolean;alert:[number,number]|null;loot:[number,number]|null;loot_carrier:number|null;vault_progress:number|null;power_seconds:number|null;smokes:[number,number,number][];tools:[number,number];scanner:string|null;scanner_bearing:number|null;resolved:CitySide|null;reason:string|null;resolved_for:number;map_seed?:number;map_size?:CityMapSize;map_feature?:CityMacroFeature;half_extent?:number;target_index?:number;target_name?:string;power?:[number,number];cameras?:[number,number];district?:CityDistrict;brownout_district?:CityDistrict|null;traffic?:CityTrafficCar[];crowd?:CityCrowdPerson[];roadworks?:CityRoadwork[];crossing_warning?:boolean;crossing_closed?:boolean;alley_flashes?:[number,number,number][];commotions?:[number,number,number][];active_event?:string|null};
 export type RoomView = {
   city_mode?:boolean;
-  city_config?:{police:number;jobs:number;host_police:boolean};
+  city_config?:CityConfig;
   city?:CityView|null;
   opening_minigame?:boolean;
   minigame_rewards?:{seat:number;place:number;coins:number;tier_one_chance:number}[];
@@ -373,6 +392,8 @@ export type RoomView = {
   /** Set up for a whole Tawkathon rather than a single bout; then the lobby
    * previews the board it would be played on. */
   party_mode?: boolean;
+  /** The one bout this lobby's game plays; another is picked in Minigames. */
+  pinned?: string | null;
   preview_board?: BoardView | null;
   /** A dev stack, where the host can open the sandbox; and whether this is it. */
   dev_tools?: boolean;
@@ -726,7 +747,7 @@ export type GameEvent =
   | { kind: 'bump'; a: number; b: number; strength: number; x: number; z: number }
   | { kind: 'fall'; seat: number }
   | { kind: 'splash'; seat: number; x: number; z: number }
-  | { kind: 'shot'; seat: number; from: [number, number, number]; to: [number, number, number]; hit: boolean }
+  | { kind: 'shot'; seat: number; from: [number, number, number]; to: [number, number, number]; flight?: number; gravity?: number; hit: boolean }
   | { kind: 'splat'; seat: number; by: number; x: number; y: number; z: number; down: boolean }
   | { kind: 'down'; seat: number; by: number }
   | { kind: 'respawn'; seat: number }

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Sound } from './audio';
 import { makeCar, disposeCar, type CarModel } from './car';
+import { driveKeys } from './controls.svelte';
 import { Input, type Press } from './input';
 import type { DriveConnection } from './net.svelte';
 import { forwardSpeed, headingOf, newCar, step, wrapAngle, type CarState } from './physics';
@@ -78,7 +79,7 @@ export class Game {
   ) {
     this.world = new World(canvas, quality);
     this.world.terrainUrl = conn.terrainUrl;
-    this.input = new Input(window);
+    this.input = new Input(window, driveKeys);
     this.mine = makeCar(this.myColor);
     this.mine.group.add(this.spot, this.spot.target);
     this.spot.position.set(0, 1.1, -2.2);

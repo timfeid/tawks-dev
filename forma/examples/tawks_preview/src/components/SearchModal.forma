@@ -1,0 +1,417 @@
+// SearchModal.forma — 1:1 Tawks `command-palette.svelte` (Ctrl+K)
+// Centered 672px palette: frameless search bar, [/ Commands] [# Channels] [@ People] [> Actions]
+// scope chips, SUGGESTED + CHANNELS / PEOPLE / ACTIONS grouped icon-box rows, keyboard hint footer.
+
+use crate::SearchEntry;
+
+props {
+    bind open: bool,
+    bind active_hub: String,
+    bind active_channel: String,
+    bind settings_open: bool,
+    bind settings_tab: String,
+    entries: Vec<SearchEntry>,
+}
+
+state {
+    query: String = String::new(),
+    scope: String = String::new(),
+    selected_idx: usize = 0,
+}
+
+effect {
+    let _q = query;
+    let _s = scope;
+    selected_idx = 0;
+}
+
+effect {
+    if open {
+        selected_idx = 0;
+        forma_core::set_scoped_key_handler(move |k| {
+            let total = total_rows;
+            if total == 0 {
+                return false;
+            }
+            if k == "down" {
+                selected_idx = (selected_idx + 1) % total;
+                forma_core::scroll_active_overlay_variant_into_view("selected");
+                return true;
+            }
+            if k == "up" {
+                selected_idx = if selected_idx == 0 { total - 1 } else { selected_idx - 1 };
+                forma_core::scroll_active_overlay_variant_into_view("selected");
+                return true;
+            }
+            if k == "enter" {
+                run_selected();
+                return true;
+            }
+            false
+        });
+    } else {
+        forma_core::clear_scoped_key_handler();
+    }
+}
+
+derived {
+    show_suggested: bool = query.trim().is_empty() && scope.is_empty(),
+    filtered: Vec<SearchEntry> = {
+        let raw_owned = query;
+        let scope_owned = scope;
+        let raw = raw_owned.trim();
+        let (eff_scope, q_str) = if let Some(rest) = raw.strip_prefix('/') {
+            ("commands", rest.trim())
+        } else if let Some(rest) = raw.strip_prefix('#') {
+            ("channels", rest.trim())
+        } else if let Some(rest) = raw.strip_prefix('@') {
+            ("people", rest.trim())
+        } else if let Some(rest) = raw.strip_prefix('>') {
+            ("actions", rest.trim())
+        } else {
+            (scope_owned.as_str(), raw)
+        };
+        let q = q_str.to_ascii_lowercase();
+        entries
+            .iter()
+            .filter(|e| {
+                (eff_scope.is_empty() || e.scope == eff_scope)
+                    && (q.is_empty()
+                        || e.channel.to_ascii_lowercase().contains(&q)
+                        || e.subtitle.to_ascii_lowercase().contains(&q)
+                        || e.hub.to_ascii_lowercase().contains(&q))
+            })
+            .take(14)
+            .cloned()
+            .collect()
+    },
+    indexed_filtered: Vec<(usize, SearchEntry)> = {
+        let base = if show_suggested { 2usize } else { 0usize };
+        filtered
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (base + i, e.clone()))
+            .collect()
+    },
+    total_rows: usize = (if show_suggested { 2usize } else { 0usize }) + filtered.len(),
+    section_heading: String = {
+        let sc = scope;
+        let q_owned = query;
+        let qt = q_owned.trim();
+        if sc == "commands" || qt.starts_with('/') {
+            "BOT COMMANDS".into()
+        } else if sc == "people" || qt.starts_with('@') {
+            "PEOPLE".into()
+        } else if sc == "actions" || qt.starts_with('>') {
+            "ACTIONS".into()
+        } else {
+            "CHANNELS".into()
+        }
+    },
+}
+
+fn run_selected() {
+    let idx = selected_idx;
+    let sug = show_suggested;
+    if sug && idx == 0 {
+        crate::lobby_rtc::start_new_lobby();
+        active_hub = "voice".into();
+        active_channel = "Voice".into();
+        query = String::new();
+        scope = String::new();
+        open = false;
+        return;
+    }
+    if sug && idx == 1 {
+        let h = active_hub;
+        let c = active_channel;
+        let url = if h == "app" {
+            format!("{}/{}", crate::stack::PROD_WEB_URL, c.to_ascii_lowercase())
+        } else if h == "dm" {
+            format!("{}/dms", crate::stack::PROD_WEB_URL)
+        } else {
+            let slug = crate::lookup_channel_meta_in_hub(&h, &c)
+                .map(|m| if m.slug.is_empty() { c.clone() } else { m.slug })
+                .unwrap_or_else(|| c.clone());
+            format!("{}/niche/{h}/{slug}", crate::stack::PROD_WEB_URL)
+        };
+        forma_core::write_clipboard(&url);
+        crate::tawks_runtime::toast_success(&format!("Copied link to #{c}"));
+        query = String::new();
+        scope = String::new();
+        open = false;
+        return;
+    }
+    let list = filtered;
+    let fi = if sug { idx.saturating_sub(2) } else { idx };
+    if let Some(pick) = list.get(fi).or_else(|| list.first()) {
+        if pick.hub == "settings" {
+            settings_tab = pick.channel.clone();
+            settings_open = true;
+        } else if pick.hub == "command" {
+            crate::tawks_runtime::toast_info(&format!("Command {} ready in chat", pick.channel));
+        } else {
+            if pick.channel == "Profile" {
+                crate::set_profile_target_user(&crate::current_username());
+            }
+            active_hub = pick.hub.clone();
+            active_channel = pick.channel.clone();
+        }
+        query = String::new();
+        scope = String::new();
+        open = false;
+    }
+}
+
+view {
+    if open {
+        Overlay(on_dismiss: || {
+            open = false;
+            query = String::new();
+            scope = String::new();
+        }) .backdrop {
+            Col .palette {
+                // Top search input row (no modal title header — exact `command-palette.svelte`!)
+                Row .search_row {
+                    Icon("search") .search_ico
+                    Input(
+                        bind value: query,
+                        placeholder: "Search channels, people and commands, or run one",
+                        auto_focus: true,
+                        on_submit: run_selected,
+                    ) .search_input
+                }
+
+                // Scope filter chips: [/ Commands] [# Channels] [@ People] [> Actions]
+                Row .scopes_row {
+                    Row(on_press: || {
+                        if scope == "commands" { scope = String::new(); } else { scope = "commands".into(); }
+                    }) .scope_chip [active: scope == "commands"] {
+                        Text("/") .scope_pre
+                        Text("Commands") .scope_lbl
+                    }
+                    Row(on_press: || {
+                        if scope == "channels" { scope = String::new(); } else { scope = "channels".into(); }
+                    }) .scope_chip [active: scope == "channels"] {
+                        Text("#") .scope_pre
+                        Text("Channels") .scope_lbl
+                    }
+                    Row(on_press: || {
+                        if scope == "people" { scope = String::new(); } else { scope = "people".into(); }
+                    }) .scope_chip [active: scope == "people"] {
+                        Text("@") .scope_pre
+                        Text("People") .scope_lbl
+                    }
+                    Row(on_press: || {
+                        if scope == "actions" { scope = String::new(); } else { scope = "actions".into(); }
+                    }) .scope_chip [active: scope == "actions"] {
+                        Text(">") .scope_pre
+                        Text("Actions") .scope_lbl
+                    }
+                }
+
+                Col .sep
+
+                Scroll .list_scroll {
+                    Col .list {
+                        if show_suggested {
+                            Text("SUGGESTED") .group_hdr
+                            Row(on_press: || {
+                                crate::lobby_rtc::start_new_lobby();
+                                active_hub = "voice".into();
+                                active_channel = "Voice".into();
+                                open = false;
+                            }) .row_item [selected: selected_idx == 0] {
+                                Row .row_left {
+                                    Row .ico_box_accent {
+                                        Icon("diamond-plus") .ico_accent
+                                    }
+                                    Text("Start a lobby") .item_title
+                                }
+                                if selected_idx == 0 {
+                                    Icon("corner-down-left") .enter_ico
+                                }
+                            }
+                            Row(on_press: || {
+                                let h = active_hub;
+                                let c = active_channel;
+                                let url = if h == "app" {
+                                    format!("{}/{}", crate::stack::PROD_WEB_URL, c.to_ascii_lowercase())
+                                } else if h == "dm" {
+                                    format!("{}/dms", crate::stack::PROD_WEB_URL)
+                                } else {
+                                    let slug = crate::lookup_channel_meta_in_hub(&h, &c)
+                                        .map(|m| if m.slug.is_empty() { c.clone() } else { m.slug })
+                                        .unwrap_or_else(|| c.clone());
+                                    format!("{}/niche/{h}/{slug}", crate::stack::PROD_WEB_URL)
+                                };
+                                forma_core::write_clipboard(&url);
+                                crate::tawks_runtime::toast_success(&format!("Copied link to #{c}"));
+                                open = false;
+                            }) .row_item [selected: selected_idx == 1] {
+                                Row .row_left {
+                                    Row .ico_box {
+                                        Icon("link-2") .ico_muted
+                                    }
+                                    Text("Copy a link to #{active_channel}") .item_title
+                                }
+                                if selected_idx == 1 {
+                                    Icon("corner-down-left") .enter_ico
+                                }
+                            }
+                        }
+
+                        Text("{section_heading}") .group_hdr
+                        if indexed_filtered.is_empty() {
+                            Text("No matching results.") .empty
+                        } else {
+                            for pair in indexed_filtered {
+                                Row(on_press: || {
+                                    let entry = pair.1.clone();
+                                    if entry.hub == "settings" {
+                                        settings_tab = entry.channel.clone();
+                                        settings_open = true;
+                                    } else if entry.hub == "command" {
+                                        crate::tawks_runtime::toast_info(&format!("Command {} ready in chat", entry.channel));
+                                    } else {
+                                        if entry.channel == "Profile" {
+                                            crate::set_profile_target_user(&crate::current_username());
+                                        }
+                                        active_hub = entry.hub.clone();
+                                        active_channel = entry.channel.clone();
+                                    }
+                                    query = String::new();
+                                    scope = String::new();
+                                    open = false;
+                                }) .row_item [selected: selected_idx == pair.0] {
+                                    Row .row_left {
+                                        Row .ico_box {
+                                            Icon(pair.1.icon.clone()) .ico_muted
+                                        }
+                                        Col .item_meta {
+                                            Text(pair.1.channel.clone()) .item_title
+                                            Text(pair.1.subtitle.clone()) .item_sub
+                                        }
+                                    }
+                                    if selected_idx == pair.0 {
+                                        Icon("corner-down-left") .enter_ico
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Col .sep
+
+                // Exact bottom keyboard hint footer (`Up Down to move  Enter to run  Esc to close  |  Ctrl K anywhere`)
+                Row .footer {
+                    Row .foot_left {
+                        Row .foot_group {
+                            Text("Up") .kbd
+                            Text("Down") .kbd
+                            Text("to move") .foot_txt
+                        }
+                        Row .foot_group {
+                            Text("Enter") .kbd
+                            Text("to run") .foot_txt
+                        }
+                        Row .foot_group {
+                            Text("Esc") .kbd
+                            Text("to close") .foot_txt
+                        }
+                    }
+                    Row .foot_group {
+                        Icon("panel-top") .foot_ico
+                        if cfg!(target_os = "macos") {
+                            Text("Cmd K anywhere") .foot_txt
+                        } else {
+                            Text("Ctrl K anywhere") .foot_txt
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .backdrop {
+        w: fill; h: fill; bg: #000000cc
+        align: center; justify: center
+    }
+
+    .palette {
+        w: 672; max_h: 620; radius: 12; overflow: clip
+        bg: #0a0a0c; border: 1 #ffffff1a
+        enter: pop; animate: 160ms
+    }
+
+    .search_row {
+        w: fill; h: 56; pad: (0, 16); gap: 12; align: center
+    }
+    .search_ico { w: 18; h: 18; color: #a1a1aa }
+    .search_input {
+        w: fill; h: 40; pad: (0, 0); bg: transparent
+        size: 15; color: #fafafa
+    }
+
+    .scopes_row {
+        w: fill; pad: (2, 16, 12, 16); gap: 8; align: center
+    }
+    .scope_chip {
+        h: 28; pad: (0, 10); gap: 6; radius: 6; align: center; animate: 130ms
+        bg: #1c1c20; border: 1 #ffffff16
+        :hover { bg: #27272c; border: 1 #ffffff28 }
+        :pressed { scale: 0.96 }
+        [active] { bg: #39ff1420; border: 1 #39ff1466 }
+    }
+    .scope_pre { size: 12; font: mono; color: #71717a }
+    .scope_lbl { size: 12.5; weight: 500; color: #d4d4d8 }
+
+    .sep { w: fill; h: 1; bg: #ffffff12 }
+
+    .list_scroll { w: fill; max_h: 440; pad: (6, 8) }
+    .list { w: fill; gap: 2 }
+
+    .group_hdr {
+        size: 10.5; font: mono; weight: 600; tracking: 0.8
+        color: #71717a; pad: (10, 10, 4, 10)
+    }
+
+    .row_item {
+        w: fill; pad: (8, 10); radius: 8; align: center; justify: between; animate: 110ms
+        bg: transparent
+        :hover { bg: #ffffff0e }
+        [selected] { bg: #ffffff12 }
+    }
+    .row_left { gap: 12; align: center }
+
+    .ico_box {
+        w: 32; h: 32; radius: 8; bg: #ffffff10; align: center; justify: center
+    }
+    .ico_box_accent {
+        w: 32; h: 32; radius: 8; bg: #39ff1420; align: center; justify: center
+    }
+    .ico_muted { w: 15; h: 15; color: #a1a1aa }
+    .ico_accent { w: 15; h: 15; color: @tawks.primary }
+
+    .item_meta { gap: 1 }
+    .item_title { size: 13.5; weight: 500; color: #fafafa }
+    .item_sub { size: 11.5; color: #71717a }
+    .enter_ico { w: 14; h: 14; color: #a1a1aa }
+    .empty { size: 13; color: #71717a; pad: (12, 12) }
+
+    .footer {
+        w: fill; pad: (10, 16); align: center; justify: between
+        bg: #101013
+    }
+    .foot_left { gap: 14; align: center }
+    .foot_group { gap: 5; align: center }
+    .foot_ico { w: 13; h: 13; color: #71717a }
+    .foot_txt { size: 11.5; color: #71717a }
+    .kbd {
+        pad: (2, 5); radius: 4; size: 10.5; font: mono
+        bg: #ffffff0c; border: 1 #ffffff1a; color: #a1a1aa
+    }
+}

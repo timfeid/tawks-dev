@@ -29,7 +29,9 @@ impl LibraryAccess {
     }
 
     pub fn allows(&self, claims: &Claims) -> bool {
-        !claims.guest && !claims.spectator && self.users.contains(&claims.user_id)
+        !claims.guest
+            && !claims.spectator
+            && (claims.library || self.users.contains(&claims.user_id))
     }
 
     pub fn len(&self) -> usize {
@@ -56,8 +58,21 @@ pub(crate) mod tests {
             guest,
             drives: Vec::new(),
             game: Some("encore".into()),
+            pinned: false,
             owner: false,
+            library: false,
         }
+    }
+
+    #[test]
+    fn tv_permission_claim_allows_library_for_signed_in_players() {
+        let mut tv_user = claims("tv-viewer", false);
+        tv_user.library = true;
+        assert!(LibraryAccess::default().allows(&tv_user));
+
+        let mut tv_guest = claims("tv-guest", true);
+        tv_guest.library = true;
+        assert!(!LibraryAccess::default().allows(&tv_guest));
     }
 
     #[test]

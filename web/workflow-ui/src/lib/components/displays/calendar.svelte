@@ -54,7 +54,7 @@
     <img src={mediaUrl(day.image)} alt="" class="mx-auto size-7 object-contain drop-shadow @md:size-10" loading="lazy" />
   {/if}
   {#if day.detail}
-    <span class={['max-w-full truncate text-center text-[10px] font-semibold tabular-nums @md:text-xs', toneClass(day.tone)]}>{day.detail}</span>
+    <span class={['max-w-full text-center text-[10px] leading-tight font-semibold tabular-nums @md:truncate @md:text-xs', toneClass(day.tone)]}>{day.detail}</span>
   {/if}
 {/snippet}
 

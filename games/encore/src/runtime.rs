@@ -107,12 +107,17 @@ fn join_handler(
             } else {
                 user.display_name.clone()
             };
-            let token = server.issue_token(
+            let has_tv_library: bool = web
+                .query("encore_has_library", &json!(ctx.workflow.user_id))
+                .await
+                .unwrap_or(false);
+            let token = server.issue_token_with_library(
                 &lobby_id,
                 &ctx.workflow.user_id,
                 &name,
                 &full_avatar_url(&user),
                 ctx.ctx_required_as::<bool>("$anonymous").unwrap_or(false),
+                has_tv_library,
             );
             let mut responses = HashMap::new();
             responses.insert(

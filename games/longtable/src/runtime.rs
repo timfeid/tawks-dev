@@ -102,7 +102,8 @@ pub async fn register(bot: &TawksBot, server: &LongtableServer) -> Result<()> {
             .source(SOURCE_URL)
             .description("Dice, initiative and character sheets for a 5E compatible table")
             .icon("dices")
-            .players(1, 12),
+            .players(1, 12)
+            .plays_in_channels(),
     )
     .await?;
     Ok(())

@@ -21,6 +21,6 @@ function ramp() {
 export const toon = (color: string) =>
   new THREE.MeshToonMaterial({ color, gradientMap: ramp() });
 
-/** Toon shading over a painted texture, for authored models such as the pets. */
+/** Toon shading over a painted texture, for authored models. */
 export const toonTextured = (map: THREE.Texture | null) =>
   new THREE.MeshToonMaterial({ map, gradientMap: ramp() });

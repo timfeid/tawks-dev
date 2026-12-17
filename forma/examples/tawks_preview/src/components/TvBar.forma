@@ -1,0 +1,314 @@
+// TvBar.forma — 1:1 Tauri `player-bar.svelte` + `tv-remote.svelte` + `music-video-remote.svelte`
+// Hover-only dark translucent bottom overlay over the video stage. Song title & scrubber live
+// inside the Queue popover (never inside the bar, so buttons never jump when songs change!).
+
+use crate::lobby_rtc::LobbyStateSnapshot;
+use crate::voice::{PlayerVolumeSlider, PlayerVolumeSliderProps};
+
+props {
+    bind rtc: LobbyStateSnapshot,
+    bind player_muted: bool,
+    bind stage_pinned: bool,
+    bind show_video_stats: bool,
+    bind stage_fullscreen: bool,
+    bind show_userlist: bool,
+    bind vol_rev: u64,
+}
+
+state {
+    queue_open: bool = false,
+}
+
+view {
+    Col .tv_bar_wrap {
+        if queue_open && rtc.tv_source_kind == "music" {
+            Row .queue_pop_row {
+                Col .queue_pop {
+                    Row .q_hdr {
+                        Text("PLAYING") .q_sec_lbl
+                        Row(on_press: || queue_open = false) .q_close_btn {
+                            Icon("x") .q_close_ico
+                        }
+                    }
+                    if rtc.tv_music_now.is_some() {
+                        for np in rtc.tv_music_now.clone().into_iter() {
+                            Row .q_now_row {
+                                if !np.album_art.is_empty() {
+                                    Image(np.album_art.clone()) .q_cover
+                                } else {
+                                    Row .q_cover_fb {
+                                        Icon("clapperboard") .q_cover_ico
+                                    }
+                                }
+                                Col .q_now_meta {
+                                    Text(np.title.clone()) .q_now_title
+                                    Text(if np.artist.is_empty() { "Music Video".to_string() } else { np.artist.clone() }) .q_now_artist
+                                    if !np.requested_by.is_empty() {
+                                        Text("Added by {np.requested_by}") .q_now_req
+                                    }
+                                }
+                            }
+                            if np.duration_secs > 0 {
+                                Col .q_scrub_wrap {
+                                    Row .q_scrub_bar {
+                                        Row(on_press: || crate::lobby_rtc::tv_music_seek(0.0, false)) .q_scrub_seg
+                                        Row(on_press: || crate::lobby_rtc::tv_music_seek((np.duration_secs as f32) * 0.25, false)) .q_scrub_seg
+                                        Row(on_press: || crate::lobby_rtc::tv_music_seek((np.duration_secs as f32) * 0.50, false)) .q_scrub_seg
+                                        Row(on_press: || crate::lobby_rtc::tv_music_seek((np.duration_secs as f32) * 0.75, false)) .q_scrub_seg
+                                    }
+                                    Row .q_time_row {
+                                        Text(format!("{}:{:02}", (rtc.tv_music_position_secs as u32) / 60, (rtc.tv_music_position_secs as u32) % 60)) .q_time_txt
+                                        Text(np.format_duration()) .q_time_txt
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Nothing playing yet.") .q_empty
+                    }
+
+                    Row .q_actions_row {
+                        Row(on_press: || {
+                            queue_open = false;
+                            crate::lobby_rtc::open_music_picker(true);
+                            rtc = crate::lobby_rtc::snapshot();
+                        }) .q_act_btn {
+                            Icon("list-plus") .q_act_ico
+                            Text("Add a song") .q_act_txt
+                        }
+                        if rtc.tv_has_remote {
+                            Row(on_press: || crate::lobby_rtc::tv_music_skip()) .q_act_btn {
+                                Icon("skip-forward") .q_act_ico
+                                Text("Skip") .q_act_txt
+                            }
+                        }
+                    }
+
+                    if !rtc.tv_music_queue.is_empty() {
+                        Text(format!("UP NEXT ({})", rtc.tv_music_queue.len())) .q_sec_lbl
+                        Scroll .q_list_scroll {
+                            Col .q_list {
+                                for qtr in rtc.tv_music_queue.clone() {
+                                    Row .q_item {
+                                        if !qtr.album_art.is_empty() {
+                                            Image(qtr.album_art.clone()) .q_item_art
+                                        } else {
+                                            Row .q_item_art_fb {
+                                                Icon("music") .q_item_ico
+                                            }
+                                        }
+                                        Col .q_item_meta {
+                                            Text(qtr.title.clone()) .q_item_title
+                                            Text(if qtr.duration_secs > 0 {
+                                                format!("{} · {}", qtr.artist, qtr.format_duration())
+                                            } else {
+                                                qtr.artist.clone()
+                                            }) .q_item_sub
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row .tv_bar [open: queue_open] {
+            Row .tv_bar_left {
+                if rtc.tv_source_kind == "music" {
+                    Row(on_press: || {
+                        crate::lobby_rtc::open_music_picker(true);
+                        rtc = crate::lobby_rtc::snapshot();
+                    }) .tv_ghost_btn {
+                        Icon("list-plus") .tv_ghost_ico
+                        Text("Add a song") .tv_ghost_txt
+                    }
+                    if rtc.tv_allowed && rtc.tv_has_remote {
+                        Row(on_press: || crate::lobby_rtc::tv_music_skip()) .tv_ghost_btn {
+                            Icon("skip-forward") .tv_ghost_ico
+                            Text("Skip") .tv_ghost_txt
+                        }
+                    }
+                    Row(on_press: || queue_open = !queue_open) .tv_ghost_btn [active: queue_open] {
+                        Icon("list-music") .tv_ghost_ico [active: queue_open]
+                        Text("Queue") .tv_ghost_txt
+                    }
+                } else {
+                    if rtc.tv_allowed && rtc.tv_has_remote {
+                        if rtc.tv_source_kind == "live" {
+                            Row(on_press: || crate::lobby_rtc::tv_step_channel(-1)) .tv_ghost_icon {
+                                Icon("chevron-down") .tv_ghost_ico
+                            }
+                            Row(on_press: || {
+                                crate::lobby_rtc::open_tv_picker();
+                                rtc = crate::lobby_rtc::snapshot();
+                            }) .tv_ghost_btn {
+                                Text(if rtc.tv_label.is_empty() { "Channels".to_string() } else { rtc.tv_label.clone() }) .tv_bar_title
+                                Icon("chevron-down") .tv_chev_sm
+                            }
+                            Row(on_press: || crate::lobby_rtc::tv_step_channel(1)) .tv_ghost_icon {
+                                Icon("chevron-up") .tv_ghost_ico
+                            }
+                            for side_sw in crate::lobby_rtc::active_nhl_opposite_side(&rtc).into_iter() {
+                                Row(on_press: || {
+                                    crate::lobby_rtc::tv_start_nhl_option(&side_sw.2, &side_sw.1);
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .tv_side_switch {
+                                    Icon("repeat") .tv_chev_sm
+                                    Text(side_sw.0.clone()) .tv_side_txt
+                                }
+                            }
+                        } else {
+                            if rtc.tv_source_kind == "netflix" {
+                                Row(on_press: || crate::lobby_rtc::tv_netflix_action("pause")) .tv_ghost_icon {
+                                    Icon("pause") .tv_ghost_ico
+                                }
+                                Row(on_press: || crate::lobby_rtc::tv_netflix_action("resume")) .tv_ghost_icon {
+                                    Icon("play") .tv_ghost_ico
+                                }
+                            } else {
+                                if rtc.tv_source_kind != "browser" {
+                                    Row(on_press: || crate::lobby_rtc::tv_send_key("play_pause")) .tv_ghost_icon {
+                                        Icon("play") .tv_ghost_ico
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if rtc.tv_allowed && rtc.tv_has_remote {
+                    Row(on_press: || {
+                        crate::lobby_rtc::open_tv_picker();
+                        rtc = crate::lobby_rtc::snapshot();
+                    }) .tv_ghost_btn {
+                        Icon("shuffle") .tv_ghost_ico
+                        Text("Source") .tv_ghost_txt
+                    }
+                    Row(on_press: || {
+                        queue_open = false;
+                        crate::lobby_rtc::tv_stop();
+                        rtc = crate::lobby_rtc::snapshot();
+                    }) .tv_ghost_icon {
+                        Icon("power") .tv_power_ico
+                    }
+                }
+            }
+
+            Row .tv_bar_right {
+                PlayerVolumeSlider(
+                    volume_key: "tv",
+                    bind muted: player_muted,
+                    bind vol_rev: vol_rev,
+                )
+                Row(on_press: || {
+                    queue_open = false;
+                    crate::lobby_rtc::stop_watching_tv();
+                    rtc = crate::lobby_rtc::snapshot();
+                }) .tv_ghost_icon {
+                    Icon("eye-off") .tv_ghost_ico
+                }
+                Row(on_press: || stage_pinned = !stage_pinned) .tv_ghost_icon [active: stage_pinned] {
+                    Icon(if stage_pinned { "pin-off" } else { "pin" }) .tv_ghost_ico [active: stage_pinned]
+                }
+                Row(on_press: || show_video_stats = !show_video_stats) .tv_ghost_icon [active: show_video_stats] {
+                    Icon("activity") .tv_ghost_ico [active: show_video_stats]
+                }
+                Row(on_press: || {
+                    crate::lobby_rtc::toggle_pip();
+                    rtc = crate::lobby_rtc::snapshot();
+                }) .tv_ghost_icon [active: rtc.pip_open] {
+                    Icon("picture-in-picture-2") .tv_ghost_ico [active: rtc.pip_open]
+                }
+                Row(on_press: || {
+                    let next = !stage_fullscreen;
+                    stage_fullscreen = next;
+                    forma_core::set_window_fullscreen(next);
+                }) .tv_ghost_icon [active: stage_fullscreen] {
+                    Icon(if stage_fullscreen { "minimize" } else { "maximize" }) .tv_ghost_ico [active: stage_fullscreen]
+                }
+            }
+        }
+    }
+}
+
+style {
+    .tv_bar_wrap { w: fill; gap: 6 }
+    .tv_bar {
+        w: fill; pad: (6, 10); gap: 8; align: center; justify: between
+        bg: #000000b3; opacity: 0.0; animate: 140ms
+        :hover { opacity: 1.0 }
+        [group_hover] { opacity: 1.0 }
+        [open] { opacity: 1.0 }
+    }
+    .tv_bar_left { gap: 4; align: center; overflow: clip }
+    .tv_bar_right { gap: 4; align: center }
+    .tv_bar_title { size: 13; weight: 500; color: #fafafa; overflow: clip }
+    .tv_ghost_icon {
+        w: 32; h: 32; radius: 6; align: center; justify: center; bg: transparent; animate: 120ms
+        :hover { bg: #ffffff18 }
+        [active] { bg: #22c55e24 }
+    }
+    .tv_ghost_ico {
+        w: 16; h: 16; color: #e4e4e7
+        [active] { color: @tawks.primary }
+    }
+    .tv_power_ico { w: 16; h: 16; color: #ef4444 }
+    .tv_chev_sm { w: 13; h: 13; color: #a1a1aa }
+    .tv_ghost_btn {
+        h: 32; pad: (0, 10); gap: 6; radius: 6; align: center; bg: transparent; animate: 120ms
+        :hover { bg: #ffffff18 }
+        [active] { bg: #ffffff1f }
+    }
+    .tv_ghost_txt { size: 13; weight: 500; color: #e4e4e7 }
+    .tv_side_switch {
+        h: 28; pad: (0, 9); gap: 5; radius: 6; align: center
+        bg: #ffffff10; border: 1 #ffffff18; animate: 120ms
+        :hover { bg: #ffffff1f }
+    }
+    .tv_side_txt { size: 11.5; weight: 600; color: @tawks.primary }
+
+    .queue_pop_row { w: fill; pad: (0, 10); justify: start }
+    .queue_pop {
+        w: 330; pad: 12; gap: 10; radius: 10
+        bg: #0d0d0ff2; border: 1 #ffffff1f
+    }
+    .q_hdr { w: fill; align: center; justify: between }
+    .q_sec_lbl { size: 10.5; weight: 600; font: mono; tracking: 1.0; color: #71717a }
+    .q_close_btn {
+        w: 24; h: 24; radius: 5; align: center; justify: center
+        :hover { bg: #ffffff18 }
+    }
+    .q_close_ico { w: 14; h: 14; color: #a1a1aa }
+    .q_now_row { w: fill; gap: 10; align: center }
+    .q_cover { w: 48; h: 48; radius: 6; overflow: clip }
+    .q_cover_fb { w: 48; h: 48; radius: 6; bg: #262626; align: center; justify: center }
+    .q_cover_ico { w: 18; h: 18; color: #71717a }
+    .q_now_meta { w: fill; gap: 2; overflow: clip }
+    .q_now_title { size: 13; weight: 600; color: #fafafa; max_lines: 1; overflow: clip }
+    .q_now_artist { size: 12; color: #a1a1aa; max_lines: 1; overflow: clip }
+    .q_now_req { size: 11; color: #71717a; max_lines: 1; overflow: clip }
+    .q_empty { size: 12; color: #71717a }
+    .q_scrub_wrap { w: fill; gap: 4 }
+    .q_scrub_bar { w: fill; h: 6; gap: 2; radius: 999; bg: #262626; overflow: clip }
+    .q_scrub_seg { w: fill; h: fill; bg: #22c55e88; :hover { bg: @tawks.primary } }
+    .q_time_row { w: fill; justify: between }
+    .q_time_txt { size: 10.5; font: mono; color: #71717a }
+    .q_actions_row { w: fill; gap: 6 }
+    .q_act_btn {
+        w: fill; h: 30; gap: 6; radius: 6; bg: #1c1c21; border: 1 #ffffff1a; align: center; justify: center
+        :hover { bg: #27272a }
+    }
+    .q_act_ico { w: 14; h: 14; color: #e4e4e7 }
+    .q_act_txt { size: 12; weight: 500; color: #fafafa }
+    .q_list_scroll { w: fill; max_h: 180 }
+    .q_list { w: fill; gap: 4 }
+    .q_item { w: fill; pad: (5, 6); gap: 8; radius: 6; align: center; :hover { bg: #ffffff0a } }
+    .q_item_art { w: 32; h: 32; radius: 4; overflow: clip }
+    .q_item_art_fb { w: 32; h: 32; radius: 4; bg: #262626; align: center; justify: center }
+    .q_item_ico { w: 13; h: 13; color: #71717a }
+    .q_item_meta { w: fill; gap: 1; overflow: clip }
+    .q_item_title { size: 12; weight: 500; color: #fafafa; max_lines: 1; overflow: clip }
+    .q_item_sub { size: 11; color: #a1a1aa; max_lines: 1; overflow: clip }
+}

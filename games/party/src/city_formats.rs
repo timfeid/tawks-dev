@@ -5,7 +5,8 @@ use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Tuning {
-    /// Big crews must also hold the security desk while the power is cut.
+    /// Crews of five or more must also hold the security desk while the
+    /// power is cut.
     pub second_post: bool,
     /// How long a cut power line (and the desk) stays down.
     pub power_seconds: f32,
@@ -80,15 +81,17 @@ impl Tuning {
             (1, 0..=1) => (22., 1.2, 6.65, 30., 30., 5.4, 0.),
             (1, 2) => (23., 1.4, 7.2, 30., 20., 4.8, 80.),
             (1, 3) => (28., 1.25, 6.9, 28., 20., 4.4, 0.),
-            (1, _) => (45., 0.75, 7.9, 38., 15., 4.8, 30.),
-            (_, 0..=2) => (32., 1.0, 5.5, 22., 35., 5.4, 0.),
-            (_, 3) => (35., 0.95, 5.9, 24., 30., 5.4, 0.),
+            (1, _) => (50., 0.65, 7.6, 32., 15., 4.8, 30.),
+            (_, 0..=2) => (32., 0.9, 5.3, 22., 35., 5.4, 0.),
+            (_, 3) => (35., 0.85, 5.6, 24., 30., 5.4, 0.),
             (_, 4) => (30., 1.1, 5.9, 26., 25., 5.4, 0.),
-            (_, 5) => (35., 1.0, 6.0, 26., 25., 5.4, 0.),
-            (_, _) => (35., 0.95, 6.0, 26., 20., 5.2, 0.),
+            (_, 5) => (40., 0.85, 5.6, 22., 25., 5.4, 0.),
+            (_, _) => (35., 0.9, 6.0, 26., 20., 5.2, 0.),
         };
         Tuning {
-            second_post: crew >= 4,
+            // The desk takes a third robber off the street. A crew can
+            // spare one only while it still has a spare for the cell.
+            second_post: crew >= 5,
             power_seconds,
             check_difficulty,
             dial_numbers: if crew >= 5 { 4 } else { 3 },
@@ -125,8 +128,9 @@ mod tests {
     }
     #[test]
     fn bigger_crews_hold_a_second_post_and_split_the_loot() {
-        assert!(!Tuning::for_format(1, 3).second_post);
-        assert!(Tuning::for_format(1, 4).second_post);
+        assert!(!Tuning::for_format(1, 4).second_post);
+        assert!(!Tuning::for_format(2, 4).second_post);
+        assert!(Tuning::for_format(2, 5).second_post);
         assert_eq!(Tuning::for_format(2, 6).bags, 3);
     }
 }

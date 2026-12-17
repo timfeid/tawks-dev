@@ -30,7 +30,7 @@ pub const HOT_HANDS: f32 = 6.0;
 pub const PAY_RATE: f32 = 10.0;
 /// Seconds of burn that double the pay rate.
 pub const PAY_RAMP: f32 = 5.0;
-pub const LIMIT: f32 = 110.0;
+pub const LIMIT: f32 = 210.0;
 pub const TABLE_RADIUS: f32 = 2.6;
 pub const SEAT_RADIUS: f32 = 3.7;
 
@@ -123,6 +123,7 @@ pub struct OvercookedFuse {
     pub seats: Vec<Seat>,
     pub ball: Ball,
     pub time: f32,
+    limit: f32,
     pub fuse: u32,
     pub burn: f32,
     length: f32,
@@ -191,6 +192,7 @@ impl OvercookedFuse {
             seats,
             ball: Ball::Out,
             time: 0.0,
+            limit: LIMIT,
             fuse: 0,
             burn: 0.0,
             length: 0.0,
@@ -740,10 +742,20 @@ impl Bout for OvercookedFuse {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, LIMIT);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
         for s in &mut self.seats {
             s.flinch = (s.flinch - dt).max(0.0);
@@ -790,7 +802,7 @@ impl Bout for OvercookedFuse {
                 self.light(events);
             }
         }
-        if self.time >= LIMIT {
+        if self.time >= self.limit {
             self.finish();
         }
     }
@@ -897,7 +909,7 @@ impl Bout for OvercookedFuse {
         json!({
             "game": KEY,
             "time": round(self.time),
-            "limit": LIMIT,
+            "limit": self.limit,
             "fuse": self.fuse,
             "fuses": FUSES,
             "lit": self.live(),

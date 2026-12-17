@@ -42,6 +42,11 @@ export type Activity = {
   max_players?: number;
   /** Where people can read the game's code; the Play page links to it. */
   source_url?: string;
+  /**
+   * The game needs no lobby, voice or stream, so hubs' play channels may offer it.
+   * There everyone shares one session, whose id arrives as `lobby_id`.
+   */
+  plays_in_channels?: boolean;
 };
 
 /** A button on a channel's sidebar row, shown while the bot is online. Give a url or a command. */

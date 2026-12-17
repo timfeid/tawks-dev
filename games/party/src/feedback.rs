@@ -19,6 +19,8 @@ use crate::server::{FeedbackSink,FeedbackFuture};
 pub struct FeedbackReceipt{pub rewarded:bool}
 
 const LINEAR_URL: &str = "https://api.linear.app/graphql";
+/// The API did not answer in time, so the rating may or may not be stored.
+pub const UNCONFIRMED: &str = "Saving feedback timed out";
 
 /// A Linear API key and the team the issues are opened in.
 #[derive(Clone)]
@@ -68,7 +70,7 @@ impl FeedbackLog {
             }
         });
         let value:Value=tokio::time::timeout(std::time::Duration::from_secs(15),self.web.mutate("bout_feedback_save",&args))
-            .await.map_err(|_|"Saving feedback timed out".to_string())?.map_err(|error|error.to_string())?;
+            .await.map_err(|_|UNCONFIRMED.to_string())?.map_err(|error|error.to_string())?;
         if value["saved"]!=true{return Err("The feedback service did not confirm storage".into());}
         info!(feedback_id=?value["id"],party=%feedback.party_id,bout=feedback.bout.number,"bout feedback durably saved");
         Ok(FeedbackReceipt{rewarded:value["rewarded"]==true})

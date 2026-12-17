@@ -189,13 +189,6 @@ pub static BOUTS: &[BoutSpec] = &[
         Controls::MoveAim,
         |c, s| Box::new(crate::tank::TankClash::new(c, s)),
     ),
-    spec(
-        "titan",
-        "Titan Siege",
-        "Dodge the wind-up, then strike the core while it is winded.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::titan::TitanSiege::new(c, s)),
-    ),
     BoutSpec {
         format: Format::Teams,
         ..spec(
@@ -306,80 +299,17 @@ pub static BOUTS: &[BoutSpec] = &[
         ..spec(
             crate::gallery::KEY,
             "Ghost in the Gallery",
-            "One ghost steals paintings in the dark. Guards hold a flashlight on it to catch it. Three paintings wins it for the ghost.",
+            "One ghost steals paintings in the dark. Guards hold a flashlight on it to catch it. Four paintings wins it for the ghost.",
             Controls::MoveAim,
             |c, s| Box::new(crate::gallery::GhostGallery::new(c, s)),
         )
     },
-    spec(
-        crate::ravine_draft::KEY,
-        "Ravine Draft",
-        "Slide downhill through shifting wind corridors. Brake to line up, or keep speed for bonus points.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::ravine_draft::RavineDraft::new(c, s)),
-    ),
-    spec(
-        crate::crowd_current::KEY,
-        "Crowd Current",
-        "Push the heavy parade float through the moving arch. Recent contributors score each delivery.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::crowd_current::CrowdCurrent::new(c, s)),
-    ),
-    spec(
-        crate::cue_crowd::KEY,
-        "Cue the Crowd",
-        "Read the audience cue. Pick a puppet gesture and perform on the spotlight pulse for more applause.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::cue_crowd::CueCrowd::new(c, s)),
-    ),
-    spec(
-        crate::parcel_panic::KEY,
-        "Prism Foundry",
-        "Slide a cooling mold between three forge channels. Quench each falling crystal at the gold line for more points.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::parcel_panic::ParcelPanic::new(c, s)),
-    ),
-    spec(
-        crate::reef_bloom::KEY,
-        "Reef Bloom",
-        "Plant coral on open reef for 30 points. Living polyps score each growth beat, then fade. Tend the largest garden before the dive ends.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::reef_bloom::ReefBloom::new(c, s)),
-    ),
-    spec(
-        crate::beacon::KEY,
-        "Beacon Bloom",
-        "Turn your lantern toward the drifting mote and pulse when its halos meet. Chain clean blooms for more points.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::beacon::BeaconBloom::new(c, s)),
-    ),
-    spec(
-        crate::pigeon::KEY,
-        "Pigeon Post",
-        "Watch the marked letters reach the mailboxes. Pick the called letter's box, then race to deliver your answer before time runs out. Small pets run faster; broad pets can deliver from farther away.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::pigeon::PigeonPost::new(c, s)),
-    ),
     spec(
         crate::rime::KEY,
         "Rime Rink",
         "Slide across the ice and ring the lit floor bell before it moves. Carry your momentum through each turn.",
         Controls::Move,
         |c, s| Box::new(crate::rime::RimeRink::new(c, s)),
-    ),
-    spec(
-        crate::orbit::KEY,
-        "Orbit Oddjobs",
-        "Catch loose hardware, steady a drifting panel, and shove scrap into the recycling ring. Three jobs, one short shift.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::orbit::OrbitOddjobs::new(c, s)),
-    ),
-    spec(
-        crate::margin_run::KEY,
-        "Margin Run",
-        "Chase the moving ink marks through gaps in the folding pages. First touch scores.",
-        Controls::Move,
-        |c, s| Box::new(crate::margin_run::MarginRun::new(c, s)),
     ),
     spec(
         crate::flux_skip::KEY,
@@ -389,108 +319,109 @@ pub static BOUTS: &[BoutSpec] = &[
         |c, s| Box::new(crate::flux_skip::FluxSkip::new(c, s)),
     ),
     spec(
-        crate::lantern::KEY,
-        "Spark Courier",
-        "Gather drifting sparks and bank them at the relay core. A full load scores a bigger bonus.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::lantern::LanternRun::new(c, s)),
-    ),
-    spec(
-        crate::whirligig::KEY,
-        "Whirligig Works",
-        "Rotate the workshop ducts to carry wind from the bellows to the pinwheel. Complete as many circuits as you can before time runs out.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::whirligig::Whirligig::new(c, s)),
-    ),
-    spec(
-        crate::stackbreak_yard::KEY,
-        "Stackbreak Yard",
-        "Shove your own ball into shared block towers. Topple a whole stack for a bonus before it rebuilds.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::stackbreak_yard::StackbreakYard::new(c, s)),
-    ),
-    spec(
-        crate::wake::KEY,
-        "Wake Mosaic",
-        "Steer a skiff through shifting currents. Your colored wake claims water tiles for points; it fades and rivals can repaint it.",
-        Controls::Move,
-        |c, s| Box::new(crate::wake::WakeMosaic::new(c, s)),
-    ),
-    spec(
-        crate::chimney_dash::KEY,
-        "Chimney Dash",
-        "Ride the rising draft and sweep soot when it crosses your work line. Clean more patches than your rivals before the chimney clears.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::chimney_dash::ChimneyDash::new(c, s)),
-    ),
-    spec(
-        crate::signal_sweep::KEY,
-        "Signal Sweep",
-        "Disarm your lit signal stations in order before your personal alarm expires. Finish a route for bonus points.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::signal_sweep::SignalSweep::new(c, s)),
-    ),
-    spec(
-        crate::shadow_stamp::KEY,
-        "Shadow Stamp",
-        "Line your moving shadow tip up with drifting floor seals, then stamp. A close hit scores extra.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::shadow_stamp::ShadowStamp::new(c, s)),
-    ),
-    spec(
-        crate::garden_snapshot::KEY,
-        "Garden Snapshot",
-        "Frame the featured butterfly in the garden. A centered photo with open wings scores best; you get one shutter press each round.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::garden_snapshot::GardenSnapshot::new(c, s)),
-    ),
-    spec(
         crate::powder::KEY,
         "Powder Pop",
         "Build sled speed on an open snow bowl. Tap at a lift ramp, land clean, then use a different ramp to grow your combo.",
         Controls::MoveAction,
         |c, s| Box::new(crate::powder::PowderPop::new(c, s)),
     ),
-    spec(
-        crate::kite_net::KEY,
-        "Kite Net",
-        "Place three stakes around the wandering sprites. A compact triangle catches more points.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::kite_net::KiteNet::new(c, s)),
-    ),
-    spec(
-        crate::dockside_tangle::KEY,
-        "Dockside Tangle",
-        "Swap two right hooks to uncross the harbor ropes. Clear as many knots as you can before the tide turns.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::dockside_tangle::DocksideTangle::new(c, s)),
-    ),
-    spec(
-        crate::mirth::KEY,
-        "Mirth Chain",
-        "Choose an expression and broadcast near a bystander. Matching faces echo to their neighbors; longer chains score more.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::mirth::MirthChain::new(c, s)),
-    ),
-    spec(
-        crate::mixer_circuit::KEY,
-        "Mixer Circuit",
-        "Exchange invitation stamps with different guests. Starting an exchange scores extra; complete your card for a bonus.",
-        Controls::MoveAction,
-        |c, s| Box::new(crate::mixer_circuit::MixerCircuit::new(c, s)),
-    ),
-    spec(crate::pet_arcade::KEYS[0], crate::pet_arcade::NAMES[0], crate::pet_arcade::RULES[0], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(0, c, s))),
-    spec(crate::pet_arcade::KEYS[1], crate::pet_arcade::NAMES[1], crate::pet_arcade::RULES[1], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(1, c, s))),
-    spec(crate::pet_arcade::KEYS[2], crate::pet_arcade::NAMES[2], crate::pet_arcade::RULES[2], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(2, c, s))),
-    spec(crate::pet_arcade::KEYS[3], crate::pet_arcade::NAMES[3], crate::pet_arcade::RULES[3], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(3, c, s))),
-    spec(crate::pet_arcade::KEYS[4], crate::pet_arcade::NAMES[4], crate::pet_arcade::RULES[4], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(4, c, s))),
-    spec(crate::pet_arcade::KEYS[5], crate::pet_arcade::NAMES[5], crate::pet_arcade::RULES[5], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(5, c, s))),
-    spec(crate::pet_arcade::KEYS[6], crate::pet_arcade::NAMES[6], crate::pet_arcade::RULES[6], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(6, c, s))),
-    spec(crate::pet_arcade::KEYS[7], crate::pet_arcade::NAMES[7], crate::pet_arcade::RULES[7], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(7, c, s))),
-    spec(crate::pet_arcade::KEYS[8], crate::pet_arcade::NAMES[8], crate::pet_arcade::RULES[8], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(8, c, s))),
-    spec(crate::pet_arcade::KEYS[9], crate::pet_arcade::NAMES[9], crate::pet_arcade::RULES[9], Controls::MoveAction, |c, s| Box::new(crate::pet_arcade::PetArcade::new(9, c, s))),
     spec(crate::pet_arena::KEYS[0], crate::pet_arena::NAMES[0], crate::pet_arena::RULES[0], Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new(0, c, s))),
     BoutSpec { format: Format::Teams, min_players: 8, ..spec(crate::pet_arena::KEYS[1], crate::pet_arena::NAMES[1], crate::pet_arena::RULES[1], Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new(1, c, s))) },
+    BoutSpec { format: Format::Teams, min_players: 8, max_players: 8, ..spec(crate::pet_arena::YULE_KEY, crate::pet_arena::YULE_NAME, crate::pet_arena::YULE_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_yule(c, s))) },
+    BoutSpec { format: Format::Teams, min_players: 10, max_players: 10, ..spec(crate::pet_arena::SUMMIT_KEY, crate::pet_arena::SUMMIT_NAME, crate::pet_arena::SUMMIT_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_summit(c, s))) },
+    BoutSpec { format: Format::Teams, max_players: 2, ..spec(crate::pet_arena::DUEL_KEY, crate::pet_arena::DUEL_NAME, crate::pet_arena::DUEL_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_crown_duel(c, s))) },
+    BoutSpec { format: Format::Teams, max_players: 4, ..spec(crate::pet_arena::RUSH_2_KEY, "Snowdrift Rush 2v2", crate::pet_arena::SHORT_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_rush_sized(c, s, 2))) },
+    BoutSpec { format: Format::Teams, max_players: 10, ..spec(crate::pet_arena::SHORT_KEY, crate::pet_arena::SHORT_NAME, crate::pet_arena::SHORT_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_short(c, s))) },
+    BoutSpec { format: Format::Teams, max_players: 8, ..spec(crate::pet_arena::RUSH_4_KEY, "Snowdrift Rush 4v4", crate::pet_arena::SHORT_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_rush_sized(c, s, 4))) },
+    BoutSpec { format: Format::Teams, max_players: 10, ..spec(crate::pet_arena::RUSH_5_KEY, "Snowdrift Rush 5v5", crate::pet_arena::SHORT_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_rush_sized(c, s, 5))) },
+    BoutSpec { format: Format::Teams, min_players: 10, max_players: 10, ..spec(crate::pet_arena::TRAIN_KEY, crate::pet_arena::TRAIN_NAME, crate::pet_arena::TRAIN_RULES, Controls::MoveAim, |c, s| Box::new(crate::pet_arena::PetArena::new_train(c, s))) },
+    // Full-blown arcade sports & dynamic racing lineup
+    BoutSpec {
+        format: Format::Teams,
+        max_players: 10,
+        ..spec(
+            crate::soccer::KEY,
+            "Arcade Soccer",
+            "Dribble, pass, and blast goals past the enemy keeper. Slide-tackle to steal the ball!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::soccer::ArcadeSoccer::new(c, s)),
+        )
+    },
+    BoutSpec {
+        format: Format::Teams,
+        max_players: 10,
+        ..spec(
+            crate::hockey::KEY,
+            "Ice Hockey",
+            "Carve the ice, hammer slapshots from anywhere, and body-check rivals into the boards!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::hockey::IceHockey::new(c, s)),
+        )
+    },
+    BoutSpec {
+        format: Format::Teams,
+        max_players: 10,
+        ..spec(
+            crate::basketball::KEY,
+            "Street Basketball",
+            "Drive for explosive slam dunks or drain 3-pointers from beyond the arc. Jump to block and rebound!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::basketball::StreetBasketball::new(c, s)),
+        )
+    },
+    BoutSpec {
+        format: Format::Teams,
+        max_players: 10,
+        ..spec(
+            crate::football::KEY,
+            "Arcade Football",
+            "Four downs to drive for a touchdown — throw forward passes, run, juke, intercept, and wrap-up tackle!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::football::ArcadeFootball::new(c, s)),
+        )
+    },
+    BoutSpec {
+        format: Format::Teams,
+        max_players: 10,
+        ..spec(
+            crate::volleyball::KEY,
+            "Arcade Volleyball",
+            "Stand in the glowing landing ring to bump, set, and jump-spike the ball over the net!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::volleyball::ArcadeVolleyball::new(c, s)),
+        )
+    },
+    BoutSpec {
+        format: Format::Teams,
+        max_players: 10,
+        ..spec(
+            crate::tennis::KEY,
+            "Arcade Tennis",
+            "Time clean forehands, lobs, and overhead smashes before the second bounce to win the rally!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::tennis::ArcadeTennis::new(c, s)),
+        )
+    },
+    BoutSpec {
+        max_players: 10,
+        ..spec(
+            crate::jetski::KEY,
+            "Jet Ski Wave Race",
+            "Carve through tropical ocean swells, hit floating ramps and boost rings, and blast jet turbo to finish first!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::jetski::JetSkiRace::new(c, s)),
+        )
+    },
+    BoutSpec {
+        max_players: 10,
+        ..spec(
+            crate::kart::KEY,
+            "Kart Grand Prix",
+            "Drift around dynamic shifting corners for mini-turbo boosts, dodge track sweepers, and cross the line first!",
+            Controls::MoveAction,
+            |c, s| Box::new(crate::kart::KartGrandPrix::new(c, s)),
+        )
+    },
 ];
 
 pub fn find(key: &str) -> Option<&'static BoutSpec> {
@@ -505,6 +436,8 @@ pub fn create(key: &str, contestants: &[Contestant], seed: u64) -> Option<Box<dy
         "stencil" | "race" => 1.2,
         "lineup" | "blueprints" => 0.5,
         "crumble" => 0.4,
+        // Crownfall's three difficulties are tiers; a bot plays its tier.
+        key if crate::pet_arena::is_crownfall(key) => 0.0,
         _ => 1.0,
     };
     find(key).map(|spec| (spec.create)(&on_form_scaled(contestants, seed, scale), seed))

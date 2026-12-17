@@ -1,0 +1,47 @@
+[package]
+name = "forma-tawks-preview"
+edition.workspace = true
+version.workspace = true
+
+[features]
+default = ["dpdfnet"]
+dpdfnet = ["dep:tract-onnx"]
+
+[dependencies]
+forma-bevy = { path = "../../crates/forma-bevy" }
+forma-core = { path = "../../crates/forma-core" }
+forma-render = { path = "../../crates/forma-render" }
+forma-workflow = { path = "../../crates/forma-workflow" }
+tawks-net = { path = "../../crates/tawks-net" }
+tawks-games = { path = "../../crates/tawks-games" }
+tawks-emu = { path = "../../crates/tawks-emu" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+tungstenite = { version = "0.26", features = ["native-tls"] }
+cpal = "0.16"
+nnnoiseless = "0.5"
+rtrb = "0.4"
+arc-swap = "1"
+realfft = "3"
+rubato = "0.16"
+sha2 = "0.10"
+open = "5"
+tract-onnx = { version = "0.23", default-features = false, optional = true }
+rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-wav", "symphonia-vorbis", "symphonia-flac"] }
+livekit = { version = "=0.7.33", features = ["rustls-tls-native-roots"] }
+livekit-api = "=0.4.15"
+livekit-protocol = "=0.7.1"
+libwebrtc = "=0.3.26"
+webrtc-sys = "=0.3.24"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+futures-util = "0.3"
+tawks-rich-presence = { path = "../../../sdk/rich-presence", features = ["receiver"] }
+tawks-game-detect = { path = "../../../sdk/game-detect" }
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+device_query = "3"
+tray-icon = "0.25"
+
+[build-dependencies]
+forma-compiler = { path = "../../crates/forma-compiler" }

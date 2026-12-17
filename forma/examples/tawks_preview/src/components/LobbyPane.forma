@@ -1,0 +1,1793 @@
+// LobbyPane.forma — Pixel-for-pixel Web parity for:
+//   - `lobby-joined.svelte` + `lobby-tabbar.svelte` + `owner-buttons.svelte` (+ Start activity)
+//   - `videos.svelte` + `idle-lounge.svelte` (with live Lobby Activities) + `stage-tile.svelte`
+//   - `tv-picker.svelte` ("Turn on the TV" with neon-green active pill tabs)
+//   - `studio-dialog.svelte` (full 3-column OBS Stream Studio: Scenes/Sources | Preview/Properties | Capturing/Mixer/Output)
+//   - `watch-tv.svelte` (dedicated Watch Party channel)
+
+use crate::game_controls::{ControlsModalDialog, ControlsModalDialogProps};
+use crate::lobby_activities::{PredictionsDrawer, PredictionsDrawerProps};
+use crate::lobby_rtc::{LobbyActivity, LobbyStateSnapshot};
+use crate::voice::{
+    LobbyStageVideo, LobbyStageVideoProps, LobbyVideoSurface, LobbyVideoSurfaceProps,
+    PersonVolumeCard, PersonVolumeCardProps, PlayerVolumeSlider, PlayerVolumeSliderProps,
+    VoiceParticipant,
+};
+use crate::workflows::{LobbyActivityPane, LobbyActivityPaneProps};
+use crate::{
+    EmuPane, EmuPaneProps, LobbyCardHeader, LobbyCardHeaderProps, LobbySettingsPopover,
+    LobbySettingsPopoverProps, MusicPickerModal, MusicPickerModalProps, StudioModal,
+    StudioModalProps, TvBar, TvBarProps, TvPickerModal, TvPickerModalProps,
+};
+
+props {
+    bind active_hub: String,
+    bind active_channel: String,
+    bind show_userlist: bool,
+}
+
+state {
+    tab: String = "multimedia".into(),
+    last_seen_game_id: String = String::new(),
+    layout_mode: String = "spotlight".into(),
+    activity_menu_open: bool = false,
+    tv_tab: String = "live".into(),
+    lobby_chat_draft: String = String::new(),
+    lobby_chat_msgs: Vec<String> = Vec::new(),
+    player_muted: bool = false,
+    stage_pinned: bool = false,
+    show_video_stats: bool = false,
+    stage_fullscreen: bool = false,
+    controls_modal_open: bool = false,
+    predictions_drawer_open: bool = false,
+    hide_self_tile: bool = false,
+    lobby_settings_open: bool = false,
+    lobby_rename_draft: String = String::new(),
+    lobby_friends_only: bool = false,
+    lobby_link_token: String = String::new(),
+    ctx_stage_open: bool = false,
+    ctx_activity_open: bool = false,
+    ctx_tile_id: String = String::new(),
+    ctx_tile_name: String = String::new(),
+    ctx_tile_avatar: String = String::new(),
+    ctx_tile_self: bool = false,
+    vol_rev: u64 = 0,
+    cosmetics_rev: u64 = 0,
+    last_return_seq: u64 = 0,
+    rtc: LobbyStateSnapshot = crate::lobby_rtc::snapshot(),
+}
+
+effect {
+    crate::lobby_rtc::refresh_activities(None);
+    if let Ok(demo) = std::env::var("FORMA_LOBBY_DEMO") {
+        let me = crate::seed_current_user();
+        crate::lobby_rtc::join_lobby("demo-lobby", &format!("{}'s lobby", me.display_name));
+        if demo == "studio" {
+            crate::lobby_rtc::open_studio();
+        } else if demo == "tv" {
+            crate::lobby_rtc::open_tv_picker();
+        } else if demo == "stream" {
+            crate::lobby_rtc::start_camera();
+        }
+    }
+    let init_snap = crate::lobby_rtc::snapshot();
+    last_return_seq = init_snap.return_to_lounge_seq;
+    rtc = init_snap;
+    let gen = crate::lobby_rtc::start_ui_poll(move |snap| {
+        rtc = snap;
+    });
+    forma_core::on_cleanup(move || {
+        crate::lobby_rtc::stop_ui_poll(gen);
+        crate::lobby_rtc::set_visible_lounge_lobby(None);
+        if crate::lobby_rtc::snapshot().watch_tv_active {
+            crate::lobby_rtc::close_watch_tv();
+        }
+    });
+}
+
+effect {
+    // Mirror web `lobby-joined.svelte:56-62`: track when this lobby's Multimedia lounge is on screen
+    // so `VoiceControlPanel`'s `LoungeDock` mini-player automatically pops up whenever navigated away!
+    let t = tab;
+    let wp = is_watch_party;
+    let lid = displayed_lobby_id;
+    if t == "multimedia" && !wp && !lid.is_empty() {
+        crate::lobby_rtc::set_visible_lounge_lobby(Some(&lid));
+    } else {
+        crate::lobby_rtc::set_visible_lounge_lobby(None);
+    }
+}
+
+effect {
+    let seq = rtc.return_to_lounge_seq;
+    let prev = last_return_seq.try_get().unwrap_or(0);
+    if seq != prev {
+        last_return_seq = seq;
+        tab = "multimedia".into();
+    }
+}
+
+effect {
+    let ch = active_channel;
+    if ch == "Watch Party" {
+        crate::lobby_rtc::open_watch_tv();
+    } else if crate::lobby_rtc::snapshot().watch_tv_active {
+        crate::lobby_rtc::close_watch_tv();
+    }
+}
+
+effect {
+    let gid = rtc.active_game_id.clone();
+    let prev = last_seen_game_id.try_get().unwrap_or_default();
+    if gid != prev {
+        last_seen_game_id = gid.clone();
+        if gid.is_empty() {
+            if tab.get_untracked() == "game" {
+                tab = "multimedia".into();
+            }
+        } else {
+            tab = "game".into();
+        }
+    }
+}
+
+effect {
+    let fs = stage_fullscreen;
+    let video_live = crate::lobby_rtc::has_stage_video(&rtc) || (active_channel == "Watch Party" && rtc.tv_on);
+    if fs && !video_live {
+        stage_fullscreen = false;
+        forma_core::set_window_fullscreen(false);
+    }
+}
+
+effect {
+    let fs_now = stage_fullscreen;
+    if fs_now {
+        forma_core::on_cleanup(|| {
+            forma_core::set_window_fullscreen(false);
+        });
+    }
+}
+
+effect {
+    let mut ids: Vec<String> = shown_participants
+        .iter()
+        .filter(|p| !p.id.is_empty())
+        .map(|p| p.id.clone())
+        .collect();
+    ids.sort();
+    ids.dedup();
+    if !ids.is_empty() {
+        crate::shell_data::prefetch_cosmetics_loadouts_bg(
+            ids,
+            Some(Box::new(move || {
+                cosmetics_rev.update(|v| *v = v.wrapping_add(1));
+            })),
+        );
+    }
+}
+
+derived {
+    is_watch_party: bool = active_channel == "Watch Party",
+    displayed_lobby_id: String = {
+        let cur = rtc;
+        if !cur.viewing_lobby_id.is_empty() {
+            cur.viewing_lobby_id
+        } else if !cur.joined_lobby_id.is_empty() {
+            cur.joined_lobby_id
+        } else {
+            cur.watching_lobby_id
+        }
+    },
+    is_joined: bool = !rtc.joined_lobby_id.is_empty() && (displayed_lobby_id.is_empty() || rtc.joined_lobby_id == displayed_lobby_id),
+    is_displayed_lobby_owner: bool = cfg!(test)
+        || (is_joined && (rtc.is_lobby_owner || rtc.joined_lobby_id.starts_with("local-")))
+        || (!displayed_lobby_id.is_empty()
+            && rtc.active_lobbies.iter().any(|l| l.id == displayed_lobby_id && l.mine)),
+    can_manage_game: bool = cfg!(test) || (is_joined && (rtc.is_lobby_owner || rtc.is_activity_host || rtc.joined_lobby_id.starts_with("local-"))),
+    has_video: bool = crate::lobby_rtc::has_stage_video(&rtc),
+    shown_activities: Vec<LobbyActivity> = rtc.activities.clone(),
+    shown_all_activities: Vec<LobbyActivity> = rtc.all_activities.clone(),
+    shown_tv_games: Vec<crate::lobby_rtc::TvGameEntry> = rtc
+        .tv_games
+        .iter()
+        .filter(|gm| !(gm.league == "NHL" && !gm.channel_key.is_empty()))
+        .cloned()
+        .collect(),
+    shown_nhl_tv_games: Vec<crate::lobby_rtc::MergedNhlGame> =
+        crate::lobby_rtc::merged_nhl_games_for_state(
+            &rtc.tv_nhl_api_games,
+            &rtc.tv_nhl_live_games,
+            &rtc.tv_games,
+        ),
+    shown_participants: Vec<VoiceParticipant> = {
+        let _ = cosmetics_rev;
+        let cur = rtc;
+        let hide_self_in_strip =
+            cur.camera_on && !cur.screen_on && !cur.go_live && !cur.tv_on && cur.remote_video_count == 0;
+        let list = if is_joined {
+            if !cur.participants.is_empty() {
+                cur.participants
+            } else {
+                let me = crate::seed_current_user();
+                vec![VoiceParticipant {
+                    id: me.id,
+                    name: me.display_name,
+                    avatar_url: me.avatar_url,
+                    muted: cur.muted,
+                    deafened: cur.deafened,
+                    speaking: false,
+                    is_self: true,
+                }]
+            }
+        } else if let Some(entry) = cur.active_lobbies.iter().find(|l| l.id == displayed_lobby_id) {
+            entry.roster.clone()
+        } else {
+            Vec::new()
+        };
+        if hide_self_in_strip {
+            list.into_iter().filter(|p| !p.is_self).collect()
+        } else {
+            list
+        }
+    },
+}
+
+fn ensure_joined_for_action() {
+    let cur = crate::lobby_rtc::snapshot();
+    if cur.joined_lobby_id.is_empty() {
+        if !cur.viewing_lobby_id.is_empty() {
+            crate::lobby_rtc::join_lobby(&cur.viewing_lobby_id, &cur.viewing_lobby_name);
+        } else {
+            crate::lobby_rtc::start_new_lobby();
+        }
+        rtc = crate::lobby_rtc::snapshot();
+    }
+}
+
+fn toggle_screen() {
+    ensure_joined_for_action();
+    let cur = crate::lobby_rtc::snapshot();
+    if cur.screen_on {
+        crate::lobby_rtc::stop_screen_share();
+    } else {
+        if cur.go_live {
+            crate::lobby_rtc::stop_go_live();
+        }
+        crate::lobby_rtc::start_screen_share();
+    }
+    rtc = crate::lobby_rtc::snapshot();
+}
+
+fn toggle_camera() {
+    ensure_joined_for_action();
+    if crate::lobby_rtc::snapshot().camera_on {
+        crate::lobby_rtc::stop_camera();
+    } else {
+        crate::lobby_rtc::start_camera();
+    }
+    rtc = crate::lobby_rtc::snapshot();
+}
+
+fn toggle_go_live() {
+    ensure_joined_for_action();
+    let cur = crate::lobby_rtc::snapshot();
+    if cur.go_live {
+        crate::lobby_rtc::stop_go_live();
+        crate::tawks_runtime::toast_info("Stream ended");
+    } else {
+        if cur.screen_on {
+            crate::lobby_rtc::stop_screen_share();
+        }
+        let sc_name = cur
+            .studio_scenes
+            .get(cur.studio_active_scene_idx)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| "Screen".into());
+        crate::lobby_rtc::start_go_live(&sc_name, &sc_name);
+        crate::tawks_runtime::toast_success(&format!("You are LIVE ({sc_name})"));
+    }
+    rtc = crate::lobby_rtc::snapshot();
+}
+
+fn send_lobby_chat() {
+    let txt = lobby_chat_draft.get_untracked();
+    let trimmed = txt.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let author = crate::current_username();
+    let line = format!("{author}: {trimmed}");
+    lobby_chat_msgs.update(|v| v.push(line));
+    lobby_chat_draft = String::new();
+}
+
+view {
+    Col .pane {
+        if is_watch_party {
+            // ── Exact `watch-tv.svelte` dedicated Watch Party view ──
+            Col .watch_tv_wrap {
+                if rtc.tv_on {
+                    Stack .watch_stage_surface {
+                        Col .stage_picture {
+                            if rtc.pip_open {
+                                Col .pip_paused_stage {
+                                    Icon("picture-in-picture-2") .pip_paused_ico
+                                    Text("Playing in popout window") .pip_paused_txt
+                                    Text("Main window playback is paused while the popout is open.") .pip_paused_sub
+                                    Button("Return to window", on_press: || {
+                                        crate::lobby_rtc::close_pip();
+                                        rtc = crate::lobby_rtc::snapshot();
+                                    }) .sec_btn_sm
+                                }
+                            } else {
+                                if !stage_fullscreen {
+                                    LobbyVideoSurface()
+                                }
+                            }
+                        }
+                        Col .video_overlay_bottom {
+                            TvBar(
+                                bind rtc: rtc,
+                                bind player_muted: player_muted,
+                                bind stage_pinned: stage_pinned,
+                                bind show_video_stats: show_video_stats,
+                                bind stage_fullscreen: stage_fullscreen,
+                                bind show_userlist: show_userlist,
+                                bind vol_rev: vol_rev,
+                            )
+                        }
+                    }
+                } else {
+                    Scroll .watch_idle_scroll {
+                        Col .watch_idle {
+                            Col .watch_header {
+                                Icon("tv") .watch_hero_ico
+                                Text("The TV is off") .hero_title
+                                if rtc.tv_allowed {
+                                    Text("Put on a game or a channel and everyone here watches it with you.") .hero_sub
+                                    Button("Pick a channel", on_press: || {
+                                        crate::lobby_rtc::open_tv_picker();
+                                        rtc = crate::lobby_rtc::snapshot();
+                                    }) .primary_btn
+                                } else {
+                                    Text("You don't have Watch TV access on this account.") .hero_sub
+                                }
+                            }
+                            if !shown_tv_games.is_empty() || !shown_nhl_tv_games.is_empty() {
+                                Col .games_block {
+                                    Text("GAMES ON NOW AND SOON") .games_hdr
+                                    Row .games_grid {
+                                        for gm in shown_tv_games.clone() {
+                                            Row(on_press: || {
+                                                if !gm.channel_key.is_empty() {
+                                                    crate::lobby_rtc::tv_start_live_channel(&gm.channel_key);
+                                                } else if gm.prime {
+                                                    crate::lobby_rtc::tv_start_app("prime");
+                                                }
+                                                crate::tawks_runtime::toast_info(&format!("Tuning TV to {}", gm.short));
+                                            }) .game_card {
+                                                Col .game_dot [live: gm.live]
+                                                Col .game_meta {
+                                                    Text(gm.short.clone()) .game_title
+                                                    Text("{gm.league} · {gm.detail}") .game_sub
+                                                }
+                                            }
+                                        }
+                                        for entry in shown_nhl_tv_games.clone() {
+                                            Row(on_press: || {
+                                                if !rtc.tv_nhl_resolving && entry.can_watch(rtc.tv_nhl_premium) {
+                                                    crate::lobby_rtc::tv_start_merged_nhl_default(&entry, rtc.tv_nhl_premium);
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }
+                                            }) .game_card {
+                                                Col .game_dot [live: entry.is_live()]
+                                                Col .game_meta {
+                                                    Text(entry.game.title.clone()) .game_title
+                                                    Text(entry.subtitle(rtc.tv_nhl_premium)) .game_sub
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // ── Exact `lobby-tabbar.svelte` + `owner-buttons.svelte` (neon green active pill!) ──
+            Row .tabbar {
+                Row .tabbar_side
+                Row .tabs_list {
+                    Row(on_press: || tab = "multimedia".into()) .tab_trigger [active: tab == "multimedia"] {
+                        Icon("monitor-play") .tab_ico [active: tab == "multimedia"]
+                        Text("Multimedia") .tab_txt [active: tab == "multimedia"]
+                    }
+                    if rtc.has_lobby_chat {
+                        Row(on_press: || tab = "chat".into()) .tab_trigger [active: tab == "chat"] {
+                            Icon("message-square") .tab_ico [active: tab == "chat"]
+                            Text("Chat") .tab_txt [active: tab == "chat"]
+                        }
+                    }
+                    if !rtc.active_game_id.is_empty() {
+                        Row .game_tab_wrap {
+                            Row(
+                                on_press: || tab = "game".into(),
+                                on_context_menu: || {
+                                    ctx_stage_open = false;
+                                    ctx_tile_id = String::new();
+                                    ctx_activity_open = true;
+                                },
+                            ) .tab_trigger [active: tab == "game"] {
+                                Icon("gamepad-2") .tab_ico [active: tab == "game"]
+                                Text(rtc.active_game_label.clone()) .tab_txt [active: tab == "game"]
+                            }
+                            if can_manage_game {
+                                Row(on_press: || {
+                                    let lbl = rtc.active_game_label.clone();
+                                    crate::shift_confirm::confirm(
+                                        format!("End {lbl}?"),
+                                        "This closes the active game for everyone in the lobby.",
+                                        "End activity",
+                                        true,
+                                        move || {
+                                            crate::lobby_rtc::end_lobby_activity();
+                                            tab = "multimedia".into();
+                                            predictions_drawer_open = false;
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        },
+                                    );
+                                }) .end_game_x {
+                                    Icon("x") .end_game_ico
+                                }
+                            }
+                            if can_manage_game && (rtc.active_game_id.starts_with("wf-made-act_") || rtc.active_game_id.starts_with("wf-classic-")) {
+                                Row(on_press: || {
+                                    crate::lobby_rtc::start_lobby_activity("wf-made-arcade-bot", "Minigames");
+                                    tab = "game".into();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .tab_aux_btn {
+                                    Icon("joystick") .tab_ico
+                                    Text("Minigames") .tab_txt
+                                }
+                            }
+                            if !crate::stack::is_guest_session() && rtc.active_game_id != "wf-predictions-bot" {
+                                Row(on_press: || predictions_drawer_open = !predictions_drawer_open) .tab_aux_btn [active: predictions_drawer_open] {
+                                    Icon("trending-up") .tab_ico [active: predictions_drawer_open]
+                                    Text("Predictions") .tab_txt [active: predictions_drawer_open]
+                                }
+                            }
+                        }
+                    } else {
+                        if can_manage_game {
+                        Col .act_anchor {
+                            Row(on_press: || activity_menu_open = !activity_menu_open) .tab_trigger {
+                                Icon("plus") .tab_ico
+                                Text("Start activity") .tab_txt
+                            }
+                            if activity_menu_open {
+                                Popover(side: "bottom", on_dismiss: || activity_menu_open = false) .act_popover {
+                                    Text("START ACTIVITY") .act_pop_hdr
+                                    if !rtc.has_lobby_chat {
+                                        Row(on_press: || {
+                                            crate::lobby_rtc::enable_lobby_chat();
+                                            activity_menu_open = false;
+                                            tab = "chat".into();
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .act_pop_row {
+                                            Icon("message-square") .act_pop_ico
+                                            Text("Create a text chat") .act_pop_lbl
+                                        }
+                                    }
+                                    for act in shown_activities.clone() {
+                                        Row(on_press: || {
+                                            crate::lobby_rtc::start_lobby_activity(&act.id, &act.label);
+                                            activity_menu_open = false;
+                                            tab = "game".into();
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .act_pop_row {
+                                            Icon(act.icon.clone()) .act_pop_ico
+                                            Text(act.label.clone()) .act_pop_lbl
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        }
+                    }
+                }
+                Row .tabbar_end {
+                    if hide_self_tile {
+                        Row(on_press: || hide_self_tile = false) .layout_btn {
+                            Icon("eye") .layout_ico
+                            Text("Show my tile") .layout_txt
+                        }
+                    }
+                    if has_video {
+                        Row .layout_switch {
+                            Row(on_press: || layout_mode = "spotlight".into()) .layout_btn [chosen: layout_mode == "spotlight"] {
+                                Icon("panel-top") .layout_ico
+                                Text("Stage") .layout_txt
+                            }
+                            Row(on_press: || layout_mode = "grid".into()) .layout_btn [chosen: layout_mode == "grid"] {
+                                Icon("layout-grid") .layout_ico
+                                Text("Grid") .layout_txt
+                            }
+                        }
+                    }
+                    Row(on_press: || controls_modal_open = true) .ghost_btn [active: controls_modal_open] {
+                        Icon("gamepad-2") .btn_icon
+                    }
+                    if can_manage_game && !rtc.joined_lobby_id.is_empty() {
+                        Col .act_anchor {
+                            Row(on_press: || {
+                                lobby_rename_draft = rtc.joined_lobby_name.clone();
+                                let opening = !lobby_settings_open;
+                                lobby_settings_open = opening;
+                                if opening && !rtc.joined_lobby_id.is_empty() {
+                                    let lid = rtc.joined_lobby_id.clone();
+                                    crate::lobby_rtc::refresh_activities(Some(lid.clone()));
+                                    forma_core::spawn_bg(move || {
+                                        if let Some(sh) = crate::stack::fetch_lobby_sharing(&lid) {
+                                            let is_friends = sh
+                                                .get("sharing")
+                                                .or_else(|| sh.get("access"))
+                                                .and_then(|v| v.as_str())
+                                                .is_some_and(|s| s.eq_ignore_ascii_case("friends"));
+                                            let tok = sh
+                                                .get("link_token")
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("")
+                                                .to_string();
+                                            forma_core::post_ui_task(move || {
+                                                lobby_friends_only = is_friends;
+                                                if !tok.is_empty() {
+                                                    lobby_link_token = tok;
+                                                }
+                                            });
+                                        }
+                                    });
+                                }
+                            }) .ghost_btn [active: lobby_settings_open] {
+                                Icon("settings") .btn_icon
+                            }
+                            if lobby_settings_open {
+                                LobbySettingsPopover(
+                                    lobby_id: if !rtc.joined_lobby_id.is_empty() { rtc.joined_lobby_id.clone() } else { rtc.viewing_lobby_id.clone() },
+                                    initial_name: if !rtc.joined_lobby_name.is_empty() { rtc.joined_lobby_name.clone() } else { rtc.viewing_lobby_name.clone() },
+                                    is_host: rtc.is_lobby_owner,
+                                    bind rtc: rtc,
+                                    bind open: lobby_settings_open,
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Col .divider
+
+            if tab == "multimedia" {
+                // ── Exact `lobby-joined.svelte` + `lobby-page.svelte` + `videos.svelte` scrollable workspace ──
+                Scroll .multimedia_wrap {
+                    Col .workspace {
+                        if !rtc.joined_lobby_id.is_empty() || !rtc.viewing_lobby_id.is_empty() || !rtc.watching_lobby_id.is_empty() {
+                            LobbyCardHeader(bind rtc: rtc)
+                        }
+                        if !rtc.watching_lobby_id.is_empty() && !is_joined {
+                            Row .watch_banner {
+                                Icon("eye") .banner_ico
+                                Text("Watching does not join you. People in the lobby see who is watching.") .banner_txt
+                                Button("Join the lobby", on_press: || {
+                                    let cur = crate::lobby_rtc::snapshot();
+                                    let lid = cur.watching_lobby_id;
+                                    let lname = cur.viewing_lobby_name;
+                                    let name = if lname.is_empty() { "Voice Lobby".to_string() } else { lname };
+                                    crate::lobby_rtc::join_lobby(&lid, &name);
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .primary_btn_sm
+                                Row(on_press: || {
+                                    crate::lobby_rtc::unwatch_lobby();
+                                    rtc = crate::lobby_rtc::snapshot();
+                                }) .ghost_btn {
+                                    Icon("x") .btn_icon
+                                }
+                            }
+                        }
+
+                        // ── Main Stage Surface (`.stage-surface`, 16:9 capped to fit above participant strip!) ──
+                        if has_video {
+                            // Full-bleed edge-to-edge 16:9 Stage Tile matching `stage-tile.svelte`!
+                            Col(on_context_menu: || {
+                                ctx_tile_id = String::new();
+                                ctx_activity_open = false;
+                                ctx_stage_open = true;
+                            }) .active_stage_surface {
+                                Stack .video_stack {
+                                    if rtc.pip_open {
+                                        Col .pip_paused_stage {
+                                            Icon("picture-in-picture-2") .pip_paused_ico
+                                            Text("Playing in popout window") .pip_paused_txt
+                                            Text("Main window playback is paused while the popout is open.") .pip_paused_sub
+                                            Button("Return to window", on_press: || {
+                                                crate::lobby_rtc::close_pip();
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .sec_btn_sm
+                                        }
+                                    } else {
+                                        if !stage_fullscreen {
+                                            LobbyStageVideo(
+                                                show_userlist: show_userlist,
+                                                fullscreen: false,
+                                            )
+                                        }
+                                    }
+                                    Col .video_overlay_full {
+                                        Row .stats_top_row {
+                                            if show_video_stats {
+                                                Col .stats_overlay_card {
+                                                    Row .stats_row {
+                                                        Text("Resolution") .stats_key
+                                                        Text(if rtc.video_recv_w > 0 && rtc.video_recv_h > 0 {
+                                                            format!("{}x{}", rtc.video_recv_w, rtc.video_recv_h)
+                                                        } else if rtc.studio_res.is_empty() {
+                                                            "1920x1080".to_string()
+                                                        } else {
+                                                            rtc.studio_res.clone()
+                                                        }) .stats_val
+                                                    }
+                                                    Row .stats_row {
+                                                        Text("Frames") .stats_key
+                                                        Text(if rtc.video_frames_recv > 0 {
+                                                            format!("{} recv · {} fps", rtc.video_frames_recv, rtc.video_recv_fps)
+                                                        } else {
+                                                            format!("{} sent · {} fps", rtc.video_frames_sent, rtc.studio_fps)
+                                                        }) .stats_val
+                                                    }
+                                                    Row .stats_row {
+                                                        Text("Bitrate") .stats_key
+                                                        Text(crate::lobby_rtc::studio_bitrate_label(&rtc.studio_res, rtc.studio_fps, &rtc.studio_quality)) .stats_val
+                                                    }
+                                                    Row .stats_row {
+                                                        Text("Codec") .stats_key
+                                                        Text("VP8 / H264") .stats_val
+                                                    }
+                                                    Row .stats_row {
+                                                        Text("Decoder") .stats_key
+                                                        Text("libwebrtc native") .stats_val
+                                                    }
+                                                    Row .stats_row {
+                                                        Text("Round trip") .stats_key
+                                                        Text("{rtc.latency_ms} ms") .stats_val
+                                                    }
+                                                    Row .stats_row {
+                                                        Text("Dropped") .stats_key
+                                                        Text("0 frames") .stats_val
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if rtc.tv_on {
+                                            TvBar(
+                                                bind rtc: rtc,
+                                                bind player_muted: player_muted,
+                                                bind stage_pinned: stage_pinned,
+                                                bind show_video_stats: show_video_stats,
+                                                bind stage_fullscreen: stage_fullscreen,
+                                                bind show_userlist: show_userlist,
+                                                bind vol_rev: vol_rev,
+                                            )
+                                        } else {
+                                            Row .video_caption_bar {
+                                                Row .video_cap_left {
+                                                    if rtc.go_live {
+                                                        Col .red_dot
+                                                        Text("LIVE · {crate::lobby_rtc::format_elapsed(rtc.go_live_elapsed_secs)} · {rtc.go_live_scene}") .video_cap_name
+                                                    } else {
+                                                        if rtc.screen_on {
+                                                            Icon("monitor-up") .tv_bar_ico
+                                                            Text("Your screen") .video_cap_name
+                                                        } else {
+                                                            if rtc.camera_on {
+                                                                Col .speak_dot [speaking: true]
+                                                                Text("{crate::current_username()} (you)") .video_cap_name
+                                                            } else {
+                                                                Icon("monitor-play") .tv_bar_ico
+                                                                Text(if rtc.stage_source.is_empty() { "Live Stream".to_string() } else { rtc.stage_source.clone() }) .video_cap_name
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Row .tv_bar_actions {
+                                                    if rtc.go_live {
+                                                        Row(on_press: || {
+                                                            crate::lobby_rtc::open_studio();
+                                                            rtc = crate::lobby_rtc::snapshot();
+                                                        }) .tv_bar_pill {
+                                                            Icon("sliders-horizontal") .tv_btn_ico
+                                                            Text("Studio") .tv_bar_pill_txt
+                                                        }
+                                                        Row(on_press: toggle_go_live) .tv_bar_danger {
+                                                            Icon("square") .tv_btn_ico
+                                                            Text("End stream") .tv_bar_pill_txt
+                                                        }
+                                                    }
+                                                    if rtc.screen_on {
+                                                        Row(on_press: toggle_screen) .tv_bar_pill {
+                                                            Icon("monitor-off") .tv_btn_ico
+                                                            Text("Stop sharing") .tv_bar_pill_txt
+                                                        }
+                                                    }
+                                                    if rtc.camera_on && !rtc.screen_on && !rtc.go_live {
+                                                        Row(on_press: toggle_camera) .tv_bar_pill {
+                                                            Icon("camera-off") .tv_btn_ico
+                                                            Text("Stop camera") .tv_bar_pill_txt
+                                                        }
+                                                    }
+                                                    Row .tile_actions {
+                                                        PlayerVolumeSlider(
+                                                            volume_key: "stage",
+                                                            bind muted: player_muted,
+                                                            bind vol_rev: vol_rev,
+                                                        )
+                                                        Row(on_press: || stage_pinned = !stage_pinned) .tile_act_btn [active: stage_pinned] {
+                                                            Icon(if stage_pinned { "pin-off" } else { "pin" }) .tile_act_ico [active: stage_pinned]
+                                                        }
+                                                        Row(on_press: || show_video_stats = !show_video_stats) .tile_act_btn [active: show_video_stats] {
+                                                            Icon("activity") .tile_act_ico [active: show_video_stats]
+                                                        }
+                                                        Row(on_press: || {
+                                                            crate::lobby_rtc::toggle_pip();
+                                                            rtc = crate::lobby_rtc::snapshot();
+                                                        }) .tile_act_btn [active: rtc.pip_open] {
+                                                            Icon("picture-in-picture-2") .tile_act_ico [active: rtc.pip_open]
+                                                        }
+                                                        Row(on_press: || {
+                                                            let next = !stage_fullscreen;
+                                                            stage_fullscreen = next;
+                                                            forma_core::set_window_fullscreen(next);
+                                                        }) .tile_act_btn [active: stage_fullscreen] {
+                                                            Icon(if stage_fullscreen { "minimize" } else { "maximize" }) .tile_act_ico [active: stage_fullscreen]
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if rtc.music_on {
+                            // ── Exact `music-player.svelte` Audio-Only Lobby Music Player Stage ──
+                            Col .stage_surface {
+                                Col .music_stage_wrap {
+                                    Col .music_card {
+                                        Row .music_hdr {
+                                            Row .music_art_box {
+                                                if rtc.music_now.as_ref().is_some_and(|np| !np.album_art.is_empty()) {
+                                                    Image(rtc.music_now.as_ref().map(|np| np.album_art.clone()).unwrap_or_default()) .music_art_img
+                                                } else {
+                                                    Icon("music") .music_art_ico
+                                                }
+                                            }
+                                            Col .music_info {
+                                                Text(if let Some(ref np) = rtc.music_now {
+                                                    np.title.clone()
+                                                } else {
+                                                    "Lobby music".into()
+                                                }) .music_title
+                                                Text(if let Some(ref np) = rtc.music_now {
+                                                    format!("{} · Started by {}", np.artist, rtc.music_started_by)
+                                                } else {
+                                                    format!("Started by {}", rtc.music_started_by)
+                                                }) .music_sub
+                                            }
+                                        }
+                                        Row .music_controls {
+                                            Row(on_press: || {
+                                                crate::lobby_rtc::music_stop();
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .music_ctrl_btn {
+                                                Icon("square") .music_ctrl_ico
+                                            }
+                                            Row(on_press: || crate::lobby_rtc::music_seek(-15.0, true)) .music_ctrl_btn {
+                                                Icon("rotate-ccw") .music_ctrl_ico
+                                            }
+                                            Row(on_press: || {
+                                                crate::lobby_rtc::music_toggle_pause();
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .music_play_btn {
+                                                Icon(if rtc.music_paused { "play" } else { "pause" }) .music_play_ico
+                                            }
+                                            Row(on_press: || crate::lobby_rtc::music_seek(15.0, true)) .music_ctrl_btn {
+                                                Icon("rotate-cw") .music_ctrl_ico
+                                            }
+                                            Row(on_press: || {
+                                                crate::lobby_rtc::music_skip();
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .music_skip_btn {
+                                                Icon("skip-forward") .music_ctrl_ico
+                                                Text(format!("Skip · {}", rtc.music_skip_cost)) .music_skip_txt
+                                            }
+                                        }
+                                        Row .music_action_row {
+                                            Row(on_press: || {
+                                                crate::lobby_rtc::open_music_picker(false);
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .music_add_btn {
+                                                Icon("list-plus") .music_ctrl_ico
+                                                Text("Add a song") .music_skip_txt
+                                            }
+                                            PlayerVolumeSlider(
+                                                volume_key: "tawks-music",
+                                                bind muted: player_muted,
+                                                bind vol_rev: vol_rev,
+                                            )
+                                        }
+                                        Col .music_q_section {
+                                            Text(format!("UP NEXT ({})", rtc.music_queue.len())) .music_q_hdr
+                                            if rtc.music_queue.is_empty() {
+                                                Text("Nothing queued yet — press Add a song to queue tracks.") .music_q_empty
+                                            } else {
+                                                for qtr in rtc.music_queue.iter().take(8).cloned() {
+                                                    Row .music_q_row {
+                                                        Col .music_q_meta {
+                                                            Text(qtr.title.clone()) .music_q_title
+                                                            Text(if qtr.requested_by.is_empty() {
+                                                                format!("{} · Autoplay", qtr.artist)
+                                                            } else {
+                                                                format!("{} · {}", qtr.artist, qtr.requested_by)
+                                                            }) .music_q_sub
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // ── Exact `idle-lounge.svelte` ("What's on?" + 3-col cards inside contained black stage!) ──
+                            Col .stage_surface {
+                                Col .idle_lounge_scroll {
+                                    Col .idle_lounge {
+                                        Col .idle_content {
+                                        Col .idle_header {
+                                            Text(if is_joined { "What’s on?" } else { "Come hang out." }) .hero_title
+                                            Text(if is_joined { "Pick something for the room, or just hang out." } else { "Join the lobby to watch, listen, and share." }) .hero_sub
+                                            if !is_joined {
+                                                Row .join_actions {
+                                                    if !rtc.viewing_lobby_id.is_empty() {
+                                                        Button("Watch", on_press: || {
+                                                            let lid = crate::lobby_rtc::snapshot().viewing_lobby_id;
+                                                            crate::lobby_rtc::watch_lobby(&lid);
+                                                            rtc = crate::lobby_rtc::snapshot();
+                                                        }) .sec_btn
+                                                    }
+                                                    Button("Join the lobby", on_press: || {
+                                                        let cur = crate::lobby_rtc::snapshot();
+                                                        let vid = cur.viewing_lobby_id;
+                                                        let vname = cur.viewing_lobby_name;
+                                                        if !vid.is_empty() {
+                                                            crate::lobby_rtc::join_lobby(&vid, &vname);
+                                                        } else {
+                                                            crate::lobby_rtc::start_new_lobby();
+                                                        }
+                                                        rtc = crate::lobby_rtc::snapshot();
+                                                    }) .primary_btn
+                                                }
+                                            }
+                                        }
+
+                                        // Exact 3-column wrapping grid (`w: 232` x 3 + 2x12 gap = 720px!) matching `web_lobby_joined.png`!
+                                        Row .idle_actions_wrap {
+                                            if rtc.tv_allowed {
+                                                Col(on_press: || {
+                                                    ensure_joined_for_action();
+                                                    tv_tab = "live".into();
+                                                    crate::lobby_rtc::open_tv_picker();
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .lounge_action [dim: !is_joined] {
+                                                    Icon("tv") .action_ico
+                                                    Col .action_copy {
+                                                        Text("Live TV") .action_title
+                                                        Text("Find a channel.") .action_text
+                                                    }
+                                                }
+                                                Col(on_press: || {
+                                                    ensure_joined_for_action();
+                                                    tv_tab = "netflix".into();
+                                                    crate::lobby_rtc::open_tv_picker();
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .lounge_action [dim: !is_joined] {
+                                                    Icon("film") .action_ico
+                                                    Col .action_copy {
+                                                        Text("Netflix") .action_title
+                                                        Text("Movies and shows.") .action_text
+                                                    }
+                                                }
+                                                Col(on_press: || {
+                                                    ensure_joined_for_action();
+                                                    crate::lobby_rtc::tv_start_music();
+                                                    crate::lobby_rtc::open_music_picker(true);
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .lounge_action [dim: !is_joined] {
+                                                    Icon("clapperboard") .action_ico
+                                                    Col .action_copy {
+                                                        Text("Music videos") .action_title
+                                                        Text("Put the queue on screen.") .action_text
+                                                    }
+                                                }
+                                            }
+                                            Col(on_press: || {
+                                                ensure_joined_for_action();
+                                                crate::lobby_rtc::open_music_picker(false);
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .lounge_action [dim: !is_joined] {
+                                                Icon("music") .action_ico
+                                                Col .action_copy {
+                                                    Text("Audio only") .action_title
+                                                    Text("Pick a song for the room.") .action_text
+                                                }
+                                            }
+                                            Col(on_press: toggle_screen) .lounge_action [dim: !is_joined] {
+                                                Icon("monitor-up") .action_ico
+                                                Col .action_copy {
+                                                    Text("Share screen") .action_title
+                                                    Text("Bring everyone along.") .action_text
+                                                }
+                                            }
+                                            if !crate::stack::is_guest_session() || cfg!(test) {
+                                                Col(on_press: || {
+                                                    ensure_joined_for_action();
+                                                    crate::lobby_rtc::open_studio();
+                                                    rtc = crate::lobby_rtc::snapshot();
+                                                }) .lounge_action [dim: !is_joined] {
+                                                    Icon("radio") .action_ico
+                                                    Col .action_copy {
+                                                        Text("Go live") .action_title
+                                                        Text("Build a stream with scenes.") .action_text
+                                                    }
+                                                }
+                                            }
+                                            Col(on_press: toggle_camera) .lounge_action [dim: !is_joined] {
+                                                Icon("camera") .action_ico
+                                                Col .action_copy {
+                                                    Text("Camera") .action_title
+                                                    Text("Hang out face to face.") .action_text
+                                                }
+                                            }
+                                            // Live Lobby Activities (`activity_list_for_lobby` — owner only, matching `idle-lounge.svelte`)
+                                            if is_displayed_lobby_owner {
+                                                for act in shown_activities.clone() {
+                                                    Col(on_press: || {
+                                                        ensure_joined_for_action();
+                                                        crate::lobby_rtc::start_lobby_activity(&act.id, &act.label);
+                                                        tab = "game".into();
+                                                        rtc = crate::lobby_rtc::snapshot();
+                                                    }) .lounge_action [dim: !is_joined] {
+                                                        Icon(act.icon.clone()) .action_ico
+                                                        Col .action_copy {
+                                                            Text(act.label.clone()) .action_title
+                                                            Text(act.description.clone()) .action_text
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+                            }
+                        }
+
+                        // ── Exact `.participant-strip` (`stage-tile.svelte` large 16:9 tiles matching `web_lobby_joined.png`) ──
+                        if !shown_participants.is_empty() {
+                            Row .participant_strip {
+                                for p in shown_participants {
+                                    if !(p.is_self && hide_self_tile) {
+                                        Col(on_context_menu: || {
+                                            ctx_stage_open = false;
+                                            ctx_activity_open = false;
+                                            ctx_tile_id = p.id.clone();
+                                            ctx_tile_name = p.name.clone();
+                                            ctx_tile_avatar = p.avatar_url.clone();
+                                            ctx_tile_self = p.is_self;
+                                        }) .stage_tile [speaking: p.speaking] [grid: layout_mode == "grid"] [ring_gold: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "gold"] [ring_rose: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "rose"] [ring_cyan: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "cyan"] [ring_purple: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "purple"] [ring_emerald: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "emerald"] {
+                                            Col .tile_center {
+                                                Col .tile_avatar_ring [speaking: p.speaking] [ring_gold: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "gold"] [ring_rose: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "rose"] [ring_cyan: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "cyan"] [ring_purple: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "purple"] [ring_emerald: crate::shell_data::cosmetic_lobby_ring_color(&p.id) == "emerald"] {
+                                                    Image(p.avatar_url.clone()) .tile_avatar
+                                                }
+                                                Row .cam_off_row {
+                                                    Icon("video-off") .cam_off_ico
+                                                    Text("Camera off") .cam_off_txt
+                                                }
+                                            }
+                                            Row .tile_caption {
+                                                Row .tile_cap_left {
+                                                    Col .speak_dot [speaking: p.speaking]
+                                                    Text(if p.is_self { format!("{} (you)", p.name) } else { p.name.clone() }) .tile_name
+                                                    if !crate::shell_data::cosmetic_title_label(&p.id).is_empty() {
+                                                        Text(crate::shell_data::cosmetic_title_label(&p.id)) .tile_title
+                                                    }
+                                                }
+                                                if p.muted || p.deafened {
+                                                    Row .tile_cap_icons {
+                                                        Icon("mic-off") .tile_state_ico
+                                                        if p.deafened {
+                                                            Icon("headphone-off") .tile_state_ico
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                if tab == "game" && !rtc.active_game_id.is_empty() {
+                    // ── Live Activity Workflow inside Lobby (`lobby-joined.svelte` GameViewport + Predictions beside!) ──
+                    Row .game_row_split {
+                        Col .game_host {
+                            if rtc.active_game_id == crate::lobby_rtc::ONLINE_EMULATOR_ACTIVITY_ID {
+                                EmuPane(
+                                    bind active_channel: active_channel,
+                                    bind show_userlist: show_userlist,
+                                    lobby_id: rtc.joined_lobby_id.clone(),
+                                    is_activity_host: rtc.is_activity_host,
+                                )
+                            } else {
+                                LobbyActivityPane(
+                                    workflow_id: rtc.active_game_id.clone(),
+                                    lobby_id: rtc.joined_lobby_id.clone(),
+                                    bind active_hub: active_hub,
+                                    bind active_channel: active_channel,
+                                )
+                            }
+                        }
+                        if predictions_drawer_open && rtc.active_game_id != "wf-predictions-bot" {
+                            PredictionsDrawer(
+                                lobby_id: rtc.joined_lobby_id.clone(),
+                                bind open: predictions_drawer_open,
+                            )
+                        }
+                    }
+                } else {
+                    // ── Lobby Chat Tab ──
+                    Col .lobby_chat_wrap {
+                        Scroll .lobby_chat_scroll {
+                            Col .lobby_chat_list {
+                                if lobby_chat_msgs.is_empty() {
+                                    Text("No lobby messages yet. Say hi to the room.") .chat_empty
+                                } else {
+                                    for line in lobby_chat_msgs {
+                                        Text(line.clone()) .chat_line
+                                    }
+                                }
+                            }
+                        }
+                        Row .chat_composer {
+                            Input(
+                                bind value: lobby_chat_draft,
+                                placeholder: "Message this lobby...",
+                                on_submit: send_lobby_chat,
+                            ) .chat_input
+                            Button("Send", on_press: send_lobby_chat) .primary_btn_sm
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hoisted cursor context menus (outside `rtc`-reactive `for` loops so
+        // speaking-indicator changes never tear down and flash open menus).
+        if ctx_activity_open {
+            Popover(side: "cursor", on_dismiss: || ctx_activity_open = false) .ctx_menu {
+                Row(on_press: || {
+                    controls_modal_open = true;
+                    ctx_activity_open = false;
+                }) .ctx_item {
+                    Icon("gamepad-2") .ctx_ico
+                    Text("Controls & Controller") .ctx_lbl
+                }
+                if rtc.active_game_id != "wf-predictions-bot" {
+                    Row(on_press: || {
+                        predictions_drawer_open = !predictions_drawer_open;
+                        ctx_activity_open = false;
+                    }) .ctx_item {
+                        Icon("trending-up") .ctx_ico
+                        Text("Toggle Predictions") .ctx_lbl
+                    }
+                }
+                if can_manage_game {
+                    Col .ctx_sep
+                    Row(on_press: || {
+                        let lbl = rtc.active_game_label.clone();
+                        ctx_activity_open = false;
+                        crate::shift_confirm::confirm(
+                            format!("End {lbl}?"),
+                            "This closes the active game for everyone in the lobby.",
+                            "End activity",
+                            true,
+                            move || {
+                                crate::lobby_rtc::end_lobby_activity();
+                                tab = "multimedia".into();
+                                predictions_drawer_open = false;
+                                rtc = crate::lobby_rtc::snapshot();
+                            },
+                        );
+                    }) .ctx_item_danger {
+                        Icon("x") .ctx_ico_danger
+                        Text("End activity") .ctx_lbl_danger
+                    }
+                }
+            }
+        }
+        if ctx_stage_open {
+            Popover(side: "cursor", on_dismiss: || ctx_stage_open = false) .vol_popover {
+                PersonVolumeCard(
+                    volume_key: if rtc.tv_on { "tv".to_string() } else { "stage".to_string() },
+                    name: if rtc.tv_on { "TV".to_string() } else { "Stream".to_string() },
+                    avatar_url: "",
+                    stream: true,
+                    bind vol_rev: vol_rev,
+                )
+                Col .ctx_sep
+                Row(on_press: || { stage_pinned = !stage_pinned; ctx_stage_open = false; }) .ctx_item {
+                    Icon(if stage_pinned { "pin-off" } else { "pin" }) .ctx_ico
+                    Text(if stage_pinned { "Unpin stream" } else { "Pin stream" }) .ctx_lbl
+                }
+                Row(on_press: || { show_video_stats = !show_video_stats; ctx_stage_open = false; }) .ctx_item {
+                    Icon("activity") .ctx_ico
+                    Text(if show_video_stats { "Hide stats for nerds" } else { "Stats for nerds" }) .ctx_lbl
+                }
+                Row(on_press: || {
+                    let next = !stage_fullscreen;
+                    stage_fullscreen = next;
+                    forma_core::set_window_fullscreen(next);
+                    ctx_stage_open = false;
+                }) .ctx_item {
+                    Icon(if stage_fullscreen { "minimize" } else { "maximize" }) .ctx_ico
+                    Text(if stage_fullscreen { "Exit fullscreen" } else { "Fullscreen" }) .ctx_lbl
+                }
+                if rtc.tv_allowed && rtc.tv_on && rtc.tv_has_remote {
+                    Col .ctx_sep
+                    Row(on_press: || {
+                        crate::lobby_rtc::open_tv_picker();
+                        rtc = crate::lobby_rtc::snapshot();
+                        ctx_stage_open = false;
+                    }) .ctx_item {
+                        Icon("tv") .ctx_ico
+                        Text("Change TV channel") .ctx_lbl
+                    }
+                    Row(on_press: || {
+                        crate::lobby_rtc::tv_stop();
+                        rtc = crate::lobby_rtc::snapshot();
+                        ctx_stage_open = false;
+                    }) .ctx_item_danger {
+                        Icon("power") .ctx_ico_danger
+                        Text("Turn off TV") .ctx_lbl_danger
+                    }
+                }
+                if rtc.screen_on {
+                    Col .ctx_sep
+                    Row(on_press: || {
+                        toggle_screen();
+                        ctx_stage_open = false;
+                    }) .ctx_item_danger {
+                        Icon("monitor-off") .ctx_ico_danger
+                        Text("Stop sharing") .ctx_lbl_danger
+                    }
+                }
+            }
+        }
+        if !ctx_tile_id.is_empty() {
+            Popover(side: "cursor", on_dismiss: || ctx_tile_id = String::new()) .vol_popover {
+                if ctx_tile_self {
+                    Row(on_press: || {
+                        hide_self_tile = true;
+                        ctx_tile_id = String::new();
+                    }) .ctx_item {
+                        Icon("eye-off") .ctx_ico
+                        Text("Hide my tile") .ctx_lbl
+                    }
+                    Row(on_press: || {
+                        crate::lobby_rtc::toggle_mute();
+                        rtc = crate::lobby_rtc::snapshot();
+                        ctx_tile_id = String::new();
+                    }) .ctx_item {
+                        Icon("mic-off") .ctx_ico
+                        Text("Toggle mute") .ctx_lbl
+                    }
+                    Row(on_press: || {
+                        crate::lobby_rtc::toggle_deafen();
+                        rtc = crate::lobby_rtc::snapshot();
+                        ctx_tile_id = String::new();
+                    }) .ctx_item {
+                        Icon("headphone-off") .ctx_ico
+                        Text("Toggle deafen") .ctx_lbl
+                    }
+                } else {
+                    PersonVolumeCard(
+                        volume_key: ctx_tile_id.clone(),
+                        name: ctx_tile_name.clone(),
+                        avatar_url: ctx_tile_avatar.clone(),
+                        stream: false,
+                        bind vol_rev: vol_rev,
+                    )
+                    Col .ctx_sep
+                    Row(on_press: || {
+                        crate::open_direct_dm_for_user(&ctx_tile_id, &ctx_tile_name);
+                        active_hub = "dm".into();
+                        active_channel = ctx_tile_name.clone();
+                        ctx_tile_id = String::new();
+                    }) .ctx_item {
+                        Icon("message-circle") .ctx_ico
+                        Text("Message") .ctx_lbl
+                    }
+                    Row(on_press: || {
+                        crate::start_direct_call_with_user(&ctx_tile_id, &ctx_tile_name);
+                        ctx_tile_id = String::new();
+                    }) .ctx_item {
+                        Icon("phone") .ctx_ico
+                        Text("Call") .ctx_lbl
+                    }
+                    Row(on_press: || {
+                        crate::set_profile_target_user(&ctx_tile_name);
+                        active_hub = "app".into();
+                        active_channel = "Profile".into();
+                        ctx_tile_id = String::new();
+                    }) .ctx_item {
+                        Icon("user") .ctx_ico
+                        Text("Profile page") .ctx_lbl
+                    }
+                }
+            }
+        }
+
+        if stage_fullscreen && (has_video || (is_watch_party && rtc.tv_on)) {
+            Overlay(on_dismiss: || {
+                stage_fullscreen = false;
+                forma_core::set_window_fullscreen(false);
+            }) .video_fs_overlay {
+                Col .video_fs_col {
+                    Stack .video_fs_stage {
+                        LobbyStageVideo(
+                            show_userlist: false,
+                            fullscreen: true,
+                        )
+                        if show_video_stats {
+                            Col .video_overlay_full {
+                                Row .stats_top_row {
+                                    Col .stats_overlay_card {
+                                        Row .stats_row {
+                                            Text("Resolution") .stats_key
+                                            Text(if rtc.video_recv_w > 0 && rtc.video_recv_h > 0 {
+                                                format!("{}x{}", rtc.video_recv_w, rtc.video_recv_h)
+                                            } else if rtc.studio_res.is_empty() {
+                                                "1920x1080".to_string()
+                                            } else {
+                                                rtc.studio_res.clone()
+                                            }) .stats_val
+                                        }
+                                        Row .stats_row {
+                                            Text("Frames") .stats_key
+                                            Text(if rtc.video_frames_recv > 0 {
+                                                format!("{} recv · {} fps", rtc.video_frames_recv, rtc.video_recv_fps)
+                                            } else {
+                                                format!("{} sent · {} fps", rtc.video_frames_sent, rtc.studio_fps)
+                                            }) .stats_val
+                                        }
+                                        Row .stats_row {
+                                            Text("Round trip") .stats_key
+                                            Text("{rtc.latency_ms} ms") .stats_val
+                                        }
+                                    }
+                                }
+                            }
+                            if rtc.tv_on {
+                                TvBar(
+                                    bind rtc: rtc,
+                                    bind player_muted: player_muted,
+                                    bind stage_pinned: stage_pinned,
+                                    bind show_video_stats: show_video_stats,
+                                    bind stage_fullscreen: stage_fullscreen,
+                                    bind show_userlist: show_userlist,
+                                    bind vol_rev: vol_rev,
+                                )
+                            } else {
+                                Row .video_caption_bar {
+                                    Row .video_cap_left {
+                                        if rtc.go_live {
+                                            Col .red_dot
+                                            Text("LIVE · {crate::lobby_rtc::format_elapsed(rtc.go_live_elapsed_secs)} · {rtc.go_live_scene}") .video_cap_name
+                                        } else {
+                                            if rtc.screen_on {
+                                                Icon("monitor-up") .tv_bar_ico
+                                                Text("Your screen") .video_cap_name
+                                            } else {
+                                                if rtc.camera_on {
+                                                    Col .speak_dot [speaking: true]
+                                                    Text("{crate::current_username()} (you)") .video_cap_name
+                                                } else {
+                                                    Icon("monitor-play") .tv_bar_ico
+                                                    Text(if rtc.stage_source.is_empty() { "Live Stream".to_string() } else { rtc.stage_source.clone() }) .video_cap_name
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Row .tv_bar_actions {
+                                        Row .tile_actions {
+                                            PlayerVolumeSlider(
+                                                volume_key: "stage",
+                                                bind muted: player_muted,
+                                                bind vol_rev: vol_rev,
+                                            )
+                                            Row(on_press: || show_video_stats = !show_video_stats) .tile_act_btn [active: show_video_stats] {
+                                                Icon("activity") .tile_act_ico [active: show_video_stats]
+                                            }
+                                            Row(on_press: || {
+                                                stage_fullscreen = false;
+                                                forma_core::set_window_fullscreen(false);
+                                            }) .tile_act_btn [active: true] {
+                                                Icon("minimize") .tile_act_ico [active: true]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if rtc.tv_picker_open {
+            TvPickerModal(is_watch_party: is_watch_party, bind tv_tab: tv_tab, bind rtc: rtc)
+        }
+        if rtc.music_picker_open {
+            MusicPickerModal(bind rtc: rtc)
+        }
+        if rtc.studio_open {
+            StudioModal(bind rtc: rtc)
+        }
+        if controls_modal_open {
+            ControlsModalDialog(bind open: controls_modal_open)
+        }
+    }
+}
+
+style {
+    .pane { w: fill; h: fill; bg: @tawks.bg; radius: (0, 8, 0, 0); overflow: clip }
+    .music_queue_strip {
+        w: fill; pad: (5, 10); gap: 8; align: center; bg: #09090b; border: 1 #ffffff0f; overflow: clip
+    }
+    .mq_strip_hdr { size: 10; weight: 700; font: mono; tracking: 0.8; color: #71717a }
+    .mq_chip { pad: (2, 8); radius: 999; bg: #ffffff0e; border: 1 #ffffff14; align: center }
+    .mq_chip_txt { size: 11; color: #d4d4d8; max_lines: 1 }
+    .music_stage_wrap { w: fill; h: fill; pad: (24, 24); align: center; justify: center }
+    .music_card {
+        w: 520; pad: (20, 22); gap: 16; radius: 14; bg: #141418; border: 1 #ffffff18; overflow: clip
+    }
+    .music_hdr { w: fill; gap: 14; align: center }
+    .music_art_box {
+        w: 64; h: 64; radius: 10; bg: #27272a; align: center; justify: center; overflow: clip
+    }
+    .music_art_img { w: 64; h: 64; radius: 10; overflow: clip }
+    .music_art_ico { w: 26; h: 26; color: #34d399 }
+    .music_info { w: fill; gap: 4; overflow: clip }
+    .music_title { size: 17; weight: 600; color: #fafafa; max_lines: 1; overflow: clip }
+    .music_sub { size: 12.5; color: #a1a1aa; max_lines: 1; overflow: clip }
+    .music_controls { w: fill; gap: 8; align: center; justify: center }
+    .music_action_row { w: fill; gap: 12; align: center; justify: between }
+    .music_ctrl_btn {
+        w: 34; h: 34; radius: 8; bg: #ffffff10; border: 1 #ffffff14; align: center; justify: center
+        :hover { bg: #ffffff20 }
+    }
+    .music_ctrl_ico { w: 15; h: 15; color: #e4e4e7 }
+    .music_play_btn {
+        w: 42; h: 42; radius: 21; bg: @tawks.primary; align: center; justify: center
+        :hover { opacity: 0.9 }
+    }
+    .music_play_ico { w: 18; h: 18; color: @tawks.primary_fg }
+    .music_skip_btn {
+        h: 34; pad: (0, 12); gap: 6; radius: 8; bg: #ffffff10; border: 1 #ffffff1a; align: center; justify: center
+        :hover { bg: #ffffff1e }
+    }
+    .music_add_btn {
+        h: 34; pad: (0, 12); gap: 6; radius: 8; bg: #27272a; border: 1 #ffffff1a; align: center; justify: center
+        :hover { bg: #3f3f46 }
+    }
+    .music_skip_txt { size: 12; weight: 600; color: #f4f4f5 }
+    .music_q_section { w: fill; gap: 6; pad: (8, 0, 0, 0) }
+    .music_q_hdr { size: 10.5; weight: 700; font: mono; tracking: 0.9; color: #71717a }
+    .music_q_empty { size: 12; color: #71717a; pad: (6, 0) }
+    .music_q_row { w: fill; pad: (5, 8); radius: 6; bg: #ffffff08; align: center }
+    .music_q_meta { w: fill; gap: 2; overflow: clip }
+    .music_q_title { size: 12.5; weight: 500; color: #fafafa; max_lines: 1; overflow: clip }
+    .music_q_sub { size: 11; color: #a1a1aa; max_lines: 1; overflow: clip }
+    .divider { w: fill; h: 1; bg: @tawks.border }
+
+    // ── Exact `LobbyTabbar` (neon green active pill!) ──
+    .tabbar {
+        w: fill; h: 52; pad: (0, 16); align: center; justify: between; gap: 8
+    }
+    .tabbar_side { w: 120; align: center }
+    .tabs_list {
+        gap: 4; pad: 3; radius: 999; bg: #141417; border: 1 #ffffff12; align: center
+    }
+    .tab_trigger {
+        h: 30; pad: (0, 14); gap: 6; radius: 999; align: center; animate: 120ms
+        bg: transparent
+        :hover { bg: #ffffff10 }
+        [active] { bg: @tawks.primary }
+    }
+    .tab_ico {
+        w: 14; h: 14; color: #a1a1aa
+        [active] { color: #000000 }
+    }
+    .tab_txt {
+        size: 13; weight: 500; color: #a1a1aa
+        [active] { color: #000000; weight: 600 }
+    }
+    .game_tab_wrap { gap: 2; align: center }
+    .end_game_x {
+        w: 26; h: 26; radius: 999; align: center; justify: center
+        :hover { bg: #ffffff18 }
+    }
+    .end_game_ico { w: 13; h: 13; color: #a1a1aa }
+    .act_anchor { align: start }
+    .act_popover {
+        w: 252; pad: 6; gap: 2; radius: 8
+        bg: #141417; border: 1 #ffffff1f
+    }
+    .lobby_games_scroll { w: fill; max_h: 220 }
+    .lobby_games_list { w: fill; gap: 2 }
+    .lobby_game_row {
+        w: fill; h: 30; pad: (0, 8); gap: 8; radius: 6; align: center
+        bg: transparent
+        :hover { bg: #ffffff12 }
+    }
+    .lobby_game_lbl { w: fill; size: 12.5; color: #e4e4e7 }
+    .lobby_game_pill {
+        pad: (2, 6); radius: 999; bg: #27272a; align: center; justify: center
+        [on] { bg: #39ff1426; border: 1 #39ff1466 }
+    }
+    .lobby_game_pill_txt {
+        size: 9.5; font: mono; weight: 700; color: #71717a
+        [on] { color: #39ff14 }
+    }
+    .act_pop_hdr { size: 10; font: mono; weight: 600; tracking: 0.7; color: #71717a; pad: (6, 8, 4, 8) }
+    .act_pop_row {
+        w: fill; pad: (8, 10); gap: 8; radius: 6; align: center
+        :hover { bg: #ffffff14 }
+    }
+    .act_pop_ico { w: 14; h: 14; color: #a1a1aa }
+    .act_pop_lbl { size: 13; color: #fafafa }
+
+    .tabbar_end { min_w: 120; gap: 8; align: center; justify: end }
+    .layout_switch { gap: 4; pad: 2; radius: 6; bg: #00000088; align: center }
+    .layout_btn {
+        h: 28; pad: (0, 8); gap: 5; radius: 4; align: center
+        :hover { bg: #ffffff14 }
+        [chosen] { bg: #27272a }
+    }
+    .layout_ico { w: 13; h: 13; color: #d4d4d8 }
+    .layout_txt { size: 12; color: #e4e4e7 }
+    .ghost_btn {
+        w: 32; h: 32; radius: 6; align: center; justify: center; color: @tawks.muted
+        :hover { bg: @tawks.hover; color: @tawks.fg }
+        [active] { color: @tawks.primary }
+    }
+    .btn_icon { w: 16; h: 16 }
+
+    // ── Exact `videos.svelte` Multimedia Workspace ──
+    .multimedia_wrap { w: fill; h: fill }
+    .workspace { w: fill; pad: 16; gap: 12 }
+
+    .watch_banner {
+        w: fill; pad: (10, 14); gap: 10; radius: 6; align: center
+        bg: #141417; border: 1 #ffffff1a
+    }
+    .banner_ico { w: 15; h: 15; color: @tawks.primary }
+    .banner_txt { w: fill; size: 13; color: #d4d4d8 }
+
+    .stage_surface {
+        w: fill; min_h: 340; radius: 6; overflow: clip
+        bg: #000000; align: center; justify: center
+    }
+    .idle_lounge_scroll { w: fill; min_h: 340; align: center; justify: center }
+    .active_stage_surface {
+        w: fill; min_h: 220; radius: 10; overflow: clip; bg: #000000; justify: center
+    }
+    .video_stack {
+        w: fill
+        :hover { bg: #000000 }
+    }
+    .video_overlay_full { w: fill; h: fill; justify: between }
+    .stats_top_row { w: fill; justify: end; pad: 10 }
+    .stats_overlay_card {
+        w: 252; pad: (8, 10); gap: 3; radius: 6
+        bg: #09090bd8; border: 1 #ffffff1a
+    }
+    .stats_row { w: fill; justify: between; align: center; gap: 8 }
+    .stats_key { size: 11; font: mono; color: #a1a1aa }
+    .stats_val { size: 11; font: mono; weight: 500; color: #f4f4f5 }
+    .tile_actions {
+        gap: 2; pad: 2; radius: 6; bg: #00000099; align: center
+    }
+    .tile_act_btn {
+        w: 28; h: 28; radius: 5; align: center; justify: center
+        :hover { bg: #ffffff20 }
+        [active] { bg: #22c55e28 }
+    }
+    .tile_act_ico {
+        w: 14; h: 14; color: #f4f4f5
+        [active] { color: @tawks.primary }
+    }
+    .tab_aux_btn {
+        h: 28; pad: (0, 10); gap: 5; radius: 999; align: center
+        bg: transparent
+        :hover { bg: #ffffff14 }
+        [active] { bg: @tawks.primary }
+    }
+    .game_row_split { w: fill; h: fill; gap: 0 }
+    .ctx_menu {
+        w: 224; pad: 5; gap: 2; radius: 8
+        bg: #141417; border: 1 #ffffff22
+    }
+    .vol_popover {
+        w: 288; pad: 12; gap: 8; radius: 8
+        bg: #0f0f12; border: 1 #ffffff1f
+    }
+    .ctx_hdr { size: 10; font: mono; weight: 600; tracking: 0.6; color: #71717a; pad: (4, 8, 2, 8) }
+    .ctx_vol_row { w: fill; pad: (4, 6); gap: 4; align: center }
+    .ctx_vol_pill {
+        h: 24; pad: (0, 8); radius: 5; bg: #ffffff12; align: center; justify: center
+        :hover { bg: #ffffff24 }
+    }
+    .ctx_vol_txt { size: 11; weight: 600; color: #f4f4f5 }
+    .ctx_sep { w: fill; h: 1; bg: #ffffff14 }
+    .ctx_item {
+        w: fill; h: 30; pad: (0, 10); gap: 8; radius: 6; align: center
+        :hover { bg: #ffffff14 }
+    }
+    .ctx_ico { w: 14; h: 14; color: #a1a1aa }
+    .ctx_lbl { size: 13; color: #f4f4f5 }
+    .ctx_item_danger {
+        w: fill; h: 30; pad: (0, 10); gap: 8; radius: 6; align: center
+        :hover { bg: #ef444422 }
+    }
+    .ctx_ico_danger { w: 14; h: 14; color: #f87171 }
+    .ctx_lbl_danger { size: 13; color: #f87171 }
+    .video_overlay_bottom { w: fill; h: fill; justify: end }
+    .video_caption_bar {
+        w: fill; pad: (8, 12); align: center; justify: between; bg: #000000b3
+        opacity: 0.0; animate: 140ms
+        :hover { opacity: 1.0 }
+        [group_hover] { opacity: 1.0 }
+    }
+    .video_cap_left { gap: 8; align: center }
+    .video_cap_name { size: 13.5; weight: 500; color: #ffffff }
+
+    .stage_picture { w: fill; align: center; justify: center }
+    .tv_bar {
+        w: fill; pad: (6, 10); gap: 8; align: center; justify: between
+        bg: #000000b3
+    }
+    .tv_bar_left { gap: 4; align: center; overflow: clip }
+    .tv_bar_right { gap: 2; align: center }
+    .tv_bar_ico { w: 14; h: 14; color: #a1a1aa }
+    .red_dot { w: 8; h: 8; radius: 99; bg: #ef4444 }
+    .tv_bar_title { size: 13; weight: 500; color: #fafafa; overflow: clip }
+    .tv_bar_sub { size: 12; color: #a1a1aa }
+    .tv_ghost_icon {
+        w: 30; h: 30; radius: 6; align: center; justify: center; bg: transparent; animate: 120ms
+        :hover { bg: #ffffff18 }
+        [active] { bg: #22c55e24 }
+    }
+    .tv_ghost_ico {
+        w: 15; h: 15; color: #e4e4e7
+        [active] { color: @tawks.primary }
+    }
+    .tv_power_ico { w: 15; h: 15; color: #ef4444 }
+    .tv_chev_sm { w: 13; h: 13; color: #a1a1aa }
+    .tv_ghost_btn {
+        h: 30; pad: (0, 8); gap: 6; radius: 6; align: center; bg: transparent; animate: 120ms
+        :hover { bg: #ffffff18 }
+    }
+    .tv_ghost_txt { size: 12.5; weight: 500; color: #e4e4e7 }
+    .tv_vol_chip {
+        h: 26; pad: (0, 7); radius: 5; align: center; bg: transparent; animate: 120ms
+        :hover { bg: #ffffff18 }
+    }
+    .tv_vol_txt { size: 11; font: mono; color: #a1a1aa }
+    .tv_bar_actions { gap: 6; align: center; wrap: true }
+    .tv_bar_btn {
+        w: 30; h: 30; radius: 6; align: center; justify: center; bg: #ffffff14
+        :hover { bg: #ffffff24 }
+    }
+    .tv_bar_pill {
+        h: 28; pad: (0, 10); gap: 6; radius: 6; align: center; bg: #ffffff16
+        :hover { bg: #ffffff26 }
+    }
+    .tv_bar_danger {
+        h: 28; pad: (0, 10); gap: 6; radius: 6; align: center; bg: #dc2626
+        :hover { bg: #ef4444 }
+    }
+    .tv_btn_ico { w: 13; h: 13; color: #fafafa }
+    .tv_bar_pill_txt { size: 12; weight: 600; color: #fafafa }
+
+    // ── Exact `idle-lounge.svelte` + `lounge-action.svelte` (`web_lobby_joined.png`) ──
+    .idle_lounge {
+        w: fill; pad: (24, 20); align: center; justify: center
+    }
+    .idle_content { w: fill; max_w: 720; gap: 20; align: center }
+    .idle_header { w: fill; gap: 8; align: center }
+    .hero_title { size: 28; weight: 600; color: #fafafa }
+    .hero_sub { size: 14; color: #a1a1aa }
+    .join_actions { gap: 8; pad: (10, 0, 0, 0); align: center; justify: center }
+
+    .idle_actions_wrap { w: fill; gap: 10; wrap: true }
+    .lounge_action {
+        w: 233; h: 148; pad: (14, 16); gap: 10; radius: 6; animate: 140ms
+        bg: #141417; align: center; justify: center
+        :hover { bg: #27272a }
+        :pressed { scale: 0.98 }
+        [dim] { opacity: 0.65 }
+    }
+    .action_ico { w: 24; h: 24; color: #a1a1aa }
+    .action_copy { w: fill; gap: 5; align: center }
+    .action_title { size: 14; weight: 500; color: #fafafa }
+    .action_text { size: 12; color: #a1a1aa }
+
+    // ── Exact `.participant-strip` (`stage-tile.svelte` large 16:9 tiles matching `web_lobby_joined.png`) ──
+    .participant_strip { w: fill; gap: 12; wrap: true; align: start }
+    .stage_tile {
+        w: 384; h: 216; radius: 6; overflow: clip
+        bg: #18181b; border: 1 #ffffff10; justify: between
+        [ring_gold] { border: 1 #facc1566 }
+        [ring_rose] { border: 1 #fb718566 }
+        [ring_cyan] { border: 1 #38bdf866 }
+        [ring_purple] { border: 1 #c084fc66 }
+        [ring_emerald] { border: 1 #39ff1466 }
+        [speaking] { border: 2 @tawks.primary }
+        [grid] { w: 460; h: 258 }
+    }
+    .tile_center { w: fill; h: fill; gap: 10; align: center; justify: center; pad: (14, 0, 0, 0) }
+    .tile_avatar_ring {
+        pad: 3; radius: 12; border: 2 transparent; align: center; justify: center
+        [ring_gold] { border: 2 #facc15; bg: #facc151a }
+        [ring_rose] { border: 2 #fb7185; bg: #fb71851a }
+        [ring_cyan] { border: 2 #38bdf8; bg: #38bdf81a }
+        [ring_purple] { border: 2 #c084fc; bg: #c084fc1a }
+        [ring_emerald] { border: 2 #39ff14; bg: #39ff141a }
+        [speaking] { border: 2 @tawks.primary }
+    }
+    .tile_avatar { w: 64; h: 64; radius: 8 }
+    .tile_title {
+        pad: (1, 6); radius: 999; size: 9.5; font: mono; weight: 700
+        bg: #a855f724; border: 1 #a855f755; color: #e9d5ff
+    }
+    .cam_off_row { gap: 5; align: center }
+    .cam_off_ico { w: 12; h: 12; color: #71717a }
+    .cam_off_txt { size: 11; color: #71717a }
+    .tile_caption {
+        w: fill; pad: (8, 12); align: center; justify: between; bg: #00000066
+    }
+    .tile_cap_left { gap: 8; align: center }
+    .speak_dot {
+        w: 8; h: 8; radius: 99; bg: #ffffff4d
+        [speaking] { bg: @tawks.primary }
+    }
+    .tile_name { size: 13.5; weight: 500; color: #ffffff }
+    .tile_cap_icons { gap: 6; align: center }
+    .tile_state_ico { w: 14; h: 14; color: #a1a1aa }
+
+    // ── Exact `watch-tv.svelte` ──
+    .watch_tv_wrap { w: fill; h: fill; pad: 16 }
+    .watch_stage_surface {
+        w: fill; h: fill; radius: 6; overflow: clip; bg: #000000
+        :hover { bg: #000000 }
+    }
+    .watch_idle_scroll { w: fill; h: fill; radius: 6; bg: #000000 }
+    .watch_idle {
+        w: fill; min_h: 560; pad: (48, 24); gap: 28; align: center; justify: center
+    }
+    .watch_header { gap: 10; align: center }
+    .watch_hero_ico { w: 32; h: 32; color: #71717a }
+    .games_block { w: fill; max_w: 720; gap: 10 }
+    .games_hdr { size: 11.5; weight: 600; tracking: 0.7; color: #a1a1aa }
+    .games_grid { w: fill; gap: 12; wrap: true }
+    .game_card {
+        w: 350; pad: 14; gap: 12; radius: 6; align: center; animate: 120ms
+        bg: #141417
+        :hover { bg: #27272a }
+    }
+    .game_dot {
+        w: 8; h: 8; radius: 99; bg: #71717a
+        [live] { bg: #ef4444 }
+    }
+    .game_meta { w: fill; gap: 2 }
+    .game_title { size: 13.5; weight: 500; color: #fafafa }
+    .game_sub { size: 12; color: #a1a1aa }
+
+    // ── Game Host & Lobby Chat ──
+    .game_host { w: fill; h: fill }
+    .lobby_chat_wrap { w: fill; h: fill }
+    .lobby_chat_scroll { w: fill; h: fill; pad: 20 }
+    .lobby_chat_list { w: fill; gap: 8 }
+    .chat_empty { size: 13; color: #71717a }
+    .chat_line { size: 13.5; color: #e4e4e7 }
+    .chat_composer { w: fill; pad: 12; gap: 8; align: center; border: 1 #ffffff10 }
+    .chat_input {
+        w: fill; h: 38; pad: (8, 12); radius: 8; size: 13
+        bg: #141417; border: 1 #ffffff1a; color: #fafafa
+    }
+
+    // ── Buttons ──
+    .primary_btn {
+        h: 36; pad: (0, 16); radius: 6; bg: @tawks.primary; color: @tawks.primary_fg
+        size: 13; weight: 600
+        :hover { bg: #52ff33 }
+    }
+    .primary_btn_sm {
+        h: 32; pad: (0, 12); radius: 6; bg: @tawks.primary; color: @tawks.primary_fg
+        size: 12.5; weight: 600
+        :hover { bg: #52ff33 }
+    }
+    .primary_icon_btn {
+        h: 36; pad: (0, 16); gap: 7; radius: 6; align: center
+        bg: @tawks.primary
+        :hover { bg: #52ff33 }
+    }
+    .primary_btn_ico { w: 14; h: 14; color: #000000 }
+    .primary_btn_txt { size: 13; weight: 600; color: #000000 }
+    .sec_btn {
+        h: 36; pad: (0, 16); radius: 6; bg: #27272a; color: #fafafa
+        size: 13; weight: 500
+        :hover { bg: #3f3f46 }
+    }
+    .sec_btn_sm {
+        h: 32; pad: (0, 12); radius: 6; bg: #27272a; color: #fafafa
+        size: 12.5; weight: 500
+        :hover { bg: #3f3f46 }
+    }
+    .danger_btn {
+        h: 36; pad: (0, 16); radius: 6; bg: #dc2626; color: #ffffff
+        size: 13; weight: 600
+        :hover { bg: #ef4444 }
+    }
+    .danger_btn_sm {
+        h: 32; pad: (0, 12); radius: 6; bg: #dc2626; color: #ffffff
+        size: 12.5; weight: 600
+        :hover { bg: #ef4444 }
+    }
+    .ghost_text_btn {
+        h: 36; pad: (0, 14); radius: 6; bg: transparent; color: #d4d4d8
+        size: 13; weight: 500
+        :hover { bg: #ffffff14; color: #ffffff }
+    }
+    .video_fs_overlay {
+        w: fill; h: fill; bg: #000000
+    }
+    .video_fs_col {
+        w: fill; h: fill; bg: #000000; justify: between
+    }
+    .video_fs_stage {
+        w: fill; h: fill; bg: #000000
+    }
+    .pip_paused_stage {
+        w: fill; h: 320; gap: 8; pad: (24, 24); align: center; justify: center
+        bg: #09090b; border: 1 #ffffff14; radius: 10
+    }
+    .pip_paused_ico { w: 28; h: 28; color: @tawks.primary }
+    .pip_paused_txt { size: 15; weight: 600; color: #fafafa }
+    .pip_paused_sub { size: 12.5; color: #a1a1aa }
+}

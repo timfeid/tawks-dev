@@ -29,9 +29,16 @@ export class CityHeistScene {
   readonly group = new THREE.Group();
   private actors = new Map<number, Actor>();
   private resources: Resource[] = [];
+  private landmarkResources: Resource[] = [];
+  private landmarks = new THREE.Group();
+  private livingTraffic = new THREE.Group();
+  private livingCrowd = new THREE.Group();
+  private livingRoadworks = new THREE.Group();
+  private livingFlashes = new THREE.Group();
   private markers = new THREE.Group();
   private smoke = new THREE.Group();
   private ready = false;
+  private landmarkKey = "";
   private markerKey = "";
   private icons = new Map<string, THREE.CanvasTexture>();
   private lights: THREE.PointLight[] = [];
@@ -83,7 +90,17 @@ export class CityHeistScene {
     this.routeMarkers.count = 0;
     this.routeMarkers.frustumCulled = false;
     this.group.add(this.routeMarkers);
-    this.group.add(this.markers, this.smoke, this.lootBag, this.fx.group);
+    this.group.add(
+      this.landmarks,
+      this.livingTraffic,
+      this.livingCrowd,
+      this.livingRoadworks,
+      this.livingFlashes,
+      this.markers,
+      this.smoke,
+      this.lootBag,
+      this.fx.group,
+    );
     scene.add(this.group);
     this.lootBag.name = "stolen-cash-bag";
     this.box(this.lootBag, [0.65, 0.5, 0.4], [0, 0.25, 0], "#8ba16c");
@@ -119,23 +136,26 @@ export class CityHeistScene {
     at: [number, number, number],
     color: string,
     glow = false,
+    bucket: Resource[] = this.resources,
   ) {
-    const material = this.track(
-      new THREE.MeshStandardMaterial({
-        color,
-        roughness: 0.7,
-        ...(glow ? { emissive: color, emissiveIntensity: 1.4 } : {}),
-      }),
-    );
-    const mesh = new THREE.Mesh(
-      this.track(new THREE.BoxGeometry(...size)),
-      material,
-    );
+    const material = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.7,
+      ...(glow ? { emissive: color, emissiveIntensity: 1.4 } : {}),
+    });
+    const geometry = new THREE.BoxGeometry(...size);
+    bucket.push(material, geometry);
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(...at);
     parent.add(mesh);
     return mesh;
   }
-  private label(text: string, color: string, width = 4) {
+  private label(
+    text: string,
+    color: string,
+    width = 4,
+    bucket: Resource[] = this.resources,
+  ) {
     const canvas = document.createElement("canvas");
     canvas.width = 512;
     canvas.height = 96;
@@ -147,17 +167,15 @@ export class CityHeistScene {
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, 256, 50, 490);
-    const texture = this.track(new THREE.CanvasTexture(canvas));
+    const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const sprite = new THREE.Sprite(
-      this.track(
-        new THREE.SpriteMaterial({
-          map: texture,
-          transparent: true,
-          depthTest: true,
-        }),
-      ),
-    );
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: true,
+    });
+    bucket.push(texture, material);
+    const sprite = new THREE.Sprite(material);
     sprite.scale.set(width, (width * 96) / 512, 1);
     return sprite;
   }
@@ -261,26 +279,42 @@ export class CityHeistScene {
     sprite.scale.set(1.6, 1.6, 1);
     return sprite;
   }
-  private build(view: CityView) {
-    this.ready = true;
+  private buildLandmarks(view: CityView) {
+    this.landmarks.clear();
+    for (const resource of this.landmarkResources) resource.dispose();
+    this.landmarkResources.length = 0;
+
+    const bucket = this.landmarkResources;
     const bank = new THREE.Group();
     bank.position.set(view.bank[0], this.ground(...view.bank), view.bank[1]);
     bank.name = "heist-bank-vault";
-    this.group.add(bank);
-    this.box(bank, [3.5, 2.5, 0.8], [0, 1.25, 0], "#40515e");
-    this.box(bank, [2.6, 1.9, 0.12], [0, 1.2, 0.47], "#85979e");
+    this.landmarks.add(bank);
+    this.box(bank, [3.5, 2.5, 0.8], [0, 1.25, 0], "#40515e", false, bucket);
+    this.box(bank, [2.6, 1.9, 0.12], [0, 1.2, 0.47], "#85979e", false, bucket);
     for (const x of [-0.8, 0, 0.8])
-      this.box(bank, [0.12, 1.6, 0.15], [x, 1.2, 0.57], "#263742");
-    this.box(bank, [3.7, 0.18, 1.1], [0, 2.6, 0], "#54d5bd", true);
-    const sign = this.label("FROSTLINE BANK", "#afffdd", 5.7);
+      this.box(bank, [0.12, 1.6, 0.15], [x, 1.2, 0.57], "#263742", false, bucket);
+    this.box(bank, [3.7, 0.18, 1.1], [0, 2.6, 0], "#54d5bd", true, bucket);
+    const sign = this.label(
+      (view.target_name ?? "FROSTLINE BANK").toUpperCase(),
+      "#afffdd",
+      5.7,
+      bucket,
+    );
     sign.position.set(0, 3.3, 0);
     bank.add(sign);
+
+    const powerAt = view.power ?? [-12, 28];
     const power = new THREE.Group();
-    power.position.set(-12, this.ground(-12, 28), 28);
+    power.position.set(
+      powerAt[0],
+      this.ground(powerAt[0], powerAt[1]),
+      powerAt[1],
+    );
     power.name = "heist-power-switch";
-    this.group.add(power);
-    this.box(power, [0.9, 1.6, 0.6], [0, 0.8, 0], "#38484f");
-    this.box(power, [0.15, 0.55, 0.25], [0, 1, 0.37], "#fbbe44", true);
+    this.landmarks.add(power);
+    this.box(power, [0.9, 1.6, 0.6], [0, 0.8, 0], "#38484f", false, bucket);
+    this.box(power, [0.15, 0.55, 0.25], [0, 1, 0.37], "#fbbe44", true, bucket);
+
     const jail = new THREE.Group();
     jail.name = "heist-jail";
     jail.position.set(
@@ -288,16 +322,19 @@ export class CityHeistScene {
       this.ground(...view.jail) - 0.15,
       view.jail[1],
     );
-    this.group.add(jail);
-    this.box(jail, [6, 0.2, 4], [0, 0.12, 0], "#283545");
+    this.landmarks.add(jail);
+    this.box(jail, [6, 0.2, 4], [0, 0.12, 0], "#283545", false, bucket);
     for (const x of [-3, -2, -1, 0, 1, 2, 3])
       for (const z of [-2, 2])
-        this.box(jail, [0.1, 3, 0.1], [x, 1.6, z], "#8b9ba8");
+        this.box(jail, [0.1, 3, 0.1], [x, 1.6, z], "#8b9ba8", false, bucket);
     for (const y of [0.45, 2.95])
-      this.box(jail, [6.2, 0.14, 4.2], [0, y, 0], "#40536a");
-    const jailSign = this.label("POLICE · HOLDING", "#87cfff", 5.8);
+      this.box(jail, [6.2, 0.14, 4.2], [0, y, 0], "#40536a", false, bucket);
+    const jailSign = this.label("POLICE · HOLDING", "#87cfff", 5.8, bucket);
     jailSign.position.set(0, 3.6, 0);
     jail.add(jailSign);
+  }
+  private build() {
+    this.ready = true;
     this.buildLamps();
   }
   private buildLamps() {
@@ -385,12 +422,25 @@ export class CityHeistScene {
       this.hasEscape = false;
       if (this.van) this.van.visible = false;
       for (const actor of this.actors.values()) actor.visible = false;
-      this.markers.visible = this.smoke.visible = this.lootBag.visible = false;
+      this.markers.visible =
+        this.smoke.visible =
+        this.lootBag.visible =
+        this.livingTraffic.visible =
+        this.livingCrowd.visible =
+        this.livingRoadworks.visible =
+        this.livingFlashes.visible =
+          false;
       this.routeMarkers.count = 0;
       return;
     }
     this.markers.visible = this.smoke.visible = true;
-    if (!this.ready) this.build(view);
+    if (!this.ready) this.build();
+    const powerAt = view.power ?? [-12, 28];
+    const landmarkKey = `${view.map_seed ?? 0}:${view.bank[0]},${view.bank[1]}:${powerAt[0]},${powerAt[1]}:${view.jail[0]},${view.jail[1]}:${view.target_name ?? "FROSTLINE BANK"}`;
+    if (landmarkKey !== this.landmarkKey) {
+      this.landmarkKey = landmarkKey;
+      this.buildLandmarks(view);
+    }
     this.hasEscape = !!view.escape;
     if (this.van) this.van.visible = this.hasEscape;
     if (view.escape && !this.van && !this.vanLoading) {
@@ -577,6 +627,157 @@ export class CityHeistScene {
       cloud.position.set(s[0], this.ground(s[0], s[1]) + 1.25, s[1]);
       cloud.scale.set(3.3, 2.3, 3.3);
     });
+    this.syncLivingCity(view);
+  }
+  private syncLivingCity(view: CityView) {
+    const traffic = view.traffic ?? [];
+    this.livingTraffic.visible = traffic.length > 0;
+    while (this.livingTraffic.children.length > traffic.length) {
+      this.livingTraffic.children.at(-1)?.removeFromParent();
+    }
+    traffic.forEach((car, i) => {
+      let group = this.livingTraffic.children[i] as THREE.Group | undefined;
+      if (!group) {
+        group = new THREE.Group();
+        const body = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(1.6, 0.75, 3.2)),
+          this.track(new THREE.MeshStandardMaterial({ color: "#64748b", roughness: 0.7 })),
+        );
+        body.position.y = 0.55;
+        body.name = "body";
+        const cabin = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(1.3, 0.55, 1.6)),
+          this.track(new THREE.MeshStandardMaterial({ color: "#cbd5e1", roughness: 0.6 })),
+        );
+        cabin.position.set(0, 1.15, -0.1);
+        cabin.name = "cabin";
+        const plow = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(2.2, 0.45, 0.3)),
+          this.track(
+            new THREE.MeshStandardMaterial({
+              color: "#f59e0b",
+              emissive: "#f59e0b",
+              emissiveIntensity: 0.4,
+            }),
+          ),
+        );
+        plow.position.set(0, 0.35, 1.85);
+        plow.name = "plow";
+        plow.visible = false;
+        group.add(body, cabin, plow);
+        this.livingTraffic.add(group);
+      }
+      const body = group.getObjectByName("body") as THREE.Mesh;
+      const plow = group.getObjectByName("plow") as THREE.Mesh;
+      const color =
+        car.class === "taxi"
+          ? "#facc15"
+          : car.class === "suv"
+            ? "#3b82f6"
+            : car.class === "delivery"
+              ? "#e2e8f0"
+              : car.class === "snowplow"
+                ? "#f59e0b"
+                : "#64748b";
+      (body.material as THREE.MeshStandardMaterial).color.set(color);
+      const isBig = car.class === "delivery" || car.class === "snowplow";
+      group.scale.set(isBig ? 1.15 : 1, isBig ? 1.25 : 1, isBig ? 1.25 : 1);
+      plow.visible = car.class === "snowplow";
+      group.position.set(car.x, this.ground(car.x, car.z), car.z);
+      group.rotation.y = car.yaw;
+    });
+
+    const crowd = view.crowd ?? [];
+    this.livingCrowd.visible = crowd.length > 0;
+    while (this.livingCrowd.children.length > crowd.length) {
+      this.livingCrowd.children.at(-1)?.removeFromParent();
+    }
+    crowd.forEach((person, i) => {
+      let group = this.livingCrowd.children[i] as THREE.Group | undefined;
+      if (!group) {
+        group = new THREE.Group();
+        const body = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(0.45, 0.9, 0.32)),
+          this.track(new THREE.MeshStandardMaterial({ color: "#94a3b8", roughness: 0.8 })),
+        );
+        body.position.y = 0.65;
+        body.name = "body";
+        const head = new THREE.Mesh(
+          this.track(new THREE.BoxGeometry(0.32, 0.32, 0.32)),
+          this.track(new THREE.MeshStandardMaterial({ color: "#f1d6b8", roughness: 0.8 })),
+        );
+        head.position.y = 1.3;
+        const tip = new THREE.Mesh(
+          this.track(new THREE.ConeGeometry(0.18, 0.45, 4)),
+          this.track(
+            new THREE.MeshBasicMaterial({ color: "#fde047" }),
+          ),
+        );
+        tip.rotation.x = Math.PI / 2;
+        tip.position.y = 1.95;
+        tip.name = "witness";
+        tip.visible = false;
+        group.add(body, head, tip);
+        this.livingCrowd.add(group);
+      }
+      const body = group.getObjectByName("body") as THREE.Mesh;
+      (body.material as THREE.MeshStandardMaterial).color.set(
+        person.panicked ? "#f97316" : "#94a3b8",
+      );
+      const tip = group.getObjectByName("witness") as THREE.Mesh;
+      if (person.witness_yaw != null) {
+        tip.visible = true;
+        tip.rotation.set(Math.PI / 2, 0, -(person.witness_yaw - person.yaw));
+      } else {
+        tip.visible = false;
+      }
+      group.position.set(person.x, this.ground(person.x, person.z), person.z);
+      group.rotation.y = person.yaw;
+    });
+
+    const roadworks = view.roadworks ?? [];
+    this.livingRoadworks.visible = roadworks.length > 0;
+    while (this.livingRoadworks.children.length > roadworks.length) {
+      this.livingRoadworks.children.at(-1)?.removeFromParent();
+    }
+    roadworks.forEach((rw, i) => {
+      let group = this.livingRoadworks.children[i] as THREE.Group | undefined;
+      if (!group) {
+        group = new THREE.Group();
+        this.box(group, [2.8, 0.85, 0.25], [0, 0.55, 0], "#f97316");
+        this.box(group, [2.8, 0.22, 0.28], [0, 0.55, 0], "#f8fafc");
+        this.box(group, [0.24, 0.2, 0.24], [0, 1.1, 0], "#fbbf24", true);
+        this.livingRoadworks.add(group);
+      }
+      group.position.set(rw.x, this.ground(rw.x, rw.z), rw.z);
+      group.rotation.y = rw.yaw;
+      group.scale.set(Math.max(0.8, rw.half_w / 1.4), 1, 1);
+    });
+
+    const flashes = view.alley_flashes ?? [];
+    this.livingFlashes.visible = flashes.length > 0;
+    while (this.livingFlashes.children.length > flashes.length) {
+      this.livingFlashes.children.at(-1)?.removeFromParent();
+    }
+    flashes.forEach((flash, i) => {
+      let disc = this.livingFlashes.children[i] as THREE.Mesh | undefined;
+      if (!disc) {
+        disc = new THREE.Mesh(
+          this.track(new THREE.CircleGeometry(4.5, 20)),
+          this.track(
+            new THREE.MeshBasicMaterial({
+              color: "#cde9ff",
+              transparent: true,
+              opacity: 0.35,
+              depthWrite: false,
+            }),
+          ),
+        );
+        disc.rotation.x = -Math.PI / 2;
+        this.livingFlashes.add(disc);
+      }
+      disc.position.set(flash[0], this.ground(flash[0], flash[1]) + 0.08, flash[1]);
+    });
   }
   focus(seat: number | null) {
     return this.actors.get(seat ?? -1)?.at ?? this.fallbackFocus;
@@ -712,6 +913,7 @@ export class CityHeistScene {
       if ((object as THREE.InstancedMesh).isInstancedMesh)
         (object as THREE.InstancedMesh).dispose();
     });
+    for (const resource of this.landmarkResources) resource.dispose();
     for (const resource of this.resources) resource.dispose();
     for (const light of this.lights) light.dispose();
     if (this.van) placed.delete(this.van);

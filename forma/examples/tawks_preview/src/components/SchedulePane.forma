@@ -1,0 +1,349 @@
+// SchedulePane.forma — 1:1 Web `/schedule` view with centered Tonight/This week/Mine/Friends switcher,
+// "+ New session" composer, and exact empty state card.
+
+use crate::shell_data::ScheduleItem;
+
+props {
+    bind show_userlist: bool,
+}
+
+state {
+    tab: String = "tonight".to_string(),
+    sessions: Vec<ScheduleItem> = crate::shell_data::load_schedule_items(),
+    rsvps: Vec<String> = Vec::new(),
+    creating: bool = false,
+    new_title: String = String::new(),
+    new_time: String = "Tonight · 8:00 PM".to_string(),
+}
+
+derived {
+    filtered_sessions: Vec<ScheduleItem> = {
+        let t = tab.clone();
+        let me_handle = format!("@{}", crate::current_username());
+        sessions
+            .iter()
+            .filter(|ev| match t.as_str() {
+                "mine" => ev.subtitle.contains(&me_handle) || rsvps.contains(&ev.id),
+                "friends" => !ev.subtitle.contains(&me_handle),
+                "tonight" => {
+                    let tl = ev.time_label.to_ascii_lowercase();
+                    ev.is_live
+                        || tl.contains("tonight")
+                        || tl.contains("today")
+                        || tl.contains("now")
+                        || tl.contains("pm")
+                        || tl.contains("am")
+                }
+                _ => true,
+            })
+            .cloned()
+            .collect()
+    },
+    mine_count: usize = {
+        let me_handle = format!("@{}", crate::current_username());
+        sessions
+            .iter()
+            .filter(|ev| ev.subtitle.contains(&me_handle) || rsvps.contains(&ev.id))
+            .count()
+    },
+}
+
+fn create_session() {
+    let title = new_title.trim().to_string();
+    if title.is_empty() {
+        return;
+    }
+    let time_lbl = if new_time.trim().is_empty() {
+        "Tonight".to_string()
+    } else {
+        new_time.trim().to_string()
+    };
+    let now_ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let title_bg = title.clone();
+    let time_bg = time_lbl.clone();
+    sessions.update(|list| {
+        list.insert(0, ScheduleItem {
+            id: format!("sess-{now_ns:x}"),
+            badge: "SESSION".into(),
+            time_label: time_lbl,
+            title: title.clone(),
+            subtitle: format!("Hosted by @{}", crate::current_username()),
+            is_live: false,
+        });
+    });
+    new_title = String::new();
+    creating = false;
+    if !cfg!(test) && crate::stack::is_live_api() {
+        forma_core::spawn_bg(move || {
+            let now_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let starts_iso = format!("{}", now_secs + 3600);
+            match crate::stack::create_schedule_session(&serde_json::json!({
+                "title": title_bg,
+                "starts_at": starts_iso,
+                "note": time_bg,
+            })) {
+                Ok(_) => {
+                    let fresh = crate::shell_data::load_schedule_items();
+                    forma_core::post_ui_task(move || {
+                        sessions = fresh;
+                        crate::tawks_runtime::toast_success("Session posted to Schedule");
+                    });
+                }
+                Err(e) => crate::tawks_runtime::toast_error(&format!("Could not save session: {e}")),
+            }
+        });
+    } else {
+        crate::tawks_runtime::toast_success("Session posted to Schedule");
+    }
+}
+
+view {
+    Col .pane {
+        // Exact web centered `[ Tonight | This week | Mine 0 | Friends ]` pill bar
+        Row .top_bar {
+            Row .pill_wrap {
+                Row(on_press: || tab = "tonight".into()) .pill [active: tab == "tonight"] {
+                    Text("Tonight") .pill_txt [active: tab == "tonight"]
+                }
+                Row(on_press: || tab = "week".into()) .pill [active: tab == "week"] {
+                    Text("This week") .pill_txt [active: tab == "week"]
+                }
+                Row(on_press: || tab = "mine".into()) .pill [active: tab == "mine"] {
+                    Text("Mine") .pill_txt [active: tab == "mine"]
+                    Text("{mine_count}") .pill_badge [active: tab == "mine"]
+                }
+                Row(on_press: || tab = "friends".into()) .pill [active: tab == "friends"] {
+                    Text("Friends") .pill_txt [active: tab == "friends"]
+                }
+            }
+        }
+
+        Scroll .scroll {
+            Col .container {
+                Row .hero_row {
+                    Col .hero_left {
+                        Row .title_row {
+                            Icon("calendar-days") .hero_icon
+                            Text("Schedule") .hero_title
+                        }
+                        Text("See who's playing and when. Say you're in.") .hero_sub
+                    }
+                    Row .hero_right {
+                        Row(on_press: || {
+                            forma_core::spawn_bg(move || {
+                                let fresh = crate::shell_data::load_schedule_items();
+                                forma_core::post_ui_task(move || {
+                                    sessions = fresh;
+                                });
+                            });
+                        }) .ghost_btn {
+                            Icon("refresh-cw") .btn_icon
+                        }
+                        Row(on_press: || creating = !creating) .primary_btn {
+                            Icon("plus") .primary_ico
+                            Text("New session") .primary_txt
+                        }
+                    }
+                }
+
+                if creating {
+                    Col .create_card {
+                        Text("Post a session") .card_title
+                        Row .create_inputs {
+                            Input(
+                                placeholder: "What are you playing? (e.g. PuckLab 3v3)",
+                                bind value: new_title,
+                                on_submit: create_session,
+                            ) .create_in
+                            Input(
+                                placeholder: "When? (e.g. Tonight · 8:00 PM)",
+                                bind value: new_time,
+                                on_submit: create_session,
+                            ) .time_in
+                        }
+                        Row .create_acts {
+                            Button("Post session", on_press: create_session) .post_btn
+                            Button("Cancel", on_press: || creating = false) .cancel_btn
+                        }
+                    }
+                }
+
+                if filtered_sessions.is_empty() {
+                    Col .empty_card {
+                        Icon("calendar-plus") .empty_icon
+                        Text(if tab == "mine" { "No sessions of yours yet" } else if tab == "friends" { "No friend sessions scheduled" } else { "Nothing in the next 24 hours" }) .empty_title
+                        Text("Post a session and the people who can join will see it here.") .empty_sub
+                        Row .empty_act {
+                            Row(on_press: || creating = true) .primary_btn {
+                                Icon("plus") .primary_ico
+                                Text("New session") .primary_txt
+                            }
+                        }
+                    }
+                } else {
+                    for ev in filtered_sessions {
+                        Row .card {
+                            Col .card_left {
+                                Row .badge_row {
+                                    Text(ev.badge.clone()) .badge [live: ev.is_live]
+                                    Text(ev.time_label.clone()) .time
+                                }
+                                Text(ev.title.clone()) .card_title
+                                if !ev.subtitle.is_empty() {
+                                    Text(ev.subtitle.clone()) .card_sub
+                                }
+                            }
+                            Row(on_press: || {
+                                let id = ev.id.clone();
+                                let going = !rsvps.contains(&id);
+                                rsvps.update(|list| {
+                                    if let Some(pos) = list.iter().position(|x| x == &id) {
+                                        list.remove(pos);
+                                    } else {
+                                        list.push(id.clone());
+                                    }
+                                });
+                                forma_core::spawn_bg(move || {
+                                    let _ = crate::stack::rsvp_schedule_session(
+                                        &id,
+                                        if going { Some("in") } else { None },
+                                    );
+                                });
+                            }) .rsvp_btn [active: rsvps.contains(&ev.id)] {
+                                Icon("check") .rsvp_icon
+                                Text(if rsvps.contains(&ev.id) { "I'm in" } else { "Say you're in" }) .rsvp_text [active: rsvps.contains(&ev.id)]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .pane { w: fill; h: fill; bg: @tawks.bg; radius: (0, 8, 0, 0); overflow: clip }
+    .top_bar { w: fill; pad: (14, 16, 4, 16); align: center; justify: center }
+    .pill_wrap {
+        pad: 3; gap: 2; radius: 999
+        bg: #141417; border: 1 #ffffff14; align: center
+    }
+    .pill {
+        h: 26; pad: (0, 12); gap: 6; radius: 999; align: center; justify: center
+        bg: transparent; animate: 150ms
+        :hover { bg: #ffffff10 }
+        :pressed { scale: 0.96 }
+        [active] { bg: @tawks.primary }
+    }
+    .pill_txt {
+        size: 12; weight: 600; color: #a1a1aa; animate: 150ms
+        [active] { color: #050507; weight: 700 }
+    }
+    .pill_badge {
+        pad: (1, 5); radius: 999; size: 10; font: mono; weight: 700; animate: 150ms
+        bg: #ffffff14; color: #a1a1aa
+        [active] { bg: #00000028; color: #050507 }
+    }
+
+    .scroll { w: fill; h: fill; pad: (20, 32); align: center }
+    .container { w: fill; max_w: 1120; gap: 18 }
+    .hero_row { w: fill; align: center; justify: between; gap: 16 }
+    .hero_left { gap: 4 }
+    .hero_right { gap: 8; align: center }
+    .title_row { gap: 8; align: center }
+    .hero_icon { w: 18; h: 18; color: @tawks.primary }
+    .hero_title { size: 22; weight: 700; color: #fafafa }
+    .hero_sub { size: 13; color: #71717a }
+
+    .ghost_btn {
+        w: 32; h: 32; radius: 8; align: center; justify: center; color: #71717a; animate: 130ms
+        :hover { bg: @tawks.hover; color: #fafafa }
+        :pressed { scale: 0.93 }
+    }
+    .btn_icon { w: 15; h: 15 }
+
+    .primary_btn {
+        h: 34; pad: (0, 14); gap: 6; radius: 8; animate: 140ms
+        bg: @tawks.primary; align: center; justify: center
+        :hover { bg: #52ff33 }
+        :pressed { scale: 0.96 }
+    }
+    .primary_ico { w: 14; h: 14; color: #050507 }
+    .primary_txt { size: 13; weight: 700; color: #050507 }
+
+    .empty_card {
+        w: fill
+        pad: 24
+        gap: 8
+        radius: 12
+        bg: #141417
+        border: 1 #ffffff12
+        align: start
+    }
+    .empty_icon { w: 22; h: 22; color: @tawks.primary }
+    .empty_title { size: 15; weight: 700; color: #fafafa }
+    .empty_sub { size: 13; color: #a1a1aa }
+    .empty_act { pad: (8, 0, 0, 0) }
+
+    .create_card {
+        w: fill; pad: 18; gap: 12; radius: 12
+        bg: #141417; border: 1 #39ff1444
+    }
+    .create_inputs { w: fill; gap: 10 }
+    .create_in {
+        w: fill; h: 34; pad: (0, 10); radius: 8
+        bg: #0c0c0e; border: 1 #ffffff1a; size: 13; color: #fafafa
+    }
+    .time_in {
+        w: 220; h: 34; pad: (0, 10); radius: 8
+        bg: #0c0c0e; border: 1 #ffffff1a; size: 13; color: #fafafa
+    }
+    .create_acts { gap: 8; align: center }
+    .post_btn {
+        h: 32; pad: (0, 14); radius: 8; bg: @tawks.primary; color: #050507; size: 12.5; weight: 700
+        align: center; justify: center
+    }
+    .cancel_btn {
+        h: 32; pad: (0, 12); radius: 8; bg: #ffffff12; color: #d4d4d8; size: 12.5
+        align: center; justify: center
+    }
+
+    .card {
+        w: fill
+        pad: (14, 16)
+        gap: 16
+        radius: 12
+        bg: #141417
+        border: 1 #ffffff12
+        align: center
+        justify: between
+    }
+    .card_left { w: fill; gap: 4 }
+    .badge_row { gap: 8; align: center }
+    .badge {
+        pad: (2, 7); radius: 999; size: 10; weight: 700
+        bg: #ffffff14; color: #d4d4d8
+        [live] { bg: #ef444433; color: #fca5a5 }
+    }
+    .time { size: 11; font: mono; color: @tawks.muted }
+    .card_title { size: 15; weight: 700; color: #fafafa }
+    .card_sub { size: 12; color: @tawks.muted }
+
+    .rsvp_btn {
+        pad: (7, 12); gap: 6; radius: 999
+        bg: #ffffff0f; border: 1 #ffffff1f; align: center
+        :hover { bg: #ffffff1a }
+        [active] { bg: #39ff1424; border: 1 #39ff1488 }
+    }
+    .rsvp_icon { w: 13; h: 13; color: #d4d4d8 }
+    .rsvp_text {
+        size: 12; weight: 600; color: #f4f4f5
+        [active] { color: @tawks.primary }
+    }
+}

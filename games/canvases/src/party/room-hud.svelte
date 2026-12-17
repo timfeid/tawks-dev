@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import { Shield, Banknote, CircleHelp, Settings2, ExternalLink, ArrowDownLeft, ChevronsDown, Bot, Swords, ChevronLeft, ChevronRight, CircleDot, Coins, Crosshair, Crown, Dices, Eye, Gamepad2, Candy, Heart, LoaderCircle, Maximize2, Minimize2, MousePointerClick, Play, Plus, Skull, Star, Target, Trophy, Users, Volume2, VolumeX, X, Zap, Wind, BatteryFull, Filter } from '@lucide/svelte';
+  import { Shield, Banknote, CircleHelp, Settings2, ExternalLink, ArrowDownLeft, ChevronsDown, Bot, Swords, ChevronLeft, ChevronRight, CircleDot, Coins, Crosshair, Crown, Dices, Eye, Gamepad2, Candy, Heart, LoaderCircle, Maximize2, Minimize2, MousePointerClick, Play, Plus, Skull, Star, Target, Trophy, Users, Volume2, VolumeX, X, Zap, Wind, BatteryFull, Filter, Pencil } from '@lucide/svelte';
   import type { BoutHud } from '@tawks/bout-sdk';
   import type { ReplayStatus } from './replay';
   import type { StickValue } from './input';
@@ -44,6 +44,8 @@
     firstPerson,
     errorMessage,
     feedbackResult=null,
+    oneditcopy=undefined,
+    copying=false,
     send,
     toggleMute,
     toggleOverview,
@@ -80,6 +82,8 @@
     firstPerson: boolean;
     errorMessage: string | null;
     feedbackResult?:FeedbackResult|null;
+    oneditcopy?:()=>void;
+    copying?:boolean;
     send: (msg: ClientMsg) => void;
     toggleMute: () => void;
     toggleOverview: () => void;
@@ -129,6 +133,7 @@
   const gameChoice = $derived(allGames.find(([key]) => key === room?.minigame) ?? null);
   /** Set up for a whole Tawkathon; otherwise one bout or card game on its own. */
   const partyMode = $derived(room?.party_mode ?? true);
+  const pinned = $derived(room?.pinned ?? null);
   const cityMode=$derived(room?.city_mode??false);
   let cityWatch=$state(false);
   const cityConfig=$derived(room?.city_config??{police:1,jobs:3,host_police:false});
@@ -575,7 +580,7 @@
     return () => clearInterval(timer);
   });
   const recordedFor = $derived(recording ? clock(Math.max(0, Math.floor(now - recording.since))) : '');
-  const canRecord = $derived(!!mine && !spectating && !guest);
+  const canRecord = $derived(!!mine && !spectating && !guest && !room?.match_id?.startsWith('PLAY-'));
   $effect(() => {
     if (phase !== 'practice' || !mine?.in_round || mine.ready) return;
     const ready = (event: KeyboardEvent) => {
@@ -765,7 +770,7 @@
   {/if}
 
   {#if !filming}
-  <div class="hud-tools hud-keep pointer-events-auto absolute right-3 top-3 flex items-center gap-2">
+  <div class="hud-tools hud-keep pointer-events-auto absolute right-3 top-3 z-20 flex items-center gap-2">
     {#if room?.sandbox}
       {#if isHost}
         <button class="hud-control" style="width:auto;display:flex;gap:.3rem;padding:0 .65rem" aria-label="Exit sandbox" title="Return to character selection" onclick={() => send({type:'dev',tool:{action:'exit'}})}>
@@ -1609,6 +1614,11 @@
         </div>
       {/if}
       {#if feedbackError}<p class="mt-2 text-xs text-rose-200" role="alert">{feedbackError}</p>{/if}
+      {#if oneditcopy && pinned}
+        <button class="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10 hover:text-white" data-edit-copy disabled={copying} onclick={oneditcopy}>
+          <Pencil class="size-4" />{copying?'Making your copy…':'Edit a copy in Builder'}
+        </button>
+      {/if}
     </div>
   {/if}
   {#if feedbackNotice}<div class="hud-keep absolute left-1/2 top-24 z-50 -translate-x-1/2 rounded-lg border border-emerald-300/40 bg-slate-950/95 px-4 py-2 text-xs font-bold text-emerald-200" role="status">{feedbackNotice}</div>{/if}
@@ -1695,7 +1705,7 @@
       {:else if needsAvatar}
         <div class="flex flex-col items-center gap-3 py-4 text-center text-white">
           <div class="text-lg font-black">Set up your Tawkathon avatar</div>
-          <p class="max-w-sm text-sm text-white/70">Pick a colour and an outfit before your first game. It follows you into every game and onto your profile card.</p>
+          <p class="max-w-sm text-sm text-white/70">Pick a colour and an outfit before your first game. It follows you into every game and onto your player card.</p>
           <button class="rounded-xl bg-amber-400 px-4 py-2 text-sm font-bold text-slate-900 hover:bg-amber-300" onclick={() => wardrobeApi?.open?.()}>Set up avatar</button>
         </div>
       {:else}
@@ -1709,10 +1719,16 @@
             <button class="rounded-xl bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20" onclick={() => wardrobeApi?.open?.()}>Edit avatar</button>
           {/if}
         </div>
+        {#if pinned}
+          <div class="mt-3 border-t border-white/10 pt-3" data-pinned-bout={pinned}>
+            <div class="flex items-center gap-2 text-base font-black"><Gamepad2 class="size-4 text-amber-300" />{gameChoice?.[1] ?? room.minigame_name}</div>
+            <div class="mt-0.5 text-xs text-white/65">{gameCopy(pinned)}</div>
+          </div>
+        {:else}
         <div class="mt-3 flex items-center gap-2 border-t border-white/10 pt-3">
           {#if isHost}
             <div class="flex rounded-xl bg-white/10 p-1 text-sm font-semibold" role="radiogroup" aria-label="What to play">
-              {#each [['party', 'Tawkathon'], ['city', 'City Heist'], ['single', 'Single game']] as const as [mode, label] (label)}
+              {#each [['party', 'Tawkathon'], ['city', 'City Heist']] as const as [mode, label] (label)}
                 <button
                   class="rounded-lg px-3 py-1 {(mode==='city'?cityMode:!cityMode&&partyMode===(mode==='party')) ? 'bg-amber-400 text-slate-900' : 'hover:bg-white/10'}"
                   role="radio"
@@ -1728,6 +1744,7 @@
           {/if}
           <span class="text-xs text-white/50">{cityMode?'A shared nighttime city. Rob the bank or stop the crew.':partyMode ? 'The board below, with a bout voted on each round.' : 'One bout or card game on its own.'}</span>
         </div>
+        {/if}
         {#if cityMode}
           <section class="mt-3 grid gap-3 rounded-xl border border-cyan-300/20 bg-slate-950/70 p-3 text-sm" aria-label="City Heist setup">
             <div class="flex flex-wrap items-center gap-3"><strong>Police</strong>{#each Array.from({length:Math.max(1,room.members.length-1)},(_,i)=>i+1) as police}<button class="rounded-lg px-3 py-1 {cityConfig.police===police?'bg-cyan-300 text-slate-950':'bg-white/10'}" disabled={!isHost} onclick={()=>send({type:'choose_city',...cityConfig,police})}>{police}</button>{/each}<span class="text-xs text-white/50">Everyone else joins the robber crew</span></div>
@@ -1786,7 +1803,7 @@
             </div>
           </div>
         {/if}
-        {#if isHost && !partyMode && !cityMode && allGames.length > 1 && gameChoice}
+        {#if isHost && !pinned && !partyMode && !cityMode && allGames.length > 1 && gameChoice}
           <div class="mt-3 border-t border-white/10 pt-3">
             <div class="mb-1 text-[11px] font-bold uppercase tracking-[0.16em] text-white/50">Tonight's bout</div>
             <div class="flex items-center gap-2 rounded-2xl border border-white/10 bg-gradient-to-r from-cyan-400/15 via-indigo-500/15 to-fuchsia-500/15 p-2">
@@ -1815,7 +1832,7 @@
             {/each}
           </div>
         {/if}
-        {#if isHost && (room.skills ?? []).length > 1}
+        {#if isHost && !tableGame && (room.skills ?? []).length > 1}
           <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-white/10 pt-3">
             <span class="text-sm text-white/70">{cityMode?'Minigame bots':'Bots'}</span>
             {#each room.skills as [level] (level)}
@@ -1856,7 +1873,7 @@
             >
               <Plus class="size-4" /><Bot class="size-4" /> Add a bot
             </button>
-            {#if room.dev_tools&&!cityMode}
+            {#if room.dev_tools&&!cityMode&&!pinned}
               <button
                 class="flex items-center gap-1.5 rounded-xl bg-fuchsia-500/20 px-3 py-2 text-sm font-semibold text-fuchsia-200 hover:bg-fuchsia-500/30"
                 title="Dev stack only: the board with no bouts, bots that stand still, and every item on tap."

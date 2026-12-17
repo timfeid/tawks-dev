@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Camera, Color, Effect, Entity, Ground, Seat, Sound, Stage } from './contract';
+import type { Camera, Color, Effect, Entity, Ground, Look, Seat, Sound, Stage } from './contract';
 import type { Sample } from './scene-buffer';
 import { createPartyStage, WATER_Y, type PartyStage } from './party/stage';
 import { buildCharacter, type CharacterRig } from './party/characters';
@@ -60,9 +60,46 @@ type Drawn = {
   fallFrom?: { at: number; y: number } | null;
   yaw: number;
   last?: { x: number; z: number };
+  /** A path's points and look, so its mesh is only rebuilt when they change. */
+  shape?: string;
 };
 
 type Particle = { sprite: THREE.Sprite; velocity: THREE.Vector3; life: number; maxLife: number };
+type Flight = {
+  mesh: THREE.Mesh | null;
+  trail: THREE.Mesh | null;
+  beam: THREE.Mesh | null;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  drop: number;
+  seconds: number;
+  trailSeconds: number;
+  life: number;
+  color: string;
+  bursted: boolean;
+};
+
+const PARABOLA_TRAIL_FADE = 0.35;
+const BEAM_FADE = 0.14;
+
+function parabolaPoint(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  drop: number,
+  seconds: number,
+  u: number,
+  out = new THREE.Vector3(),
+) {
+  out.lerpVectors(from, to, u);
+  out.y += 0.5 * drop * seconds * seconds * u * (1 - u);
+  return out;
+}
+
+/** The field of view through a player's eyes, and from above. */
+const EYES_FOV = 74;
+const SHOT_FOV = 40;
+/** A floor or crate this far above a character's feet is something overhead, not something it stands on. */
+const HEADROOM = 1;
 
 function canvasTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void) {
   const canvas = document.createElement('canvas');
@@ -189,6 +226,8 @@ export class MadeRenderer {
   private lookAt = new THREE.Vector3();
   private snapCamera = true;
   private particles: Particle[] = [];
+  private flights: Flight[] = [];
+  private eyesOn = false;
   private drop = dropTexture();
   private lastShadow = 0;
   private mobile: boolean;
@@ -196,6 +235,8 @@ export class MadeRenderer {
   private plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   /** The seat this viewer plays, whose name tag is left off. */
   mySeat: number | null = null;
+  /** Where the viewer looks in a first person game, read every frame so turning never waits on the server. */
+  lookSource: (() => Look | null) | null = null;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -295,6 +336,11 @@ export class MadeRenderer {
       this.scene.add(group);
       return { kind: 'player', seat: seatNumber, object: group, rig, tag, halo, look: this.lookKey(seatNumber, def), yaw: entity.yaw ?? 0 };
     }
+    if (entity.kind === 'path') {
+      const group = new THREE.Group();
+      this.scene.add(group);
+      return { kind: 'path', object: group, yaw: 0 };
+    }
     const color = this.colorOf(entity);
     const material = this.material(entity, color);
     const geometry = entity.kind === 'disc' ? this.geometry.disc : entity.kind === 'box' ? this.geometry.box : entity.kind === 'ball' ? this.geometry.ball : this.geometry.marker;
@@ -306,7 +352,91 @@ export class MadeRenderer {
     return { kind: entity.kind, object: mesh, material, color, yaw: 0 };
   }
 
+  private clearPath(drawn: Drawn) {
+    for (const child of [...drawn.object.children]) {
+      const mesh = child as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+      child.removeFromParent();
+    }
+  }
+
+  /** A band along the points, or a railway: sleepers across a bed with two rails on top. */
+  private placePath(drawn: Drawn, entity: Entity) {
+    const points = entity.points ?? [];
+    const key = JSON.stringify([points, entity.w, entity.color, entity.seat, entity.rails, entity.y]);
+    if (drawn.shape === key) return;
+    drawn.shape = key;
+    this.clearPath(drawn);
+    if (points.length < 2) return;
+    const width = Math.max(0.05, entity.w ?? 1);
+    const y = entity.y + 0.02;
+    const band = (line: [number, number][], half: number, lift: number, color: string) => {
+      const positions: number[] = [];
+      const index: number[] = [];
+      for (let i = 0; i < line.length; i++) {
+        const a = line[Math.max(0, i - 1)];
+        const b = line[Math.min(line.length - 1, i + 1)];
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const l = Math.hypot(dx, dz) || 1;
+        const nx = -dz / l;
+        const nz = dx / l;
+        const [px, pz] = line[i];
+        positions.push(px + nx * half, y + lift, pz + nz * half, px - nx * half, y + lift, pz - nz * half);
+        if (i > 0) {
+          const k = (i - 1) * 2;
+          index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(index);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.8, side: THREE.DoubleSide }));
+      mesh.receiveShadow = true;
+      drawn.object.add(mesh);
+    };
+    const color = this.colorOf(entity);
+    if (!entity.rails) {
+      band(points, width / 2, 0, color);
+      return;
+    }
+    band(points, width / 2 + 0.25, 0, '#8a7a64');
+    const sleepers: THREE.Matrix4[] = [];
+    let carry = 0;
+    for (let i = 1; i < points.length; i++) {
+      const [ax, az] = points[i - 1];
+      const [bx, bz] = points[i];
+      const l = Math.hypot(bx - ax, bz - az);
+      const yaw = Math.atan2(bx - ax, bz - az);
+      let s = carry;
+      for (; s < l && sleepers.length < 600; s += 0.7) {
+        const t = s / l;
+        sleepers.push(new THREE.Matrix4().compose(new THREE.Vector3(ax + (bx - ax) * t, y + 0.05, az + (bz - az) * t), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(width + 0.3, 0.1, 0.22)));
+      }
+      carry = s - l;
+    }
+    if (sleepers.length) {
+      const ties = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: '#6b4a2f', roughness: 0.9 }), sleepers.length);
+      sleepers.forEach((m, i) => ties.setMatrixAt(i, m));
+      ties.receiveShadow = true;
+      drawn.object.add(ties);
+    }
+    for (const side of [-1, 1]) {
+      const offset = (side * width) / 2;
+      const rail: [number, number][] = points.map((p, i) => {
+        const a = points[Math.max(0, i - 1)];
+        const b = points[Math.min(points.length - 1, i + 1)];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        return [p[0] + (-(b[1] - a[1]) / l) * offset, p[1] + ((b[0] - a[0]) / l) * offset];
+      });
+      band(rail, 0.06, 0.12, color);
+    }
+  }
+
   private release(drawn: Drawn) {
+    if (drawn.kind === 'path') this.clearPath(drawn);
     drawn.object.removeFromParent();
     drawn.rig?.dispose();
     if (drawn.tag) {
@@ -324,11 +454,11 @@ export class MadeRenderer {
     return `${JSON.stringify(def)}${seat === this.mySeat ? ':me' : ''}`;
   }
 
-  /** The top of whatever a point stands on: the highest disc or box under it, or null over open water. */
-  private support(x: number, z: number, entities: Entity[]) {
+  /** The top of whatever a point at height `y` stands on: the highest disc or box under it, or null over open water. */
+  private support(x: number, z: number, entities: Entity[], y = 0) {
     let top: number | null = null;
     for (const entity of entities) {
-      if (entity.hidden) continue;
+      if (entity.hidden || entity.y > y + HEADROOM) continue;
       if (entity.kind === 'disc') {
         if (Math.hypot(x - entity.x, z - entity.z) <= (entity.r ?? 1)) top = Math.max(top ?? -Infinity, entity.y + (entity.h ?? 0.2));
       } else if (entity.kind === 'box') {
@@ -348,7 +478,7 @@ export class MadeRenderer {
     const wanted = entity.pose ?? 'idle';
     // Characters ride when they move; a game that leaves the pose idle still gets the walk.
     const pose = wanted === 'play' ? 'idle' : wanted === 'idle' && speed > 0.6 ? 'ride' : wanted;
-    let y = Math.max(entity.y, this.support(entity.x, entity.z, entities) ?? entity.y);
+    let y = Math.max(entity.y, this.support(entity.x, entity.z, entities, entity.y) ?? entity.y);
     if (pose === 'fall') {
       drawn.fallFrom ??= { at: time, y: group.position.y || y };
       const t = time - drawn.fallFrom.at;
@@ -410,7 +540,7 @@ export class MadeRenderer {
       mesh.rotation.x = entity.yaw ?? 0;
     } else {
       mesh.scale.set(size(entity.r, 1), size(entity.r, 1), 1);
-      mesh.position.set(entity.x, Math.max(entity.y, this.support(entity.x, entity.z, entities) ?? entity.y) + 0.03, entity.z);
+      mesh.position.set(entity.x, Math.max(entity.y, this.support(entity.x, entity.z, entities, entity.y) ?? entity.y) + 0.03, entity.z);
     }
   }
 
@@ -434,20 +564,78 @@ export class MadeRenderer {
     this.offset.set(0, Math.sin(pitch) * distance, Math.cos(pitch) * distance);
   }
 
-  private placeCamera(camera: Camera, dt: number, now: number) {
+  private mine(): Drawn | null {
+    if (this.mySeat === null) return null;
+    for (const drawn of this.drawn.values()) if (drawn.kind === 'player' && drawn.seat === this.mySeat) return drawn;
+    return null;
+  }
+
+  /** Whether the viewer sees through their own eyes now: a first person game, playing a seat that is drawn. */
+  get eyes() {
+    return this.eyesOn;
+  }
+
+  /** Which way the viewer's character faces now. */
+  myYaw(): number | null {
+    const drawn = this.mine();
+    return drawn ? drawn.yaw : null;
+  }
+
+  private setFov(fov: number) {
+    if (this.camera.fov === fov) return;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Through the viewer's eyes, at the eye height their player gives. */
+  private placeEyes(drawn: Drawn, eye: number) {
+    const look = this.lookSource?.() ?? { yaw: drawn.yaw, pitch: 0 };
+    const p = drawn.object.position;
+    this.camera.position.set(p.x, p.y + eye, p.z);
+    const cp = Math.cos(look.pitch);
+    this.lookAt.set(p.x + Math.sin(look.yaw) * cp, p.y + eye + Math.sin(look.pitch), p.z + Math.cos(look.yaw) * cp);
+    this.camera.lookAt(this.lookAt);
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      fog.near = 40;
+      fog.far = 140;
+    }
+  }
+
+  private placeCamera(camera: Camera, dt: number, now: number, entities: Entity[]) {
+    const me = camera.eyes || camera.viewer ? this.mine() : null;
+    const myEntity = me ? entities.find((e) => e.kind === 'player' && e.seat === this.mySeat && !e.hidden) : undefined;
+    const eyes = !!camera.eyes && !!me && !!myEntity;
+    if (eyes !== this.eyesOn) {
+      this.eyesOn = eyes;
+      this.snapCamera = true;
+      if (me?.rig) me.rig.group.visible = !eyes;
+      if (me?.tag) me.tag.visible = !eyes;
+      if (me?.halo) me.halo.visible = !eyes;
+    }
+    if (eyes && me && myEntity) {
+      if (me.rig) me.rig.group.visible = false;
+      if (me.tag) me.tag.visible = false;
+      if (me.halo) me.halo.visible = false;
+      this.setFov(EYES_FOV);
+      this.placeEyes(me, myEntity.h ?? 1.45);
+      return;
+    }
+    this.setFov(SHOT_FOV);
     const target = new THREE.Vector3(camera.x, 0, camera.z);
     let key = 'frame';
     this.frameBox(camera.half_x, camera.half_z, camera.pitch);
-    if (camera.follow !== null) {
-      const drawn = [...this.drawn.values()].find((d) => d.kind === 'player' && d.seat === camera.follow);
+    const followed = camera.viewer && myEntity ? this.mySeat : camera.follow;
+    if (followed !== null) {
+      const drawn = [...this.drawn.values()].find((d) => d.kind === 'player' && d.seat === followed);
       if (drawn) target.set(drawn.object.position.x, Math.max(0, drawn.object.position.y), drawn.object.position.z);
-      key = `follow:${camera.follow}`;
+      key = `follow:${followed}`;
     }
     if (this.snapCamera) this.follow.copy(target);
     else this.follow.lerp(target, 1 - Math.exp(-dt * 3.4));
     this.snapCamera = false;
     this.camera.position.copy(this.follow).add(this.offset);
-    this.lookAt.set(this.follow.x, this.follow.y + (camera.follow !== null ? 0.6 : -0.4), this.follow.z);
+    this.lookAt.set(this.follow.x, this.follow.y + (followed !== null ? 0.6 : -0.4), this.follow.z);
     this.camera.lookAt(this.lookAt);
     this.flow.apply(this.camera, key, now);
     // A wide shot in a narrow pane pulls the camera far back; the stage's fixed
@@ -460,11 +648,11 @@ export class MadeRenderer {
     }
   }
 
-  private burst(x: number, z: number, color: string) {
+  private burst(x: number, z: number, color: string, y = 0.6) {
     for (let i = 0; i < 18; i++) {
       const material = new THREE.SpriteMaterial({ map: this.drop, color, transparent: true, depthWrite: false });
       const sprite = new THREE.Sprite(material);
-      sprite.position.set(x, 0.6, z);
+      sprite.position.set(x, y, z);
       sprite.scale.setScalar(0.35);
       const angle = (i / 18) * Math.PI * 2;
       const speed = 2.5 + (i % 5) * 0.6;
@@ -486,10 +674,153 @@ export class MadeRenderer {
     });
   }
 
-  /** Plays a frame's one-off sounds and bursts. Unknown sound names are skipped. */
+  /** A ball thrown so it reaches `to` after `seconds` falling at `drop`; it bursts there. */
+  private shoot(effect: Effect) {
+    const color = PALETTE[effect.color ?? 'gold'] ?? PALETTE.gold;
+    const from = new THREE.Vector3(effect.x ?? 0, effect.y ?? 0, effect.z ?? 0);
+    const to = new THREE.Vector3(effect.x2 ?? 0, effect.y2 ?? 0, effect.z2 ?? 0);
+    const seconds = Math.max(0.03, effect.seconds ?? 0.2);
+    const drop = effect.drop ?? 0;
+    const visualFrom = from.clone();
+    if (this.eyesOn && from.distanceTo(this.camera.position) < 0.75) {
+      const targetDist = this.camera.position.distanceTo(to);
+      const scale = Math.min(1, targetDist / 1.2);
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+      visualFrom
+        .copy(this.camera.position)
+        .addScaledVector(right, 0.22 * scale)
+        .addScaledVector(up, -0.16 * scale)
+        .addScaledVector(forward, Math.min(0.45, Math.max(0, targetDist - 0.5)) * scale);
+    }
+    if (this.flights.length > 48) this.endFlight(this.flights.shift()!, false);
+
+    const length = visualFrom.distanceTo(to);
+    if (drop > 0) {
+      const mesh = new THREE.Mesh(this.geometry.ball, new THREE.MeshBasicMaterial({ color }));
+      mesh.scale.setScalar(0.125);
+      mesh.position.copy(visualFrom);
+      this.scene.add(mesh);
+
+      let trail: THREE.Mesh | null = null;
+      if (length > 0.2) {
+        const points = Array.from({ length: 14 }, (_, i) =>
+          parabolaPoint(visualFrom, to, drop, seconds, i / 13),
+        );
+        const curve = new THREE.CatmullRomCurve3(points);
+        const geometry = new THREE.TubeGeometry(curve, 16, 0.028, 6, false);
+        const material = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.75,
+          depthWrite: false,
+        });
+        trail = new THREE.Mesh(geometry, material);
+        this.scene.add(trail);
+      }
+
+      this.flights.push({
+        mesh,
+        trail,
+        beam: null,
+        from: visualFrom,
+        to,
+        drop,
+        seconds,
+        trailSeconds: seconds + PARABOLA_TRAIL_FADE,
+        life: 0,
+        color,
+        bursted: false,
+      });
+      return;
+    }
+
+    let beam: THREE.Mesh | null = null;
+    if (length > 0.2) {
+      const geometry = new THREE.CylinderGeometry(0.032, 0.018, length, 6);
+      const material = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      beam = new THREE.Mesh(geometry, material);
+      beam.position.copy(visualFrom).add(to).multiplyScalar(0.5);
+      beam.lookAt(to);
+      beam.rotateX(Math.PI / 2);
+      this.scene.add(beam);
+    }
+    const immediateBurst = seconds <= 0.2;
+    if (immediateBurst) this.burst(to.x, to.z, color, to.y);
+    this.flights.push({
+      mesh: null,
+      trail: null,
+      beam,
+      from: visualFrom,
+      to,
+      drop: 0,
+      seconds,
+      trailSeconds: immediateBurst ? BEAM_FADE : Math.max(BEAM_FADE, seconds),
+      life: 0,
+      color,
+      bursted: immediateBurst,
+    });
+  }
+
+  private endFlight(flight: Flight, burst: boolean) {
+    if (flight.mesh) {
+      flight.mesh.removeFromParent();
+      (flight.mesh.material as THREE.Material).dispose();
+    }
+    if (flight.trail) {
+      flight.trail.geometry.dispose();
+      (flight.trail.material as THREE.Material).dispose();
+      flight.trail.removeFromParent();
+    }
+    if (flight.beam) {
+      flight.beam.geometry.dispose();
+      (flight.beam.material as THREE.Material).dispose();
+      flight.beam.removeFromParent();
+    }
+    if (burst && !flight.bursted) {
+      flight.bursted = true;
+      this.burst(flight.to.x, flight.to.z, flight.color, flight.to.y);
+    }
+  }
+
+  private stepFlights(dt: number) {
+    this.flights = this.flights.filter((flight) => {
+      flight.life += dt;
+      if (flight.mesh && !flight.bursted) {
+        const u = Math.min(1, flight.life / flight.seconds);
+        parabolaPoint(flight.from, flight.to, flight.drop, flight.seconds, u, flight.mesh.position);
+      }
+      if (!flight.bursted && flight.life >= flight.seconds) {
+        flight.bursted = true;
+        if (flight.mesh) flight.mesh.visible = false;
+        this.burst(flight.to.x, flight.to.z, flight.color, flight.to.y);
+      }
+      if (flight.trail) {
+        const material = flight.trail.material as THREE.MeshBasicMaterial;
+        material.opacity = Math.max(0, 1 - flight.life / flight.trailSeconds) * 0.75;
+      }
+      if (flight.beam) {
+        const material = flight.beam.material as THREE.MeshBasicMaterial;
+        material.opacity = Math.max(0, 1 - flight.life / BEAM_FADE) * 0.85;
+        if (flight.life >= BEAM_FADE) flight.beam.visible = false;
+      }
+      if (flight.life < flight.trailSeconds) return true;
+      this.endFlight(flight, true);
+      return false;
+    });
+  }
+
+  /** Plays a frame's one-off sounds, bursts and shots. Unknown sound names are skipped. */
   play(effects: Effect[]) {
     for (const effect of effects) {
-      if (effect.kind === 'burst') this.burst(effect.x ?? 0, effect.z ?? 0, PALETTE[effect.color ?? 'gold'] ?? PALETTE.gold);
+      if (effect.kind === 'burst') this.burst(effect.x ?? 0, effect.z ?? 0, PALETTE[effect.color ?? 'gold'] ?? PALETTE.gold, effect.y ?? 0.6);
+      else if (effect.kind === 'shot') this.shoot(effect);
       else if (effect.name) this.sound(effect.name);
     }
   }
@@ -629,7 +960,8 @@ export class MadeRenderer {
       drawn.object.visible = !entity.hidden;
       if (entity.kind === 'player') {
         this.placePlayer(drawn, entity, entities, speeds.get(entity.id) ?? 0, now, dt);
-      } else this.placeShape(drawn, entity, entities);
+      } else if (entity.kind === 'path') this.placePath(drawn, entity);
+      else this.placeShape(drawn, entity, entities);
     }
     for (const [id, drawn] of this.drawn) {
       if (seen.has(id)) continue;
@@ -638,7 +970,8 @@ export class MadeRenderer {
     }
     this.stage.update(now);
     this.stepParticles(dt);
-    this.placeCamera(state.camera, dt, now);
+    this.stepFlights(dt);
+    this.placeCamera(state.camera, dt, now, entities);
     const ratio = this.budget.sample(now * 1000);
     if (ratio !== null) this.renderer.setPixelRatio(ratio);
     if (now - this.lastShadow > 1 / (this.mobile ? 15 : 30)) {
@@ -725,6 +1058,8 @@ export class MadeRenderer {
     this.drawn.clear();
     for (const p of this.particles) p.sprite.material.dispose();
     this.particles = [];
+    for (const flight of this.flights) this.endFlight(flight, false);
+    this.flights = [];
     this.drop.dispose();
     this.ballTexture.dispose();
     this.iceTexture.dispose();

@@ -359,6 +359,7 @@ impl Speedball {
             crouch: false,
             press: None,
             arena_target: None,
+            reach: 0.0,
         };
         if self.flag.holder == Some(seat) {
             let goal = toward(direction(team) * (self.station().0 + 1.0), 0.0);

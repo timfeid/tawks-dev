@@ -1,0 +1,14 @@
+[package]
+name = "tawks-emu"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+blake3 = "1"
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+zstd = "0.11"

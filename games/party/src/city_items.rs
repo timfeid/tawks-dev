@@ -12,6 +12,32 @@ pub enum ItemKind {
     Banana,
     Decoy,
     Nightstick,
+    Flashbang,
+    Adrenaline,
+    MasterKey,
+    Taser,
+    RadarFlare,
+    TurboSiren,
+}
+
+impl ItemKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ItemKind::Caltrops => "CALTROPS",
+            ItemKind::Banana => "BANANA PEEL",
+            ItemKind::Decoy => "DECOY BAG",
+            ItemKind::Nightstick => "NIGHTSTICK",
+            ItemKind::Flashbang => "FLASHBANG",
+            ItemKind::Adrenaline => "ADRENALINE",
+            ItemKind::MasterKey => "MASTER KEY",
+            ItemKind::Taser => "TASER",
+            ItemKind::RadarFlare => "RADAR FLARE",
+            ItemKind::TurboSiren => "TURBO SIREN",
+        }
+    }
+    pub fn is_passive(self) -> bool {
+        matches!(self, ItemKind::Nightstick | ItemKind::MasterKey)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -99,7 +125,8 @@ pub const FAKE_CARRY_SECONDS: f32 = 15.;
 pub const FLAT_SECONDS: f32 = 15.;
 pub const FLAT_TOP_SPEED: f32 = 8.;
 pub const REPAIR_SECONDS: f32 = 3.;
-/// The motor-pool bay beside the jail lot: park a flat car in it to fix it.
+/// The motor-pool bay beside the jail lot: park a flat car in it to fix it (classic coords for tests).
+#[cfg(test)]
 pub const BAY: (f32, f32) = (35.5, -28.);
 pub const BAY_RANGE: f32 = 2.5;
 pub const BAY_SECONDS: f32 = 2.;
@@ -121,26 +148,23 @@ pub const TAKEDOWN_COOLDOWN: f32 = 4.;
 /// A stun starting this soon after the last one ended lasts half as long.
 pub const STUN_STACK_WINDOW: f32 = 4.;
 const THROW_DISTANCE: f32 = 6.;
+pub const FLASHBANG_RADIUS: f32 = 7.5;
+pub const FLASHBANG_BLIND_SECONDS: f32 = 2.8;
+pub const FLASHBANG_STUN_SECONDS: f32 = 2.2;
+pub const ADRENALINE_SECONDS: f32 = 4.5;
+pub const ADRENALINE_BOOST: f32 = 1.38;
+pub const TASER_RANGE: f32 = 8.5;
+pub const TASER_HALF_ANGLE: f32 = 0.45;
+pub const TASER_STUN_SECONDS: f32 = 1.6;
+pub const FLARE_SECONDS: f32 = 4.5;
+pub const TURBO_SECONDS: f32 = 6.0;
+pub const TURBO_CAR_BOOST: f32 = 1.28;
+pub const TURBO_FOOT_BOOST: f32 = 1.15;
 
-/// Crew item pads: alleys and sidewalks, none close to a heist building.
+/// Crew item pads: alleys and sidewalks, none close to a heist building (classic helper for tests).
+#[cfg(test)]
 pub(super) fn pad_spots() -> Vec<(f32, f32)> {
-    let landmarks = [BANK, POWER, ESCAPE, JAIL, JAIL_EXIT, CREW_SPAWN];
-    let mut spots = Vec::new();
-    for s in [-40., -16., 16., 40.] {
-        for t in [-52., -28., 4., 28., 52.] {
-            for p in [(s + 3.2, t), (t, s - 3.2)] {
-                if walkable(p)
-                    && city_buildings::room_at(p).is_none()
-                    && landmarks.iter().all(|l| distance(*l, p) > 10.)
-                    && spots.iter().all(|q: &(f32, f32)| distance(*q, p) > 12.)
-                {
-                    spots.push(p);
-                }
-            }
-        }
-    }
-    spots.truncate(20);
-    spots
+    crate::city_map::CityMap::classic_frozen().pad_spots
 }
 
 fn segment_point_distance(p: (f32, f32), center: (f32, f32), yaw: f32, half: f32) -> f32 {
@@ -167,9 +191,11 @@ impl CityGame {
         }
     }
     pub(super) fn seed_items(&mut self) {
-        let spots = pad_spots();
-        self.items.pads = spots
-            .into_iter()
+        self.items.pads = self
+            .map
+            .pad_spots
+            .iter()
+            .copied()
             .enumerate()
             .map(|(i, at)| Pad {
                 at,
@@ -179,7 +205,7 @@ impl CityGame {
             })
             .collect();
         self.items.pads.push(Pad {
-            at: JAIL_EXIT,
+            at: self.jail_exit(),
             side: Side::Police,
             item: Some(ItemKind::Nightstick),
             respawn: 45.,
@@ -187,7 +213,12 @@ impl CityGame {
     }
     fn live_items(&self) -> usize {
         let crew = self.actors.iter().filter(|a| a.side == Side::Crew).count();
-        6 + 2 * crew
+        let bonus = match self.map.size {
+            crate::city_map::MapSize::Classic => 0,
+            crate::city_map::MapSize::Standard => 4,
+            crate::city_map::MapSize::Large => 8,
+        };
+        6 + 2 * crew + bonus
     }
     /// A stun that lands soon after the last one ended is halved, so nobody
     /// can be chain-stunned for long.
@@ -212,11 +243,22 @@ impl CityGame {
             return false;
         }
         let a = &self.actors[index];
-        if a.jailed || a.stun > 0. || a.in_car {
+        if a.jailed || a.stun > 0. {
             return false;
         }
+        // With hot loot on, a throw while carrying passes the bag.
+        if !a.in_car && act == ItemAct::Throw && self.toss_bag(seat, yaw) {
+            return true;
+        }
+        let a = &self.actors[index];
         let Some(kind) = a.item else { return false };
-        if kind == ItemKind::Nightstick { return false; }
+        if kind.is_passive() {
+            return false;
+        }
+        // Only TurboSiren and RadarFlare can be triggered from inside a vehicle.
+        if a.in_car && !matches!(kind, ItemKind::TurboSiren | ItemKind::RadarFlare) {
+            return false;
+        }
         let yaw = if yaw.is_finite() { yaw } else { a.yaw };
         let at = a.at;
         let spot = match act {
@@ -226,10 +268,10 @@ impl CityGame {
                 for step in 1..=12 {
                     let d = THROW_DISTANCE * step as f32 / 12.;
                     let p = (at.0 + yaw.sin() * d, at.1 + yaw.cos() * d);
-                    if !walkable(p) && !drivable(p) {
+                    if !self.map.walkable(p) && !self.map.drivable(p) {
                         break;
                     }
-                    if !walkable(p) || city_buildings::sight_blocked(at, p) {
+                    if !self.map.walkable(p) || self.map.sight_blocked(at, p) {
                         break;
                     }
                     spot = p;
@@ -239,6 +281,8 @@ impl CityGame {
         };
         self.items.seq = self.items.seq.wrapping_add(1);
         let id = self.items.seq;
+        let mut impact_kind: &'static str = "item";
+        let mut impact_at = spot;
         match kind {
             ItemKind::Caltrops => {
                 self.items
@@ -265,7 +309,97 @@ impl CityGame {
                 at: spot,
                 left: DECOY_SECONDS,
             }),
-            ItemKind::Nightstick => unreachable!(),
+            ItemKind::Flashbang => {
+                // DbD-style Flashbang: blinds & stuns nearby officers and forces them to drop cuffed/escorted robbers!
+                let mut blinded_officers = Vec::new();
+                for (oi, officer) in self.actors.iter().enumerate() {
+                    if officer.side == Side::Police
+                        && !officer.jailed
+                        && distance(officer.at, spot) <= FLASHBANG_RADIUS
+                        && !self.map.sight_blocked(spot, officer.at)
+                    {
+                        blinded_officers.push((oi, officer.seat));
+                    }
+                }
+                for &(oi, officer_seat) in &blinded_officers {
+                    self.actors[oi].blind = self.actors[oi].blind.max(FLASHBANG_BLIND_SECONDS);
+                    self.actors[oi].notice = Some(("FLASHBANGED!", NOTICE_SECONDS));
+                    self.stun_for(oi, FLASHBANG_STUN_SECONDS);
+                    while let Some(ai) = self.arrests.iter().position(|x| x.officer == officer_seat)
+                    {
+                        self.release(ai, FLASHBANG_STUN_SECONDS, Release::OfficerDown);
+                        self.stamp("broke_free", Side::Crew);
+                    }
+                }
+                impact_kind = "flashbang";
+            }
+            ItemKind::Adrenaline => {
+                let a = &mut self.actors[index];
+                a.adrenaline = ADRENALINE_SECONDS;
+                a.roll_cooldown = 0.;
+                a.notice = Some(("ADRENALINE SURGE!", NOTICE_SECONDS));
+                impact_kind = "adrenaline";
+                impact_at = at;
+            }
+            ItemKind::Taser => {
+                // Non-lethal ranged stop: jolts the first visible fleeing robber in the forward cone.
+                let hit = self
+                    .actors
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| {
+                        r.side == Side::Crew
+                            && !r.jailed
+                            && !r.in_car
+                            && r.immune <= 0.
+                            && r.roll <= 0.
+                            && distance(at, r.at) <= TASER_RANGE
+                            && wrap((r.at.0 - at.0).atan2(r.at.1 - at.1) - yaw).abs()
+                                <= TASER_HALF_ANGLE
+                            && self.visible(at, r.at, TASER_RANGE)
+                    })
+                    .min_by(|(_, a1), (_, b1)| {
+                        distance(at, a1.at).total_cmp(&distance(at, b1.at))
+                    })
+                    .map(|(ri, r)| (ri, r.at, r.seat));
+                if let Some((ri, hit_at, victim)) = hit {
+                    self.knock_down(ri, at, TASER_STUN_SECONDS, 1.4);
+                    self.actors[ri].notice = Some(("TASED!", NOTICE_SECONDS));
+                    self.actors[index].notice = Some(("TASER HIT!", NOTICE_SECONDS));
+                    self.impact_on("taser", hit_at, Some(victim), 9.);
+                    impact_kind = "taser";
+                    impact_at = hit_at;
+                } else {
+                    self.actors[index].notice = Some(("TASER MISSED", NOTICE_SECONDS));
+                    impact_kind = "spark";
+                    impact_at = (at.0 + yaw.sin() * 4., at.1 + yaw.cos() * 4.);
+                }
+            }
+            ItemKind::RadarFlare => {
+                let until = self.time + FLARE_SECONDS;
+                let crew_spots: Vec<(f32, f32)> = self
+                    .actors
+                    .iter()
+                    .filter(|r| r.side == Side::Crew && !r.jailed)
+                    .map(|r| r.at)
+                    .collect();
+                for pos in crew_spots {
+                    self.flashes.push(night::Flash { at: pos, until });
+                }
+                self.actors[index].notice = Some(("RADAR FLARE · CREW PINGED", NOTICE_SECONDS));
+                impact_kind = "radar_flare";
+                impact_at = at;
+            }
+            ItemKind::TurboSiren => {
+                let a = &mut self.actors[index];
+                a.turbo = TURBO_SECONDS;
+                a.tire = 0.;
+                a.repair = 0.;
+                a.notice = Some(("TURBO SIREN OVERDRIVE!", NOTICE_SECONDS));
+                impact_kind = "turbo";
+                impact_at = at;
+            }
+            ItemKind::Nightstick | ItemKind::MasterKey => unreachable!(),
         }
         self.actors[index].item = None;
         // Bots wait a while before taking another, so the street is not
@@ -275,7 +409,9 @@ impl CityGame {
         } else {
             0.6
         };
-        self.impact("item", spot);
+        if impact_kind != "taser" {
+            self.impact(impact_kind, impact_at);
+        }
         true
     }
     /// The crew's dodge roll: a short burst with a moment no grab or
@@ -308,7 +444,8 @@ impl CityGame {
         self.impact("dodge", at);
         true
     }
-    /// The officer's takedown: a lunge that knocks a robber down on contact.
+    /// The officer's takedown: a DbD-style lunge that knocks a robber down on contact.
+    /// Holding Clarity on a marked suspect grants an optional focus bonus, never a hard lock.
     pub fn takedown(&mut self, seat: u8, yaw: f32) -> bool {
         let Some(index) = self.index_of(seat) else {
             return false;
@@ -316,17 +453,12 @@ impl CityGame {
         if self.role(seat).is_some() {
             return false;
         }
-        let automated = self.actors[index].automated;
-        let target = if automated { None } else {
-            if self.slow_owner != Some(seat) || self.slow_left <= 0. {
-                self.actors[index].notice = Some(("Call out a suspect, then hold Clarity to dive.", NOTICE_SECONDS));
-                return false;
-            }
-            let Some(callout) = self.callout.filter(|c| c.officer == seat && self.callout_visible(*c)) else {
-                self.actors[index].notice = Some(("Lost sight of the suspect.", NOTICE_SECONDS));
-                return false;
-            };
-            Some(callout.suspect)
+        let target = if self.slow_owner == Some(seat) && self.slow_left > 0. {
+            self.callout
+                .filter(|c| c.officer == seat && self.callout_visible(*c))
+                .map(|c| c.suspect)
+        } else {
+            None
         };
         let a = &mut self.actors[index];
         if a.side != Side::Police || a.jailed || a.stun > 0. || a.in_car || a.lunge_cooldown > 0. {
@@ -341,7 +473,7 @@ impl CityGame {
         a.lunge_baton = a.item == Some(ItemKind::Nightstick);
         a.lunge_cooldown = TAKEDOWN_COOLDOWN;
         a.yaw = yaw;
-        a.notice = Some(("DIVE!", NOTICE_SECONDS));
+        a.notice = Some(("LUNGE!", NOTICE_SECONDS));
         let at = a.at;
         self.impact("lunge", at);
         true
@@ -351,11 +483,12 @@ impl CityGame {
     pub fn qa_carry(&mut self, seat: u8) {
         self.job_wait = 0.;
         self.job = Job::Carry;
+        let bank = self.bank_spot();
         let at = self
             .actors
             .iter()
             .find(|a| a.seat == seat)
-            .map_or(BANK, |a| a.at);
+            .map_or(bank, |a| a.at);
         self.bags = vec![bags::Bag {
             at,
             carrier: Some(seat),
@@ -377,11 +510,16 @@ impl CityGame {
     /// Starts a seat's takedown, for scripted reviews.
     #[cfg(any(test, feature = "qa"))]
     pub fn qa_takedown(&mut self, seat: u8, yaw: f32) -> bool {
-        if let Some(index) = self.index_of(seat) {
-            self.actors[index].lunge_cooldown = 0.;
-            self.actors[index].in_car = false;
-        }
-        self.takedown(seat, yaw)
+        let Some(index) = self.index_of(seat) else {
+            return false;
+        };
+        self.actors[index].lunge_cooldown = 0.;
+        self.actors[index].in_car = false;
+        // A staged lunge needs no marked suspect, as a bot's does not.
+        let automated = std::mem::replace(&mut self.actors[index].automated, true);
+        let lunged = self.takedown(seat, yaw);
+        self.actors[index].automated = automated;
+        lunged
     }
     /// Sandbox: puts an item in this seat's hand.
     pub fn sandbox_give(&mut self, seat: u8, item: ItemKind) -> bool {
@@ -405,7 +543,7 @@ impl CityGame {
         true
     }
     /// Moves a rolling robber or lunging officer; returns true when it did.
-    pub(super) fn forced_move(a: &mut Actor, dt: f32) -> bool {
+    pub(super) fn forced_move(map: &crate::city_map::CityMap, a: &mut Actor, dt: f32) -> bool {
         let (left, yaw, speed) = if a.roll > 0. {
             (&mut a.roll, a.roll_yaw, a.roll_speed)
         } else if a.lunge > 0. {
@@ -421,7 +559,7 @@ impl CityGame {
             old.0 + yaw.sin() * speed * step,
             old.1 + yaw.cos() * speed * step,
         );
-        if walkable(next) && !city_buildings::body_blocked(old, next) {
+        if map.walkable(next) && !map.body_blocked(old, next) {
             a.at = next;
         }
         a.velocity = ((a.at.0 - old.0) / dt, (a.at.1 - old.1) / dt);
@@ -452,25 +590,63 @@ impl CityGame {
             });
         }
     }
-    /// Crew bots use what they carry, each item on one plain condition, and
+    /// Bots use what they carry, each item on one plain condition, and
     /// only on what they can see.
     fn bot_items(&mut self) {
         let mut uses = Vec::new();
         for a in self
             .actors
             .iter()
-            .filter(|a| a.automated && a.side == Side::Crew && !a.jailed)
+            .filter(|a| a.automated && !a.jailed && a.stun <= 0.)
         {
             let Some(kind) = a.item else { continue };
+            if a.side == Side::Police {
+                let crew_seen = || {
+                    self.actors
+                        .iter()
+                        .filter(|r| r.side == Side::Crew && !r.jailed && self.sees_actor(a, r))
+                };
+                match kind {
+                    ItemKind::Taser if !a.in_car => {
+                        if let Some(r) = crew_seen()
+                            .filter(|r| distance(a.at, r.at) < TASER_RANGE - 0.8 && r.stun <= 0.)
+                            .min_by(|x, y| distance(a.at, x.at).total_cmp(&distance(a.at, y.at)))
+                        {
+                            uses.push((
+                                a.seat,
+                                ItemAct::Throw,
+                                (r.at.0 - a.at.0).atan2(r.at.1 - a.at.1),
+                            ));
+                        }
+                    }
+                    ItemKind::RadarFlare => {
+                        if crew_seen().next().is_none() && (self.alarm || self.time > 25.) {
+                            uses.push((a.seat, ItemAct::Place, a.yaw));
+                        }
+                    }
+                    ItemKind::TurboSiren => {
+                        if a.tire > 0. || (a.in_car && (self.alarm || crew_seen().next().is_some()))
+                        {
+                            uses.push((a.seat, ItemAct::Place, a.yaw));
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             let police = || {
                 self.actors
                     .iter()
                     .filter(|p| p.side == Side::Police && self.visible(a.at, p.at, 25.))
             };
             match kind {
-                ItemKind::Nightstick => {},
+                ItemKind::Nightstick
+                | ItemKind::MasterKey
+                | ItemKind::Taser
+                | ItemKind::RadarFlare
+                | ItemKind::TurboSiren => {}
                 ItemKind::Caltrops => {
-                    if on_road(a.at) && police().any(|p| p.in_car && distance(p.at, a.at) < 20.) {
+                    if self.map.on_road(a.at) && police().any(|p| p.in_car && distance(p.at, a.at) < 20.) {
                         uses.push((a.seat, ItemAct::Place, a.yaw));
                     }
                 }
@@ -498,6 +674,20 @@ impl CityGame {
                         .find(|c| self.carrying(c.seat))
                         .is_some_and(|c| distance(c.at, a.at) < 10.);
                     if near_bag && police().next().is_some() {
+                        uses.push((a.seat, ItemAct::Place, a.yaw));
+                    }
+                }
+                ItemKind::Flashbang => {
+                    if let Some(p) = police().find(|p| distance(p.at, a.at) < 6.5) {
+                        uses.push((
+                            a.seat,
+                            ItemAct::Throw,
+                            (p.at.0 - a.at.0).atan2(p.at.1 - a.at.1),
+                        ));
+                    }
+                }
+                ItemKind::Adrenaline => {
+                    if police().any(|p| distance(p.at, a.at) < 12.) {
                         uses.push((a.seat, ItemAct::Place, a.yaw));
                     }
                 }
@@ -544,6 +734,9 @@ impl CityGame {
             a.roll_cooldown = (a.roll_cooldown - dt).max(0.);
             a.lunge_cooldown = (a.lunge_cooldown - dt).max(0.);
             a.dive_view = (a.dive_view - dt).max(0.);
+            a.adrenaline = (a.adrenaline - dt).max(0.);
+            a.turbo = (a.turbo - dt).max(0.);
+            a.blind = (a.blind - dt).max(0.);
             if a.tire > 0. {
                 a.tire = (a.tire - dt).max(0.);
             }
@@ -582,7 +775,7 @@ impl CityGame {
                 continue;
             }
             let at = a.at;
-            if let Some(pos) = self.items.decoys.iter().position(|d| reach(at, d.at, 2.3)) {
+            if let Some(pos) = self.items.decoys.iter().position(|d| self.map.reach(at, d.at, 2.3)) {
                 self.items.decoys.remove(pos);
                 self.actors[index].fake_bag = FAKE_CARRY_SECONDS;
                 self.impact("pickup", at);
@@ -679,6 +872,8 @@ impl CityGame {
             let at = o.at;
             let target_seat = o.lunge_target;
             let baton = o.lunge_baton;
+            let focused_bonus = if target_seat.is_some() { 0.35 } else { 0. };
+            let reach = if baton { 1.9 } else { 1.6 } + focused_bonus;
             let target = self
                 .actors
                 .iter()
@@ -687,25 +882,28 @@ impl CityGame {
                     r.side == Side::Crew
                         && target_seat.is_none_or(|seat| r.seat == seat)
                         && !r.jailed
+                        && !r.in_car
                         && r.immune <= 0.
                         && r.roll <= 0.
                         && r.height <= 0.
                         && self.role(r.seat).is_none()
-                        && distance(r.at, at) < if baton { 1.9 } else { 1.6 }
-                        && !city_buildings::sight_blocked(r.at, at)
+                        && distance(r.at, at) < reach
+                        && !self.map.sight_blocked(r.at, at)
                 })
                 .map(|(i, _)| i)
                 .next();
             if let Some(ri) = target {
                 self.actors[oi].lunge_hit = true;
                 self.actors[oi].lunge = 0.;
-                self.actors[oi].notice = Some(("HIT! Click again to pin them.", NOTICE_SECONDS));
+                self.actors[oi].notice = Some(("HIT! Pin them down.", NOTICE_SECONDS));
                 let graze = !baton && distance(self.actors[ri].at, at) >= 1.2;
                 self.knock_down(ri, at, if baton { NIGHTSTICK_STUN } else if graze { 1.25 } else { TAKEDOWN_STUN }, 3.);
                 if baton { self.actors[oi].item = None; }
                 let hit = self.actors[ri].at;
                 let victim = self.actors[ri].seat;
                 self.actors[ri].notice = Some(("TACKLED!", NOTICE_SECONDS));
+                let officer = self.actors[oi].seat;
+                self.deeds(officer).tackles += 1;
                 self.impact_on(
                     "takedown",
                     hit,
@@ -720,12 +918,16 @@ impl CityGame {
     }
     /// Parking a flat car in the bay; by hand it is the wheel-nut check.
     pub(super) fn repair_flats(&mut self, dt: f32) {
+        let bay = self.bay_spot();
         for a in &mut self.actors {
             if a.tire <= 0. {
                 a.repair = 0.;
                 continue;
             }
-            let in_bay = a.in_car && a.drive_speed < 2. && distance(a.at, BAY) < BAY_RANGE;
+            let in_bay = a.in_car
+                && a.side == Side::Police
+                && a.drive_speed < 2.
+                && distance(a.at, bay) < BAY_RANGE;
             if in_bay {
                 a.repair += dt;
                 if a.repair >= BAY_SECONDS {
@@ -755,7 +957,7 @@ impl CityGame {
                     .actors
                     .iter()
                     .any(|o| o.seat == h.owner && o.side == a.side);
-                ours || distance(a.at, h.at) < 8. && !city_buildings::sight_blocked(a.at, h.at)
+                ours || distance(a.at, h.at) < 8. && !self.map.sight_blocked(a.at, h.at)
             })
             .map(|h| (h.at, if a.in_car { CALTROPS_HALF + 1.6 } else { 1.2 }))
             .collect()
@@ -783,7 +985,7 @@ impl CityGame {
                     .actors
                     .iter()
                     .any(|o| o.seat == h.owner && o.side == me.side);
-                mine || distance(me.at, h.at) < 8. && !city_buildings::sight_blocked(me.at, h.at)
+                mine || distance(me.at, h.at) < 8. && !self.map.sight_blocked(me.at, h.at)
             })
             .map(|h| HazardView {
                 id: h.id,
@@ -806,7 +1008,7 @@ impl CityGame {
             .items
             .decoys
             .iter()
-            .filter(|d| crew || self.visible(me.at, d.at, 25.))
+            .filter(|d| crew || self.sees(me, d.at))
             .map(|d| BagView {
                 x: d.at.0,
                 z: d.at.1,
@@ -814,7 +1016,7 @@ impl CityGame {
             })
             .collect();
         for loot in self.loose_bags() {
-            if crew || self.visible(me.at, loot, 25.) {
+            if crew || self.sees(me, loot) {
                 bags.push(BagView {
                     x: loot.0,
                     z: loot.1,

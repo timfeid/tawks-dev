@@ -14,7 +14,7 @@ use crate::fpmove::{self, Block, Body, EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_RADIUS}
 
 pub const KEY: &str = "ghosts";
 pub const HALL_HALF: f32 = 13.0;
-pub const ROUND_SECONDS: f32 = 60.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 
 /// The vacuum: how far it reaches, how wide its cone is either side of where
 /// you look, and how much it keeps at the edge of the cone and the end of its
@@ -224,6 +224,7 @@ pub struct GhostBusting {
     pub players: Vec<Player>,
     pub ghosts: Vec<Ghost>,
     pub time: f32,
+    limit: f32,
     blocks: Vec<Block>,
     half: f32,
     rng: StdRng,
@@ -271,6 +272,7 @@ impl GhostBusting {
             players,
             ghosts: Vec::new(),
             time: 0.0,
+            limit: ROUND_SECONDS,
             blocks,
             half,
             rng: StdRng::seed_from_u64(seed),
@@ -657,7 +659,7 @@ impl GhostBusting {
         });
         self.gold_in -= dt;
         let golds = self.ghosts.iter().filter(|g| g.kind == Kind::Gold).count();
-        if self.gold_in <= 0.0 && golds < self.gold_most && self.time < ROUND_SECONDS - 4.0 {
+        if self.gold_in <= 0.0 && golds < self.gold_most && self.time < self.limit - 4.0 {
             self.gold_in = self.rng.random_range(9.0..15.0);
             ready.push(Kind::Gold);
         }
@@ -668,7 +670,7 @@ impl GhostBusting {
     }
 
     fn settle(&mut self) {
-        if self.placements.is_some() || self.time < ROUND_SECONDS {
+        if self.placements.is_some() || self.time < self.limit {
             return;
         }
         let mut rows: Vec<(u32, u32, u8)> = self.players.iter().map(|p| (p.points, p.ghosts, p.seat)).collect();
@@ -737,10 +739,20 @@ impl Bout for GhostBusting {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, ROUND_SECONDS);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placements.is_some() {
+        if self.placements.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
         self.step_players(inputs, dt);
         self.step_ghosts(dt, events);
@@ -813,7 +825,7 @@ impl Bout for GhostBusting {
         json!({
             "game": KEY,
             "time": round(self.time),
-            "limit": ROUND_SECONDS,
+            "limit": self.limit,
             "players": self.players.iter().map(|p| json!({
                 "seat": p.seat,
                 "x": round(p.body.x),

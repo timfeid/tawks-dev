@@ -1,0 +1,350 @@
+// MusicPickerModal.forma — Exact 1:1 `song-picker.svelte` for both Audio-Only Lobby Music
+// (`music_search` mode="music" -> `music_queue`) and Music Video TV (`mode="music_video"` -> `tv_music_queue`).
+
+use crate::lobby_rtc::{LobbyStateSnapshot, MusicTrackItem};
+
+props {
+    bind rtc: LobbyStateSnapshot,
+}
+
+state {
+    query: String = String::new(),
+    searched: bool = false,
+    added_ids: Vec<String> = Vec::new(),
+}
+
+fn do_search() {
+    let q = query.trim().to_string();
+    if q.is_empty() {
+        searched = false;
+        crate::lobby_rtc::search_music("", rtc.music_picker_to_tv);
+        rtc = crate::lobby_rtc::snapshot();
+        return;
+    }
+    searched = true;
+    crate::lobby_rtc::search_music(&q, rtc.music_picker_to_tv);
+    rtc = crate::lobby_rtc::snapshot();
+}
+
+effect {
+    let q = query.clone();
+    let tv_mode = rtc.music_picker_to_tv;
+    let trimmed = q.trim().to_string();
+    if trimmed.is_empty() {
+        searched = false;
+        crate::lobby_rtc::debounced_search_music("", tv_mode);
+    } else {
+        searched = true;
+        crate::lobby_rtc::debounced_search_music(&trimmed, tv_mode);
+    }
+}
+
+derived {
+    to_tv: bool = rtc.music_picker_to_tv,
+    nothing_playing: bool = !rtc.music_picker_to_tv && !rtc.music_on,
+    can_play_next: bool = if rtc.music_picker_to_tv { rtc.tv_has_remote } else { !nothing_playing },
+    next_cost: u32 = if rtc.music_picker_to_tv { 0 } else { rtc.music_play_next_cost },
+    first_group_label: String = if rtc.music_search_videos_first { "VIDEOS".into() } else { "SONGS".into() },
+    second_group_label: String = if rtc.music_search_videos_first { "SONGS".into() } else { "VIDEOS".into() },
+    first_group: Vec<MusicTrackItem> = if rtc.music_search_videos_first {
+        rtc.music_search_videos.clone()
+    } else {
+        rtc.music_search_songs.clone()
+    },
+    second_group: Vec<MusicTrackItem> = if rtc.music_search_videos_first {
+        rtc.music_search_songs.clone()
+    } else {
+        rtc.music_search_videos.clone()
+    },
+}
+
+view {
+    Overlay(on_dismiss: || {
+        crate::lobby_rtc::close_music_picker();
+        rtc = crate::lobby_rtc::snapshot();
+    }) .scrim {
+        Col .modal {
+            Col .hdr {
+                Row .hdr_top {
+                    Row .hdr_title_row {
+                        Icon(if to_tv { "clapperboard" } else { "music" }) .hdr_ico
+                        Text(if to_tv {
+                            "Add a music video"
+                        } else if nothing_playing {
+                            "Play audio-only music"
+                        } else {
+                            "Add to the lobby queue"
+                        }) .hdr_title
+                    }
+                    Row(on_press: || {
+                        crate::lobby_rtc::close_music_picker();
+                        rtc = crate::lobby_rtc::snapshot();
+                    }) .close_btn {
+                        Icon("x") .close_ico
+                    }
+                }
+                Text(if to_tv {
+                    "Songs play on the TV as their music videos, in order. Videos such as live sessions play as they are."
+                } else if nothing_playing {
+                    "Stream music for everyone in the lobby, without a video."
+                } else {
+                    "Search for a song or artist to queue in the lobby."
+                }) .hdr_sub
+                Row .search_row {
+                    Icon("search") .search_lead_ico
+                    Input(
+                        bind value: query,
+                        placeholder: if to_tv { "Search songs, artists, or music videos..." } else { "Search songs or artists..." },
+                        on_submit: do_search,
+                    ) .search_input
+                }
+            }
+
+            Scroll .results_scroll {
+                Col .results_list {
+                    if rtc.music_search_loading {
+                        Row .empty_box {
+                            Text("Searching...") .empty_txt
+                        }
+                    } else {
+                        if !rtc.music_search_error.is_empty() {
+                            Row .err_box {
+                                Text(rtc.music_search_error.clone()) .err_txt
+                            }
+                        } else {
+                            if first_group.is_empty() && second_group.is_empty() {
+                                Row .empty_box {
+                                    Text(if searched {
+                                        "No matching songs or videos found."
+                                    } else {
+                                        "Find something to play."
+                                    }) .empty_txt
+                                }
+                            } else {
+                        if !first_group.is_empty() {
+                            Text(first_group_label.clone()) .grp_hdr
+                            for tr in first_group.clone() {
+                                Row .track_row {
+                                    Row .art_box {
+                                        if !tr.album_art.is_empty() {
+                                            Image(tr.album_art.clone()) .art_img
+                                        } else {
+                                            Icon("music") .art_ico
+                                        }
+                                    }
+                                    Col .track_meta {
+                                        Text(tr.title.clone()) .track_title
+                                        Text(if tr.duration_secs > 0 {
+                                            format!("{} · {}", tr.artist, tr.format_duration())
+                                        } else {
+                                            tr.artist.clone()
+                                        }) .track_sub
+                                    }
+                                    Row .track_acts {
+                                        if can_play_next {
+                                            Row(on_press: || {
+                                                let item = tr.clone();
+                                                let tv_mode = to_tv;
+                                                crate::lobby_rtc::queue_music_track(&item, true, tv_mode);
+                                                let mut next_ids = added_ids.get_untracked();
+                                                next_ids.push(item.video_id.clone());
+                                                added_ids = next_ids;
+                                                crate::tawks_runtime::toast_success(&format!("Playing next: {}", item.title));
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .act_btn_sec {
+                                                Icon("list-start") .act_ico
+                                                Text(if next_cost > 0 {
+                                                    format!("Next · {}", next_cost)
+                                                } else {
+                                                    "Next".into()
+                                                }) .act_txt
+                                            }
+                                        }
+                                        Row(on_press: || {
+                                            let item = tr.clone();
+                                            let mut next_ids = added_ids.get_untracked();
+                                            if next_ids.contains(&item.video_id) {
+                                                return;
+                                            }
+                                            let tv_mode = to_tv;
+                                            let was_idle = nothing_playing;
+                                            crate::lobby_rtc::queue_music_track(&item, false, tv_mode);
+                                            next_ids.push(item.video_id.clone());
+                                            added_ids = next_ids;
+                                            crate::tawks_runtime::toast_success(&format!("Queued: {}", item.title));
+                                            if was_idle {
+                                                crate::lobby_rtc::close_music_picker();
+                                            }
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .act_btn_prim [done: added_ids.contains(&tr.video_id)] {
+                                            Icon(if added_ids.contains(&tr.video_id) { "check" } else { "list-plus" }) .act_ico_prim [done: added_ids.contains(&tr.video_id)]
+                                            Text(if added_ids.contains(&tr.video_id) {
+                                                "Added"
+                                            } else if nothing_playing {
+                                                "Play"
+                                            } else {
+                                                "Queue"
+                                            }) .act_txt_prim [done: added_ids.contains(&tr.video_id)]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !second_group.is_empty() {
+                            Text(second_group_label.clone()) .grp_hdr
+                            for tr in second_group.clone() {
+                                Row .track_row {
+                                    Row .art_box {
+                                        if !tr.album_art.is_empty() {
+                                            Image(tr.album_art.clone()) .art_img
+                                        } else {
+                                            Icon("clapperboard") .art_ico
+                                        }
+                                    }
+                                    Col .track_meta {
+                                        Text(tr.title.clone()) .track_title
+                                        Text(if tr.duration_secs > 0 {
+                                            format!("{} · {}", tr.artist, tr.format_duration())
+                                        } else {
+                                            tr.artist.clone()
+                                        }) .track_sub
+                                    }
+                                    Row .track_acts {
+                                        if can_play_next {
+                                            Row(on_press: || {
+                                                let item = tr.clone();
+                                                let tv_mode = to_tv;
+                                                crate::lobby_rtc::queue_music_track(&item, true, tv_mode);
+                                                let mut next_ids = added_ids.get_untracked();
+                                                next_ids.push(item.video_id.clone());
+                                                added_ids = next_ids;
+                                                crate::tawks_runtime::toast_success(&format!("Playing next: {}", item.title));
+                                                rtc = crate::lobby_rtc::snapshot();
+                                            }) .act_btn_sec {
+                                                Icon("list-start") .act_ico
+                                                Text(if next_cost > 0 {
+                                                    format!("Next · {}", next_cost)
+                                                } else {
+                                                    "Next".into()
+                                                }) .act_txt
+                                            }
+                                        }
+                                        Row(on_press: || {
+                                            let item = tr.clone();
+                                            let mut next_ids = added_ids.get_untracked();
+                                            if next_ids.contains(&item.video_id) {
+                                                return;
+                                            }
+                                            let tv_mode = to_tv;
+                                            let was_idle = nothing_playing;
+                                            crate::lobby_rtc::queue_music_track(&item, false, tv_mode);
+                                            next_ids.push(item.video_id.clone());
+                                            added_ids = next_ids;
+                                            crate::tawks_runtime::toast_success(&format!("Queued: {}", item.title));
+                                            if was_idle {
+                                                crate::lobby_rtc::close_music_picker();
+                                            }
+                                            rtc = crate::lobby_rtc::snapshot();
+                                        }) .act_btn_prim [done: added_ids.contains(&tr.video_id)] {
+                                            Icon(if added_ids.contains(&tr.video_id) { "check" } else { "list-plus" }) .act_ico_prim [done: added_ids.contains(&tr.video_id)]
+                                            Text(if added_ids.contains(&tr.video_id) {
+                                                "Added"
+                                            } else if nothing_playing {
+                                                "Play"
+                                            } else {
+                                                "Queue"
+                                            }) .act_txt_prim [done: added_ids.contains(&tr.video_id)]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .scrim {
+        w: fill; h: fill; bg: #000000b3; align: center; justify: center
+    }
+    .modal {
+        w: 580; max_h: 580; radius: 14; bg: #111114; border: 1 #ffffff1a; overflow: clip
+    }
+    .hdr {
+        w: fill; pad: (18, 20, 14, 20); gap: 8
+    }
+    .hdr_top {
+        w: fill; align: center; justify: between
+    }
+    .hdr_title_row {
+        gap: 8; align: center
+    }
+    .hdr_ico { w: 18; h: 18; color: #34d399 }
+    .hdr_title { size: 16; weight: 600; color: #fafafa }
+    .hdr_sub { size: 12; color: #a1a1aa; line_height: 16 }
+    .close_btn {
+        w: 28; h: 28; radius: 6; align: center; justify: center
+        :hover { bg: #ffffff14 }
+    }
+    .close_ico { w: 15; h: 15; color: #a1a1aa }
+    .search_row {
+        w: fill; h: 38; pad: (0, 12); gap: 8; align: center
+        radius: 8; bg: #1c1c21; border: 1 #ffffff1a
+    }
+    .search_lead_ico { w: 15; h: 15; color: #71717a }
+    .search_input {
+        w: fill; h: 36; pad: (0, 2); bg: transparent
+        size: 13; color: #fafafa
+    }
+
+    .results_scroll { w: fill; h: 380 }
+    .results_list { w: fill; pad: (10, 16, 16, 16); gap: 4 }
+    .grp_hdr {
+        size: 10.5; weight: 600; font: mono; tracking: 1.0; color: #71717a; pad: (8, 4, 4, 4)
+    }
+    .empty_box { w: fill; h: 140; align: center; justify: center }
+    .empty_txt { size: 13; color: #71717a }
+    .err_box {
+        w: fill; pad: (10, 12); radius: 8; bg: #ef44441a; border: 1 #ef444444
+    }
+    .err_txt { size: 12.5; color: #fca5a5 }
+
+    .track_row {
+        w: fill; pad: (7, 8); gap: 10; radius: 8; align: center; justify: between
+        :hover { bg: #ffffff0a }
+    }
+    .art_box {
+        w: 40; h: 40; radius: 6; bg: #27272a; align: center; justify: center; overflow: clip
+    }
+    .art_img { w: 40; h: 40; radius: 6; overflow: clip }
+    .art_ico { w: 16; h: 16; color: #71717a }
+    .track_meta { w: fill; gap: 2; overflow: clip }
+    .track_title { size: 13; weight: 500; color: #fafafa; max_lines: 1; overflow: clip }
+    .track_sub { size: 11.5; color: #a1a1aa; max_lines: 1; overflow: clip }
+    .track_acts { gap: 6; align: center }
+    .act_btn_sec {
+        h: 28; pad: (0, 9); gap: 4; radius: 6; bg: #ffffff10; border: 1 #ffffff1a; align: center; justify: center
+        :hover { bg: #ffffff1e }
+    }
+    .act_ico { w: 12; h: 12; color: #e4e4e7 }
+    .act_txt { size: 11.5; weight: 500; color: #e4e4e7 }
+    .act_btn_prim {
+        h: 28; pad: (0, 10); gap: 4; radius: 6; bg: @tawks.primary; align: center; justify: center
+        :hover { opacity: 0.9 }
+        [done] { bg: #22c55e24; border: 1 #22c55e55 }
+    }
+    .act_ico_prim {
+        w: 12; h: 12; color: @tawks.primary_fg
+        [done] { color: #4ade80 }
+    }
+    .act_txt_prim {
+        size: 11.5; weight: 600; color: @tawks.primary_fg
+        [done] { color: #4ade80 }
+    }
+}

@@ -24,7 +24,7 @@ pub const LEAD_IN: f32 = 0.8;
 pub const BREAK: f32 = 1.2;
 /// A last-resort cap so a table of perfect players still ends; they share
 /// first place.
-pub const MAX_ROUNDS: u32 = 7;
+pub const MAX_ROUNDS: u32 = 12;
 const WALK: f32 = 11.0;
 
 /// The time allowed to walk a sequence back. Generous on purpose: this bout

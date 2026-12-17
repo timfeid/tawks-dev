@@ -734,6 +734,11 @@ export class InputTypeBuilder {
     return { Checkbox: { label } };
   }
 
+  /** A labelled day picker. `min` and `max` are `YYYY-MM-DD`, or `today`, `today+7` or `today-30`. */
+  static date(label: string, min: string | null = null, max: string | null = null, placeholder: string | null = null): InputType {
+    return { Date: { label, placeholder, min, max } };
+  }
+
   static number(min: number | null = null, max: number | null = null): InputType {
     return { Number: { min, max } };
   }

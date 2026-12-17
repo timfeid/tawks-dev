@@ -379,6 +379,16 @@ There are two ways to set it:
 1. **Channel settings.** The hub owner, or anyone allowed to manage channels in that hub, opens the channel's settings and picks your workflow from the list. It appears there once your bot has registered it.
 2. **The API.** Call `channel_update` with `{ "channel_id": ..., "workflow_id": "wf-hello-hellobot" }`. The caller needs the same channel management rights.
 
+### A channel's accent
+
+A channel can wear an accent colour: its page's tabs, section labels, links and buttons, and its marker in the sidebar, take that colour in place of the app's. A bot gives one to a channel whose page it draws:
+
+```rust
+bot.set_channel_accent("ducks", Some("#f47a38")).await?;
+```
+
+That calls `channel_accent_default_set` with `{ "channel_id": ..., "color": "#rrggbb" }`; no `color` takes it back. It only works on a channel showing one of your own workflows. The hub's team can choose a different colour in the channel's settings, and their choice wins. Send the colour as it is: the app lightens or darkens it where it is drawn so text stays readable on the page.
+
 A channel also has a lobby workflow setting, which works the same way for the workflow that starts when someone opens a lobby there. See [Building games](06-games.md).
 
 If your bot is offline when a user opens the channel, the user sees "This workflow is unavailable right now because no connected bot can handle it." Requests that were sent to your bot but never answered are sent again once the bot registers those actions again.
@@ -440,7 +450,7 @@ pub async fn query<TIn: Serialize + Debug, TOut: DeserializeOwned>(&self, path: 
 | `start_workflow_from_instance(StartWorkflowFromInstanceArgs)` | `workflow_start_from_instance` |
 | `workflow_process_action(ProcessWorkflowActionArgs)` | `workflow_process_action` |
 | `workflow_restart(instance_id, input)` | `workflow_restart` |
-| `speak(lobby_id, text)` | `lobby_speak` |
+| `speak(lobby_id, text)` | `lobby_speak` (only Tawks' own bots are heard for now) |
 
 ### Sending a chat message
 
@@ -610,11 +620,9 @@ let view = card.view();
 - `lines` are short text rows shown under the headline.
 - `play` must be an in-app path starting with `/niche/`.
 
-## XP and tokens
+## XP and tickets
 
-XP levels you up. Tokens are for playing with. Tickets get you the good stuff.
-
-Each user has XP, which sets the rank on their profile and never goes down, and tokens, which they spend on things like skipping a song in a lobby. Only first-party games award XP and tokens for now. Your bot can keep its own points, streaks and leaderboards in responses or in your own storage and show them with the displays in the [Display reference](05-displays.md).
+Each user has XP, which sets the rank on their profile and never goes down. Every new rank pays tickets, which people can also buy and spend in the store and on lobby perks such as skipping a song. Only first-party games award XP for now. Your bot can keep its own points, streaks and leaderboards in responses or in your own storage and show them with the displays in the [Display reference](05-displays.md).
 
 ## The top bar
 

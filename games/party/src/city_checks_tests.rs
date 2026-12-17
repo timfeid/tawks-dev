@@ -191,10 +191,11 @@ fn the_van_takes_steady_trigger_pressure_and_spills_on_too_much() {
     let mut g = game();
     g.job = Job::Carry;
     g.bags = vec![bags::Bag {
-        at: ESCAPE,
+        at: g.van(),
         carrier: Some(1),
     }];
-    put(&mut g, 1, ESCAPE);
+    let van = g.van();
+    put(&mut g, 1, van);
     press_a(&mut g, 1);
     assert_eq!(view(&g, 1).kind, Some(CheckKind::Pressure));
     // Slamming the trigger spills.
@@ -256,7 +257,8 @@ fn the_lockpick_turns_only_at_its_sweet_spot_and_breaks_when_forced() {
 
 #[test]
 fn the_security_desk_is_a_second_post_for_big_crews() {
-    let mut g = game_with(4);
+    assert!(!game_with(4).tuning.second_post, "four robbers hold two posts");
+    let mut g = game_with(5);
     assert!(g.tuning.second_post);
     put(&mut g, 1, POWER);
     press_a(&mut g, 1);

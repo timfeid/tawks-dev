@@ -29,7 +29,7 @@ pub const CRACK_SECONDS: f32 = 2.2;
 pub const CORE_SHRINK: (f32, f32) = (66.0, 78.0);
 pub const CORE_MIN_RADIUS: f32 = 0.7;
 pub const FALL_SECONDS: f32 = 0.6;
-pub const ROUND_SECONDS: f32 = 80.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 
 pub const WINDUP_SECONDS: f32 = 0.22;
 /// From the press, so a shove can be thrown about once a second.

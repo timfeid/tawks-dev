@@ -64,7 +64,7 @@ fn dropdowns<'a>(value: &'a Value, found: &mut Vec<Dropdown<'a>>) {
 
 /// Every input id on the page, and the keys its buttons carry themselves.
 /// Those are what a page really sends; anything else is a press it never made.
-fn page_keys(value: &Value, ids: &mut HashSet<String>, carried: &mut HashSet<String>) {
+pub(crate) fn page_keys(value: &Value, ids: &mut HashSet<String>, carried: &mut HashSet<String>) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| page_keys(item, ids, carried)),
         Value::Object(map) => {
@@ -86,7 +86,7 @@ fn page_keys(value: &Value, ids: &mut HashSet<String>, carried: &mut HashSet<Str
     }
 }
 
-fn fill(template: &str, scope: &HashMap<String, Value>) -> String {
+pub(crate) fn fill(template: &str, scope: &HashMap<String, Value>) -> String {
     let mut out = String::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {
@@ -241,7 +241,10 @@ fn settle(
     ))
 }
 
-fn value_at<'a>(inputs: &'a mut HashMap<String, Value>, path: &[String]) -> Option<&'a mut Value> {
+pub(crate) fn value_at<'a>(
+    inputs: &'a mut HashMap<String, Value>,
+    path: &[String],
+) -> Option<&'a mut Value> {
     let (head, rest) = path.split_first()?;
     let mut at = inputs.get_mut(head)?;
     for part in rest {
@@ -253,7 +256,7 @@ fn value_at<'a>(inputs: &'a mut HashMap<String, Value>, path: &[String]) -> Opti
 /// Where a press holds a value for dropdown `id`. Besides the id itself, a rule
 /// reads an input by its bare name or under any rule's name, so a press that
 /// sends it that way is checked too, unless the page really sends that key.
-fn places(
+pub(crate) fn places(
     id: &str,
     inputs: &HashMap<String, Value>,
     ids: &HashSet<String>,
@@ -345,7 +348,7 @@ pub fn check_submitted(
     Ok(())
 }
 
-fn to_value(display: crate::WorkflowDisplay) -> Value {
+pub(crate) fn to_value(display: crate::WorkflowDisplay) -> Value {
     serde_json::to_value(display).unwrap_or(Value::Null)
 }
 
@@ -362,7 +365,7 @@ fn is_renderer_gate(value: &Value) -> bool {
 fn dialog_stand_in(display: &Value) -> Option<Vec<Value>> {
     let dialog = display.get("type")?.get("Dialog")?;
     let mut content = dialog.get("content")?.clone();
-    add_old_client_stand_ins(&mut content);
+    dropdown_stand_ins(&mut content);
     let mut shown = vec![to_value(ui::subheading(text_of(dialog, "title")))];
     if let Some(description) = dialog.get("description").and_then(Value::as_str) {
         shown.push(to_value(ui::fine(description)));
@@ -477,14 +480,27 @@ fn stand_in(display: &mut Value) -> Option<Vec<Value>> {
     ])
 }
 
-/// Gives every dropdown in a definition what older builds need. Runs on what is
-/// served, not on what is stored, so the author reads back what they wrote.
+/// Gives every dropdown, pop-up and day picker in a definition what older builds
+/// need. Runs on what is served, not on what is stored, so the author reads back
+/// what they wrote.
 pub fn add_old_client_stand_ins(value: &mut Value) {
+    crate::date::add_stand_ins(value);
+    crate::photo::add_stand_ins(value);
+    dropdown_stand_ins(value);
+}
+
+fn dropdown_stand_ins(value: &mut Value) {
     match value {
         Value::Array(items) => {
             let mut out = Vec::with_capacity(items.len());
             for mut item in std::mem::take(items) {
-                let label_is_in = out.last().is_some_and(is_renderer_gate);
+                let label_is_in = out
+                    .last()
+                    .is_some_and(|last| {
+                        is_renderer_gate(last)
+                            && !crate::date::is_gate(last)
+                            && !crate::photo::is_gate(last)
+                    });
                 if is_renderer_gate(&item) || (label_is_in && has_dropdown(&item)) {
                     out.push(item);
                 } else if let Some(replacement) =
@@ -492,13 +508,13 @@ pub fn add_old_client_stand_ins(value: &mut Value) {
                 {
                     out.extend(replacement);
                 } else {
-                    add_old_client_stand_ins(&mut item);
+                    dropdown_stand_ins(&mut item);
                     out.push(item);
                 }
             }
             *items = out;
         }
-        Value::Object(map) => map.values_mut().for_each(add_old_client_stand_ins),
+        Value::Object(map) => map.values_mut().for_each(dropdown_stand_ins),
         _ => {}
     }
 }

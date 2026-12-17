@@ -1612,7 +1612,7 @@ export class ButtonManager {
     const orange = '#ea580c';
     const darkBg = '#09090b';
 
-    // ── Not joined: single Join Lobby button via HUD ──
+    // ── Not joined: single Join Game button via HUD ──
     if (!viewer) {
       this.hudManager?.setConfig({
         bars: [
@@ -1638,7 +1638,7 @@ export class ButtonManager {
           {
             id: 'join',
             type: 'button',
-            label: 'JOIN LOBBY',
+            label: 'JOIN GAME',
             actionId: 'games.cardgame.join',
             color: amber,
             anchor: 'bottom-center',

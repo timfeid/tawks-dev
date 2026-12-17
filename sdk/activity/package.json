@@ -6,7 +6,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./protocol": "./src/protocol.ts",
-    "./pitch": "./src/pitch.ts"
+    "./pitch": "./src/pitch.ts",
+    "./controls": "./src/controls.ts",
+    "./audio": "./src/audio.ts",
+    "./bindings": "./src/bindings.ts"
   },
   "license": "MIT",
   "scripts": {

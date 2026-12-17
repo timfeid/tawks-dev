@@ -62,7 +62,9 @@
             });
           }
           const game = shot as RenderShot;
-          return show({ frame: game.frame, roster: game.roster, meta: null, seat: null });
+          // A first person still is drawn through the first player's eyes, as that player sees it.
+          const eyes = game.frame.camera.eyes ? (game.frame.entities.find((e) => e.kind === 'player' && !e.hidden)?.seat ?? null) : null;
+          return show({ frame: game.frame, roster: game.roster, meta: null, seat: eyes });
         })
         .then((stats) => {
           page.__madeStats = stats;

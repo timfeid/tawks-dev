@@ -67,7 +67,7 @@ export async function onChange(
   }
 
   for (const val of keptValues.values()) {
-    updatesToSend[val] = inputs[val];
+    updatesToSend[val] = updated[val];
   }
 
   return submitServerAction(provider, instanceId, updatesToSend, id);

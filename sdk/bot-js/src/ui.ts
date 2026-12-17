@@ -309,9 +309,27 @@ export const choice = (content: WorkflowDisplay[], run: Act, o: Marked & StateOp
 export const stat = (value: string, label: string, o: Marked & ToneOption = {}) =>
   block({ Stat: { value, label, tone: o.tone ?? '' } }, o.mark);
 
-/** A thin bar filled to `percent`, a template for a number from 0 to 100. */
-export const meter = (percent: string, o: Marked & ToneOption & { label?: string; value?: string } = {}) =>
-  block({ Meter: { label: o.label ?? null, value: o.value ?? null, percent, tone: o.tone ?? '' } }, o.mark);
+/**
+ * A thin bar filled to `percent`, a template for a number from 0 to 100.
+ * `ranked` is for a standing among others, such as a percentile: a thicker
+ * bar with a tick at the halfway mark, and its label, bar and value on one line.
+ */
+export const meter = (
+  percent: string,
+  o: Marked & ToneOption & { label?: string; value?: string; ranked?: boolean } = {},
+) =>
+  block(
+    {
+      Meter: {
+        label: o.label ?? null,
+        value: o.value ?? null,
+        percent,
+        tone: o.tone ?? '',
+        ...(o.ranked ? { ranked: true } : {}),
+      },
+    },
+    o.mark,
+  );
 
 export type ChartOptions = Marked & ChartConfig;
 
@@ -420,9 +438,31 @@ export const hero = (title: string, o: HeadingOptions & { actions?: WorkflowDisp
     o.mark,
   );
 
-/** A part of a page under a rule, with its heading, a lead and `aside` across from the heading. */
-export const section = (title: string, content: WorkflowDisplay[], o: HeadingOptions = {}) =>
-  block({ Section: { eyebrow: o.eyebrow ?? null, title, lead: o.lead ?? null, aside: o.aside ?? [], content } }, o.mark);
+/**
+ * A part of a page under a rule, with its heading, a lead and `aside` across
+ * from the heading. `open` leaves the rule out, for a page whose parts are set
+ * apart by space alone. `info` is an explanation kept behind a small button
+ * beside the title, opened by hover, focus or a tap.
+ */
+export const section = (
+  title: string,
+  content: WorkflowDisplay[],
+  o: HeadingOptions & { open?: boolean; info?: WorkflowDisplay[] } = {},
+) =>
+  block(
+    {
+      Section: {
+        eyebrow: o.eyebrow ?? null,
+        title,
+        lead: o.lead ?? null,
+        aside: o.aside ?? [],
+        content,
+        ...(o.open ? { open: true } : {}),
+        ...(o.info?.length ? { info: o.info } : {}),
+      },
+    },
+    o.mark,
+  );
 
 export type PageOptions = {
   id?: string;
@@ -496,6 +536,15 @@ export const dropdownFrom = (
     { Select: { filter: null, items_key: itemsKey, as, value, content: [], selected_content: null, unselected_content: null, options: [], option_label: optionLabel, label, placeholder } },
     o,
   );
+
+type DateOptions = InputOptions & { min?: string; max?: string; placeholder?: string };
+
+/**
+ * A labelled field that opens a month calendar. Sends the day as `YYYY-MM-DD`.
+ * `min`, `max` and `default` are a day written that way, or `today`, `today+7` or `today-30`.
+ */
+export const dateInput = (id: string, label: string, o: DateOptions = {}) =>
+  input(id, { Date: { label, placeholder: o.placeholder ?? null, min: o.min ?? null, max: o.max ?? null } }, o);
 
 type NodeOptions = { parent?: string; condition?: NodeCondition; description?: string };
 

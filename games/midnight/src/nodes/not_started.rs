@@ -20,7 +20,7 @@ pub fn create() -> WorkflowNode {
                             Size::Fill,
                         ),
                         action_bar(vec![primary_action(
-                            "Join Lobby",
+                            "Join Game",
                             act("games.midnight.join"),
                         )]),
                     ],

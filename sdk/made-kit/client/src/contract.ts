@@ -6,4 +6,4 @@ export type Seat = RosterSeat;
 export type Meta = GameMeta;
 /** Tied groups of seats, best first. */
 export type Placements = number[][];
-export type Button = 'action' | 'alt';
+export type Button = 'action' | 'alt' | 'jump' | 'crouch';

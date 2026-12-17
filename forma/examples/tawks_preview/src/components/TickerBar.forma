@@ -1,0 +1,38 @@
+// TickerBar.forma — 32px top live NHL ticker bar
+
+props {
+    items: Vec<String>,
+}
+
+view {
+    Row .bar {
+        Row .track {
+            for item in items {
+                Text(item.to_uppercase()) .text
+            }
+        }
+    }
+}
+
+style {
+    .bar {
+        w: fill
+        h: 32
+        pad: (0, 16)
+        bg: @tawks.black
+        align: center
+        overflow: clip
+    }
+
+    .track {
+        gap: 28
+        align: center
+    }
+
+    .text {
+        size: 11
+        weight: 600
+        font: mono
+        color: @tawks.muted
+    }
+}

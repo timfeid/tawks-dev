@@ -56,14 +56,6 @@ pub const EXTRAS: [&str; 6] = [
     "extra-medal",
     "extra-scarf",
 ];
-pub const PETS: [&str; 6] = [
-    "none",
-    "pet-ember",
-    "pet-puddle",
-    "pet-sprout",
-    "pet-fizz",
-    "pet-mochi",
-];
 /// Coat and hat colours, far enough apart to tell at a glance.
 pub const PALETTE: [&str; 9] = [
     "#e63946", "#f4a261", "#ffd23f", "#2a9d8f", "#3a86ff", "#8338ec", "#ff70a6", "#f1f1f1",
@@ -78,13 +70,12 @@ const COLOUR_NAMES: [&str; 9] = [
 pub enum Kind {
     Hat,
     Coat,
-    Pet,
     Extra,
     Places,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Hat, Kind::Coat, Kind::Pet, Kind::Extra, Kind::Places];
+    pub const ALL: [Kind; 4] = [Kind::Hat, Kind::Coat, Kind::Extra, Kind::Places];
 
     pub fn index(self) -> u8 {
         Kind::ALL.iter().position(|k| *k == self).unwrap_or(0) as u8
@@ -94,7 +85,6 @@ impl Kind {
         match self {
             Kind::Hat => "hat",
             Kind::Coat => "coat",
-            Kind::Pet => "pet",
             Kind::Extra => "accessory",
             Kind::Places => "places",
         }
@@ -109,7 +99,6 @@ pub struct Look {
     pub hat_tint: u8,
     pub coat: u8,
     pub extra: u8,
-    pub pet: u8,
 }
 
 impl Look {
@@ -125,7 +114,6 @@ impl Look {
             "hat_tint": PALETTE[self.hat_tint as usize % PALETTE.len()],
             "coat": PALETTE[self.coat as usize % PALETTE.len()],
             "extra": named(&EXTRAS, self.extra),
-            "pet": named(&PETS, self.pet),
         })
     }
 
@@ -417,11 +405,6 @@ impl Lineup {
             } else {
                 0
             },
-            pet: if self.rng.random_bool(0.4) {
-                self.rng.random_range(1..PETS.len() as u8)
-            } else {
-                0
-            },
         }
     }
 
@@ -469,7 +452,7 @@ impl Lineup {
         let kinds: &[Kind] = if subtle {
             &Kind::ALL
         } else {
-            &[Kind::Hat, Kind::Coat, Kind::Pet]
+            &[Kind::Hat, Kind::Coat]
         };
         let kind = *kinds.choose(&mut self.rng)?;
         let free: Vec<usize> = (0..cast.len()).filter(|s| !touched[*s]).collect();
@@ -513,30 +496,6 @@ impl Lineup {
                         "{} coat to {}",
                         COLOUR_NAMES[look.coat as usize], COLOUR_NAMES[coat as usize]
                     ),
-                    subtle: false,
-                }
-            }
-            Kind::Pet => {
-                let pet = if look.pet == 0 {
-                    self.rng.random_range(1..PETS.len() as u8)
-                } else if self.rng.random_bool(0.6) {
-                    0
-                } else {
-                    let mut pet = self.other(look.pet, PETS.len());
-                    if pet == 0 {
-                        pet = (look.pet % (PETS.len() as u8 - 1)) + 1;
-                    }
-                    pet
-                };
-                cast[slot].pet = pet;
-                Change {
-                    kind,
-                    slots: vec![slot],
-                    detail: match (look.pet, pet) {
-                        (0, _) => format!("a {} turned up", pet_name(pet)),
-                        (_, 0) => format!("the {} went missing", pet_name(look.pet)),
-                        _ => format!("{} to {}", pet_name(look.pet), pet_name(pet)),
-                    },
                     subtle: false,
                 }
             }
@@ -603,7 +562,9 @@ impl Lineup {
                     return;
                 }
                 match self.change_at(slot) {
-                    Some(change) if self.players[index].found[change] => {}
+                    Some(change) if self.players[index].found[change] => {
+                        events.push(json!({ "kind": "known", "seat": seat }));
+                    }
                     Some(change) => {
                         let first = self.finders[change].is_empty();
                         let speed = (1.0 - clock / answer).clamp(0.0, 1.0);
@@ -782,17 +743,6 @@ fn hat_name(hat: u8) -> &'static str {
         "hat-horns" => "horns",
         "hat-ears" => "bunny ears",
         _ => "no hat",
-    }
-}
-
-fn pet_name(pet: u8) -> &'static str {
-    match PETS[pet as usize % PETS.len()] {
-        "pet-ember" => "ember",
-        "pet-puddle" => "puddle",
-        "pet-sprout" => "sprout",
-        "pet-fizz" => "fizz",
-        "pet-mochi" => "mochi",
-        _ => "pet",
     }
 }
 
@@ -1029,7 +979,7 @@ mod tests {
                 }
                 for change in &game.changes {
                     if !plan.subtle {
-                        assert!(matches!(change.kind, Kind::Hat | Kind::Coat | Kind::Pet));
+                        assert!(matches!(change.kind, Kind::Hat | Kind::Coat));
                         assert!(!change.subtle);
                     }
                     if change.kind == Kind::Places {
@@ -1125,6 +1075,20 @@ mod tests {
         assert!(!game.locked(0));
         tick(&mut game, &[(0, pick(right))]);
         assert!(game.points(0).unwrap() > 0);
+    }
+
+    #[test]
+    fn picking_a_change_you_already_found_is_answered_without_scoring_again() {
+        let mut game = Lineup::new(&people(2), 11);
+        run_until(&mut game, Stage::Answer);
+        let slots = game.changes[0].slots.clone();
+        tick(&mut game, &[(0, pick(slots[0]))]);
+        let points = game.points(0);
+        let events = tick(&mut game, &[(0, pick(*slots.last().unwrap()))]);
+        assert_eq!(events[0]["kind"], "known");
+        assert_eq!(events[0]["seat"], 0);
+        assert_eq!(game.points(0), points);
+        assert!(!game.locked(0));
     }
 
     #[test]

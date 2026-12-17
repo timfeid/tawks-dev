@@ -10,6 +10,11 @@ sqlx = { workspace = true }
 serde = { workspace = true }
 specta = { workspace = true, features = ["derive"] }
 anyhow = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tracing = { workspace = true }
 
 [lib]
 path = "lib.rs"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

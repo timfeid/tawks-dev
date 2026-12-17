@@ -715,7 +715,8 @@
    "pitch": 50,
    "x": 0,
    "z": 0,
-   "follow": 2
+   "follow": 2,
+   "viewer": true
   },
   "hud": {
    "objective": "All of it",
@@ -732,9 +733,49 @@
     "label": "Power",
     "value": 0.5,
     "color": "gold"
+   },
+   "notes": [
+    {
+     "seat": 2,
+     "text": "You hold the gate"
+    }
+   ],
+   "choices": {
+    "id": 4,
+    "prompt": "Which one?",
+    "options": [
+     "This",
+     "That"
+    ],
+    "open": true,
+    "answer": 0
    }
   },
   "entities": [
+   {
+    "id": "rails",
+    "kind": "path",
+    "x": 0,
+    "y": 0,
+    "z": 0,
+    "w": 0.9,
+    "color": "dark",
+    "points": [
+     [
+      0,
+      0
+     ],
+     [
+      2,
+      3
+     ],
+     [
+      4,
+      3
+     ]
+    ],
+    "rails": true
+   },
    {
     "id": "wall",
     "kind": "box",
@@ -776,7 +817,8 @@
     "z": 1,
     "r": 0.6,
     "yaw": 0,
-    "pose": "cheer"
+    "pose": "cheer",
+    "h": 1.45
    }
   ],
   "effects": [
@@ -788,7 +830,20 @@
     "kind": "burst",
     "x": 1,
     "z": 1,
-    "color": "gold"
+    "color": "gold",
+    "y": 1.2
+   },
+   {
+    "kind": "shot",
+    "x": 0,
+    "y": 1.4,
+    "z": 0,
+    "x2": 0,
+    "y2": 1,
+    "z2": 6,
+    "seconds": 0.15,
+    "drop": 9.8,
+    "color": "pink"
    }
   ]
  },

@@ -1,0 +1,978 @@
+// Userlist.forma — Live data-driven Tawks member list (`rspc/presence_get` + `rspc/friend_group_list`):
+//   `w: 280` (`17.5rem`), `size-8 rounded-lg` avatars, green `<Activity />` score ticker,
+//   `496px` (`ShowcaseCard`) `side="left"` Popover profile card for ANY clicked member,
+//   plus exact `user-list.svelte` footer (`Filter` group popover + `+` New group dialog + `?` Members HelpTip).
+
+use crate::{
+    FriendGroupOption, ProfileBannerView, ProfileBannerViewProps, ProfileCharView,
+    ProfileCharViewProps, ShowcaseMedalView, ShowcaseMedalViewProps, UserGroup, UserNameView,
+    UserNameViewProps,
+};
+
+props {
+    groups: Vec<UserGroup>,
+    friend_groups: Vec<FriendGroupOption>,
+    group_count_label: String,
+    bind active_hub: String,
+    bind active_channel: String,
+    bind settings_open: bool,
+    bind new_group_open: bool,
+}
+
+state {
+    selected_id: String = String::new(),
+    ctx_user_id: String = String::new(),
+    more_open: bool = false,
+    invite_sub_open: bool = false,
+    selected_group_ids: Vec<String> = Vec::new(),
+    filter_open: bool = false,
+    help_open: bool = false,
+    cosmetics_rev: u64 = 0,
+}
+
+effect {
+    let mut ids: Vec<String> = Vec::new();
+    for g in groups.iter() {
+        for u in &g.users {
+            if !u.id.is_empty() && !u.is_bot {
+                ids.push(u.id.clone());
+            }
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    if !ids.is_empty() {
+        crate::shell_data::prefetch_cosmetics_loadouts_bg(
+            ids,
+            Some(Box::new(move || {
+                cosmetics_rev.update(|v| *v = v.wrapping_add(1));
+            })),
+        );
+    }
+}
+
+derived {
+    visible_groups: Vec<UserGroup> = {
+        let _ = cosmetics_rev;
+        crate::filter_userlist_groups(&groups, &friend_groups, &selected_group_ids)
+    },
+    filter_label: String = crate::friend_group_filter_label(&friend_groups, &selected_group_ids, &group_count_label),
+}
+
+view {
+    Col .panel {
+        Scroll .scroll {
+            Col .groups {
+                for grp in visible_groups {
+                    Col .group {
+                        Row .group_head [no_count: !grp.show_count] {
+                            Text(grp.title) .group_title
+                            if grp.show_count {
+                                Text(grp.count_label) .group_count
+                            }
+                        }
+                        for u in grp.users.clone() {
+                            Col .anchor_wrap {
+                                Row(on_press: || {
+                                    ctx_user_id = String::new();
+                                    filter_open = false;
+                                    help_open = false;
+                                    more_open = false;
+                                    invite_sub_open = false;
+                                    if selected_id == u.id {
+                                        selected_id = String::new();
+                                    } else {
+                                        selected_id = u.id.clone();
+                                    }
+                                }, on_context_menu: || {
+                                    selected_id = String::new();
+                                    filter_open = false;
+                                    help_open = false;
+                                    more_open = false;
+                                    invite_sub_open = false;
+                                    ctx_user_id = u.id.clone();
+                                }) .row [open: selected_id == u.id] {
+                                    Row .row_left {
+                                        Stack .avatar_stack {
+                                            if u.is_online {
+                                                Image(u.avatar_url.clone()) .avatar
+                                                Col .status_online
+                                            } else {
+                                                Image(u.avatar_url.clone()) .avatar_off
+                                                Col .status_offline
+                                            }
+                                        }
+                                        if u.is_bot {
+                                            Col .meta_col {
+                                                UserNameView(name: u.display_name.clone(), color: u.name_color.clone())
+                                                Text(u.rank_badge.clone()) .rank_badge
+                                            }
+                                        } else {
+                                            Row .name_row {
+                                                UserNameView(name: u.display_name.clone(), color: u.name_color.clone())
+                                                Text(u.rank_badge.clone()) .rank_badge
+                                            }
+                                        }
+                                    }
+                                    Row .ticker_row {
+                                        Icon("activity") .ticker_icon
+                                        Text(u.xp_label.clone()) .score
+                                    }
+                                }
+
+                                if selected_id == u.id {
+                                    Popover(side: "left", on_dismiss: || selected_id = String::new()) .profile_popover [purple: crate::shell_data::profile_accent_key(&u.id) == "purple"] [gold: crate::shell_data::profile_accent_key(&u.id) == "gold"] [cyan: crate::shell_data::profile_accent_key(&u.id) == "cyan"] [rose: crate::shell_data::profile_accent_key(&u.id) == "rose"] [orange: crate::shell_data::profile_accent_key(&u.id) == "orange"] [emerald: crate::shell_data::profile_accent_key(&u.id) == "emerald"] [indigo: crate::shell_data::profile_accent_key(&u.id) == "indigo"] {
+                                        // 1:1 `showcase-card.svelte`: 124px wash banner + bottom fade + overlapping 128x176 3D char/pet at right-4 -bottom-16
+                                        Stack .pop_card_stack {
+                                            Col .pop_card_body {
+                                                Stack .pop_hero_stack {
+                                                    Col .pop_hero_base {
+                                                        ProfileBannerView(
+                                                            user_id: u.id.clone(),
+                                                            is_gold: u.is_gold,
+                                                        )
+                                                        Col .pop_identity {
+                                                            Row .pop_id_left {
+                                                                Image(u.avatar_url.clone()) .pop_avatar
+                                                                Col .pop_meta {
+                                                                    Row .name_row {
+                                                                        Text(u.display_name.clone()) .pop_name [purple: crate::shell_data::profile_accent_key(&u.id) == "purple"] [gold: crate::shell_data::profile_accent_key(&u.id) == "gold"] [cyan: crate::shell_data::profile_accent_key(&u.id) == "cyan"] [rose: crate::shell_data::profile_accent_key(&u.id) == "rose"] [orange: crate::shell_data::profile_accent_key(&u.id) == "orange"] [emerald: crate::shell_data::profile_accent_key(&u.id) == "emerald"] [indigo: crate::shell_data::profile_accent_key(&u.id) == "indigo"]
+                                                                        if !u.is_bot {
+                                                                            Text(u.rank_badge.clone()) .rank_badge
+                                                                        }
+                                                                        if !crate::shell_data::cosmetic_title_label(&u.id).is_empty() {
+                                                                            Text(crate::shell_data::cosmetic_title_label(&u.id)) .pop_title_plate
+                                                                        }
+                                                                    }
+                                                                    Row .pop_sub_row {
+                                                                        Row .pop_presence {
+                                                                            if u.is_online {
+                                                                                Col .online_dot_sm
+                                                                            } else {
+                                                                                Col .offline_dot_sm
+                                                                            }
+                                                                            Text(u.status_label.clone()) .pop_sub
+                                                                        }
+                                                                        Col .pop_pipe
+                                                                        Text(u.role_tier_label.clone()) .pop_sub
+                                                                    }
+                                                                }
+                                                            }
+                                                            if !crate::shell_data::load_profile_card_info(&u.id).bio.is_empty() {
+                                                                Text(crate::shell_data::load_profile_card_info(&u.id).bio) .pop_bio
+                                                            }
+                                                        }
+                                                    }
+                                                    if !u.is_bot {
+                                                        Row .pop_char_layer {
+                                                            Col .pop_char_box {
+                                                                ProfileCharView(
+                                                                    user_id: u.id.clone(),
+                                                                    display_name: u.display_name.clone(),
+                                                                    is_bot: u.is_bot,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Featured SHOWCASE 3D medal + spotlight strip (`showcase-card.svelte:435-465`)
+                                                if !crate::shell_data::load_profile_card_info(&u.id).featured_name.is_empty() {
+                                                    Col .pop_showcase_wrap {
+                                                        ShowcaseMedalView(
+                                                            user_id: u.id.clone(),
+                                                            accent: crate::shell_data::load_profile_card_info(&u.id).accent,
+                                                            trophy: crate::shell_data::load_profile_card_info(&u.id).look.trophy,
+                                                            icon: crate::shell_data::load_profile_card_info(&u.id).featured_icon,
+                                                            name: crate::shell_data::load_profile_card_info(&u.id).featured_name,
+                                                            rarity: crate::shell_data::load_profile_card_info(&u.id).featured_rarity,
+                                                        )
+                                                    }
+                                                }
+
+                                                // Live lobby / game status tile (`showcase-card.svelte:181-198` — e.g. `GET IN HERE · In a lobby game`)
+                                                if !crate::lobby_name_for_user(&u.id).is_empty() {
+                                                    Col .pop_game_wrap {
+                                                        Row(on_press: || {
+                                                            let lname = crate::lobby_name_for_user(&u.id);
+                                                            if let Some(lby) = crate::lobby_rtc::snapshot()
+                                                                .active_lobbies
+                                                                .into_iter()
+                                                                .find(|l| l.name == lname)
+                                                            {
+                                                                crate::lobby_rtc::set_viewing_lobby(&lby.id, &lby.name);
+                                                            }
+                                                            active_hub = "voice".into();
+                                                            active_channel = "Voice".into();
+                                                            selected_id = String::new();
+                                                        }) .pop_game_tile {
+                                                            Icon("gamepad-2") .pop_game_ico
+                                                            Col .pop_game_meta {
+                                                                Text(crate::lobby_name_for_user(&u.id)) .pop_game_name
+                                                                Text("In a lobby game") .pop_game_sub
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if u.is_me || u.is_bot {
+                                                    Col .pop_bottom_pad
+                                                } else {
+                                                    Row .pop_actions {
+                                                        Row .pop_actions_left {
+                                                            Row(on_press: || {
+                                                                crate::open_direct_dm_for_user(&u.id, &u.display_name);
+                                                                active_hub = "dm".into();
+                                                                active_channel = u.display_name.clone();
+                                                                selected_id = String::new();
+                                                            }) .pop_btn_primary [purple: crate::shell_data::profile_accent_key(&u.id) == "purple"] [gold: crate::shell_data::profile_accent_key(&u.id) == "gold"] [cyan: crate::shell_data::profile_accent_key(&u.id) == "cyan"] [rose: crate::shell_data::profile_accent_key(&u.id) == "rose"] [orange: crate::shell_data::profile_accent_key(&u.id) == "orange"] [emerald: crate::shell_data::profile_accent_key(&u.id) == "emerald"] [indigo: crate::shell_data::profile_accent_key(&u.id) == "indigo"] {
+                                                                Icon("message-circle") .pop_btn_ico_dark
+                                                                Text("Message") .pop_btn_lbl_dark
+                                                            }
+                                                            Row(on_press: || {
+                                                                crate::start_direct_call_with_user(&u.id, &u.display_name);
+                                                                active_hub = "voice".into();
+                                                                active_channel = "Voice".into();
+                                                                selected_id = String::new();
+                                                            }) .pop_btn_sec {
+                                                                Icon("phone") .pop_btn_ico
+                                                                Text("Call") .pop_btn_lbl
+                                                            }
+                                                            Row(on_press: || {
+                                                                let uid = u.id.clone();
+                                                                let uname = u.display_name.clone();
+                                                                let key = format!("schedule.follow.{uid}");
+                                                                let next = !crate::stack::get_local_pref_bool(&key, false);
+                                                                crate::stack::save_local_pref(&key, serde_json::json!(next));
+                                                                selected_id = String::new();
+                                                                forma_core::spawn_bg(move || {
+                                                                    match crate::stack::follow_user_schedule(&uid, next) {
+                                                                        Ok(_) => crate::tawks_runtime::toast_success(&format!(
+                                                                            "{} {}'s schedule",
+                                                                            if next { "Following" } else { "Unfollowed" },
+                                                                            uname
+                                                                        )),
+                                                                        Err(e) => crate::tawks_runtime::toast_error(&format!("Schedule follow failed: {e}")),
+                                                                    }
+                                                                });
+                                                            }) .pop_btn_sec {
+                                                                Icon("calendar-plus") .pop_btn_ico
+                                                                Text(if crate::stack::get_local_pref_bool(&format!("schedule.follow.{}", u.id), false) {
+                                                                    "Unfollow schedule"
+                                                                } else {
+                                                                    "Follow schedule"
+                                                                }) .pop_btn_lbl
+                                                            }
+                                                        }
+                                                        if !u.is_bot {
+                                                        Col .more_anchor {
+                                                            Row(on_press: || {
+                                                                invite_sub_open = false;
+                                                                more_open = !more_open;
+                                                            }) .pop_btn_more [active: more_open] {
+                                                                Icon("ellipsis") .pop_btn_ico
+                                                            }
+                                                            if more_open {
+                                                                Popover(side: "bottom", on_dismiss: || {
+                                                                    more_open = false;
+                                                                    invite_sub_open = false;
+                                                                }) .more_menu {
+                                                                    Row(on_press: || {
+                                                                        crate::set_profile_target_user(&u.username);
+                                                                        active_hub = "app".into();
+                                                                        active_channel = "Profile".into();
+                                                                        more_open = false;
+                                                                        selected_id = String::new();
+                                                                    }) .ctx_item {
+                                                                        Icon("panels-top-left") .ctx_ico
+                                                                        Text("Profile page") .ctx_lbl
+                                                                    }
+                                                                    Col .more_sep
+                                                                    Row(on_press: || {
+                                                                        invite_sub_open = !invite_sub_open;
+                                                                    }) .ctx_item {
+                                                                        Icon("users") .ctx_ico
+                                                                        Text("Invite to friend group") .ctx_lbl
+                                                                    }
+                                                                    if invite_sub_open {
+                                                                        Col .more_sub_list {
+                                                                            if friend_groups.is_empty() {
+                                                                                Row(on_press: || {
+                                                                                    more_open = false;
+                                                                                    invite_sub_open = false;
+                                                                                    selected_id = String::new();
+                                                                                    new_group_open = true;
+                                                                                }) .ctx_item {
+                                                                                    Text("Make a friend group first") .more_sub_lbl
+                                                                                }
+                                                                            } else {
+                                                                                for fg in friend_groups.clone() {
+                                                                                    Row(on_press: || {
+                                                                                        let gid = fg.id.clone();
+                                                                                        let gname = fg.name.clone();
+                                                                                        let uid = u.id.clone();
+                                                                                        let uname = u.display_name.clone();
+                                                                                        more_open = false;
+                                                                                        invite_sub_open = false;
+                                                                                        selected_id = String::new();
+                                                                                        forma_core::spawn_bg(move || {
+                                                                                            let res = crate::stack::invite_to_friend_group(&gid, &uid);
+                                                                                            forma_core::post_ui_task(move || match res {
+                                                                                                Ok(_) => crate::tawks_runtime::toast_success(&format!("Invited {uname} to {gname}")),
+                                                                                                Err(e) => crate::tawks_runtime::toast_error(&format!("Invite failed: {e}")),
+                                                                                            });
+                                                                                        });
+                                                                                    }) .ctx_item {
+                                                                                        Text(fg.name.clone()) .more_sub_lbl
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                    Col .more_sep
+                                                                    Row(on_press: || {
+                                                                        let uid = u.id.clone();
+                                                                        let uname = u.display_name.clone();
+                                                                        more_open = false;
+                                                                        selected_id = String::new();
+                                                                        forma_core::spawn_bg(move || {
+                                                                            let res = crate::stack::block_user(&uid);
+                                                                            forma_core::post_ui_task(move || match res {
+                                                                                Ok(_) => crate::tawks_runtime::toast_info(&format!("Blocked {uname}")),
+                                                                                Err(e) => crate::tawks_runtime::toast_error(&format!("Block failed: {e}")),
+                                                                            });
+                                                                        });
+                                                                    }) .ctx_item_danger {
+                                                                        Icon("ban") .ctx_ico_danger
+                                                                        Text("Block") .ctx_lbl_danger
+                                                                    }
+                                                                    Row(on_press: || {
+                                                                        let uid = u.id.clone();
+                                                                        let uname = u.display_name.clone();
+                                                                        more_open = false;
+                                                                        selected_id = String::new();
+                                                                        forma_core::spawn_bg(move || {
+                                                                            let res = crate::stack::file_report("user", &uid, "inappropriate", None);
+                                                                            forma_core::post_ui_task(move || match res {
+                                                                                Ok(_) => crate::tawks_runtime::toast_info(&format!("Reported {uname}")),
+                                                                                Err(e) => crate::tawks_runtime::toast_error(&format!("Report failed: {e}")),
+                                                                            });
+                                                                        });
+                                                                    }) .ctx_item {
+                                                                        Icon("flag") .ctx_ico
+                                                                        Text("Report") .ctx_lbl
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Exact `showcase-card.svelte:487-500` hover-reveal full-width `Customize` bar on your own card!
+                                            if u.is_me {
+                                                Col .pop_customize_layer {
+                                                    Row(on_press: || {
+                                                        active_hub = "app".into();
+                                                        active_channel = "Customize".into();
+                                                        selected_id = String::new();
+                                                    }) .pop_customize_btn {
+                                                        Icon("pencil") .pop_btn_ico_dark
+                                                        Text("Customize") .pop_btn_lbl_dark
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if ctx_user_id == u.id {
+                                    Popover(side: "cursor", on_dismiss: || ctx_user_id = String::new()) .ctx_menu {
+                                        Row(on_press: || {
+                                            crate::set_profile_target_user(&u.username);
+                                            active_hub = "app".into();
+                                            active_channel = "Profile".into();
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("panels-top-left") .ctx_ico
+                                            Text("Profile page") .ctx_lbl
+                                        }
+                                        if !u.is_me && !u.is_bot {
+                                        Row(on_press: || {
+                                            crate::open_direct_dm_for_user(&u.id, &u.display_name);
+                                            active_hub = "dm".into();
+                                            active_channel = u.display_name.clone();
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("message-circle") .ctx_ico
+                                            Text("Message") .ctx_lbl
+                                        }
+                                        Col .ctx_sep_wrap { Col .more_sep }
+                                        Row(on_press: || {
+                                            crate::start_direct_call_with_user(&u.id, &u.display_name);
+                                            active_hub = "voice".into();
+                                            active_channel = "Voice".into();
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("phone") .ctx_ico
+                                            Text("Call") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            let uid = u.id.clone();
+                                            let uname = u.display_name.clone();
+                                            let key = format!("schedule.follow.{uid}");
+                                            let next = !crate::stack::get_local_pref_bool(&key, false);
+                                            crate::stack::save_local_pref(&key, serde_json::json!(next));
+                                            ctx_user_id = String::new();
+                                            forma_core::spawn_bg(move || {
+                                                match crate::stack::follow_user_schedule(&uid, next) {
+                                                    Ok(_) => crate::tawks_runtime::toast_success(&format!(
+                                                        "{} {}'s schedule",
+                                                        if next { "Following" } else { "Unfollowed" },
+                                                        uname
+                                                    )),
+                                                    Err(e) => crate::tawks_runtime::toast_error(&format!("Schedule follow failed: {e}")),
+                                                }
+                                            });
+                                        }) .ctx_item {
+                                            Icon("calendar-plus") .ctx_ico
+                                            Text(if crate::stack::get_local_pref_bool(&format!("schedule.follow.{}", u.id), false) {
+                                                "Unfollow schedule"
+                                            } else {
+                                                "Follow schedule"
+                                            }) .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            let key = format!("mute.intro.{}", u.id);
+                                            let next = !crate::stack::get_local_pref_bool(&key, false);
+                                            crate::stack::save_local_pref(&key, serde_json::json!(next));
+                                            crate::tawks_runtime::toast_info(&format!(
+                                                "{} {}'s entrance intro",
+                                                if next { "Muted" } else { "Unmuted" },
+                                                u.display_name
+                                            ));
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("volume-x") .ctx_ico
+                                            Text(if crate::stack::get_local_pref_bool(&format!("mute.intro.{}", u.id), false) {
+                                                "Unmute entrance intro"
+                                            } else {
+                                                "Mute entrance intro"
+                                            }) .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            let key = format!("mute.sounds.{}", u.id);
+                                            let next = !crate::stack::get_local_pref_bool(&key, false);
+                                            crate::stack::save_local_pref(&key, serde_json::json!(next));
+                                            crate::tawks_runtime::toast_info(&format!(
+                                                "{} {}'s sounds",
+                                                if next { "Muted" } else { "Unmuted" },
+                                                u.display_name
+                                            ));
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("volume-x") .ctx_ico
+                                            Text(if crate::stack::get_local_pref_bool(&format!("mute.sounds.{}", u.id), false) {
+                                                "Unmute their sounds"
+                                            } else {
+                                                "Mute their sounds"
+                                            }) .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            selected_id = u.id.clone();
+                                            more_open = true;
+                                            invite_sub_open = true;
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item_between {
+                                            Row .ctx_item_left {
+                                                Icon("users") .ctx_ico
+                                                Text("Invite to friend group") .ctx_lbl
+                                            }
+                                            Icon("chevron-right") .ctx_chev
+                                        }
+                                        }
+                                        Col .ctx_sep_wrap { Col .more_sep }
+                                        Row(on_press: || {
+                                            forma_core::write_clipboard(&u.username);
+                                            crate::tawks_runtime::toast_info(&format!("Copied {}", u.username));
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("copy") .ctx_ico
+                                            Text("Copy screen name") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            forma_core::write_clipboard(&u.id);
+                                            crate::tawks_runtime::toast_info("Copied user ID");
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("fingerprint") .ctx_ico
+                                            Text("Copy user ID") .ctx_lbl
+                                        }
+                                        if !u.is_me && !u.is_bot {
+                                        Col .ctx_sep_wrap { Col .more_sep }
+                                        Row(on_press: || {
+                                            let uid = u.id.clone();
+                                            let uname = u.display_name.clone();
+                                            ctx_user_id = String::new();
+                                            forma_core::spawn_bg(move || {
+                                                let res = crate::stack::block_user(&uid);
+                                                forma_core::post_ui_task(move || match res {
+                                                    Ok(_) => crate::tawks_runtime::toast_info(&format!("Blocked {uname}")),
+                                                    Err(e) => crate::tawks_runtime::toast_error(&format!("Block failed: {e}")),
+                                                });
+                                            });
+                                        }) .ctx_item_danger {
+                                            Icon("ban") .ctx_ico_danger
+                                            Text("Block") .ctx_lbl_danger
+                                        }
+                                        Row(on_press: || {
+                                            let uid = u.id.clone();
+                                            let uname = u.display_name.clone();
+                                            ctx_user_id = String::new();
+                                            forma_core::spawn_bg(move || {
+                                                let res = crate::stack::file_report("user", &uid, "inappropriate", None);
+                                                forma_core::post_ui_task(move || match res {
+                                                    Ok(_) => crate::tawks_runtime::toast_info(&format!("Reported {uname}")),
+                                                    Err(e) => crate::tawks_runtime::toast_error(&format!("Report failed: {e}")),
+                                                });
+                                            });
+                                        }) .ctx_item {
+                                            Icon("flag") .ctx_ico
+                                            Text("Report player card") .ctx_lbl
+                                        }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Exact web `user-list.svelte` footer (`p-2.5 gap-1`): Filter popover + New group dialog + Members HelpTip
+        Row .footer {
+            Col .filter_anchor {
+                Row(on_press: || {
+                    help_open = false;
+                    filter_open = !filter_open;
+                }) .filter_pill [active: filter_open || !selected_group_ids.is_empty()] {
+                    Icon("filter") .filter_icon
+                    Text("{filter_label}") .filter_label
+                }
+                if filter_open {
+                    Popover(side: "top", on_dismiss: || filter_open = false) .filter_popover {
+                        if friend_groups.is_empty() {
+                            Text("No groups yet.") .filter_empty
+                        } else {
+                            Scroll .filter_scroll {
+                                Col .filter_list {
+                                    if !selected_group_ids.is_empty() {
+                                        Row(on_press: || {
+                                            selected_group_ids = Vec::new();
+                                            crate::save_userlist_filter_live(&active_hub, &[]);
+                                        }) .filter_clear_row {
+                                            Text("Show all members") .filter_clear_txt
+                                        }
+                                    }
+                                    for fg in friend_groups.clone() {
+                                        Row(on_press: || {
+                                            let id = fg.id.clone();
+                                            let mut next = selected_group_ids.clone();
+                                            if let Some(pos) = next.iter().position(|x| x == &id) {
+                                                next.remove(pos);
+                                            } else {
+                                                next.push(id);
+                                            }
+                                            crate::save_userlist_filter_live(&active_hub, &next);
+                                            selected_group_ids = next;
+                                        }) .filter_item {
+                                            Row .filter_item_left {
+                                                Row .filter_chk [checked: selected_group_ids.iter().any(|x| x == &fg.id)] {
+                                                    if selected_group_ids.iter().any(|x| x == &fg.id) {
+                                                        Icon("check") .filter_chk_ico
+                                                    }
+                                                }
+                                                Text(fg.name.clone()) .filter_item_name
+                                            }
+                                            Text(format!("{}", fg.member_count)) .filter_item_cnt
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Row(on_press: || {
+                filter_open = false;
+                help_open = false;
+                new_group_open = true;
+            }) .icon_btn {
+                Icon("plus") .foot_icon
+            }
+            Col .help_anchor {
+                Row(on_press: || {
+                    filter_open = false;
+                    help_open = !help_open;
+                }) .icon_btn [active: help_open] {
+                    Icon("circle-help") .foot_icon
+                }
+                if help_open {
+                    Popover(side: "top", on_dismiss: || help_open = false) .help_popover {
+                        Text("Members") .help_title
+                        Text("The number next to each member is their XP, and the small badge is their rank. XP comes from playing games and medals across every hub, and every rank reached pays tickets, which the store takes.") .help_body
+                        Text("The filter narrows the list to friend groups you pick. It is saved per hub and only changes what you see.") .help_body
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .panel {
+        w: 280
+        h: fill
+        bg: @tawks.black
+    }
+
+    .scroll {
+        w: fill
+        h: fill
+        pad: (16, 4)
+        align: stretch
+    }
+
+    .groups { w: fill; gap: 24 }
+    .group { w: fill; gap: 2 }
+    .anchor_wrap { w: fill }
+
+    .group_head {
+        w: fill
+        h: 25
+        pad: (0, 12, 6, 12)
+        align: center
+        justify: between
+
+        [no_count] { h: 21 }
+    }
+
+    .group_title { size: 10; weight: 700; tracking: 1.4; color: #71717a }
+
+    .group_count {
+        pad: (2, 6)
+        radius: 4
+        size: 10
+        weight: 700
+        bg: #27272a80
+        color: #71717a
+    }
+
+    .row {
+        w: fill
+        h: 48
+        pad: (0, 10)
+        gap: 12
+        radius: 8
+        align: center
+        justify: between
+        animate: 150ms
+
+        :hover { bg: #ffffff0f }
+        [open] { bg: #ffffff14 }
+    }
+
+    .row_left { gap: 12; align: center }
+
+    .avatar_stack {
+        w: 32
+        h: 32
+        align: end
+        justify: end
+    }
+    .avatar { w: 32; h: 32; radius: 8 }
+    .avatar_off { w: 32; h: 32; radius: 8 }
+    .status_online {
+        w: 11; h: 11; radius: 6
+        bg: #10b981
+        border: 2 #0a0a0a
+    }
+    .status_offline {
+        w: 11; h: 11; radius: 6
+        bg: #52525b
+        border: 2 #0a0a0a
+    }
+
+    .meta_col { gap: 2 }
+    .name_row { gap: 6; align: center }
+    .name_gold { size: 14; weight: 700; color: #e4e4e7 }
+    .name { size: 14; weight: 700; color: #e4e4e7 }
+    .name_dim { size: 14; weight: 700; color: #e4e4e7 }
+
+    .rank_badge {
+        pad: (1, 5)
+        radius: 4
+        size: 9
+        weight: 700
+        bg: #ffffff1a
+        color: #d4d4d8
+    }
+
+    .ticker_row { gap: 5; pad: (0, 6, 0, 0); align: center }
+    .ticker_icon { w: 14; h: 14; color: @tawks.primary }
+    .score { size: 14; font: mono; weight: 700; color: #fafafa }
+
+    // Exact web `RarityFrame` + `ShowcaseCard` (`w-[496px] rounded-[15px] bg-zinc-950` with dynamic accent border)
+    .profile_popover {
+        w: 496
+        radius: 15
+        overflow: clip
+        bg: #09090b
+        border: 1.5 #ffffff24
+        pad: 2
+
+        [purple] { border: 1.5 #d946ef }
+        [gold] { border: 1.5 #eab308 }
+        [cyan] { border: 1.5 #38bdf8 }
+        [rose] { border: 1.5 #f43f5e }
+        [orange] { border: 1.5 #f97316 }
+        [emerald] { border: 1.5 #34d399 }
+        [indigo] { border: 1.5 #818cf8 }
+    }
+    .pop_card_stack { w: fill; align: stretch; justify: end; overflow: clip }
+    .pop_card_body { w: fill }
+    .pop_hero_stack { w: fill; align: start; justify: start }
+    .pop_hero_base { w: fill }
+    .pop_identity {
+        w: fill
+        pad: (6, 160, 10, 20)
+        gap: 10
+        align: start
+    }
+    .pop_char_layer {
+        w: fill
+        pad: (10, 16, 0, 0)
+        align: start
+        justify: end
+    }
+    .pop_char_box {
+        w: 128
+        h: 176
+        align: center
+        justify: center
+    }
+
+    .pop_id_left { gap: 12; align: center }
+    .pop_avatar { w: 40; h: 40; radius: 8 }
+    .pop_meta { gap: 4 }
+    .pop_name {
+        size: 15; weight: 600; color: #fafafa
+        [purple] { color: #e879f9 }
+        [gold] { color: #facc15 }
+        [cyan] { color: #38bdf8 }
+        [rose] { color: #fb7185 }
+        [orange] { color: #fb923c }
+        [emerald] { color: #34d399 }
+        [indigo] { color: #a5b4fc }
+    }
+    .pop_sub_row { gap: 8; align: center }
+    .pop_title_plate {
+        pad: (1, 6); radius: 999; size: 9.5; font: mono; weight: 700
+        bg: #a855f724; border: 1 #a855f755; color: #e9d5ff
+    }
+    .pop_presence { gap: 5; align: center }
+    .online_dot_sm { w: 6; h: 6; radius: 3; bg: #34d399 }
+    .offline_dot_sm { w: 6; h: 6; radius: 3; bg: #71717a }
+    .pop_pipe { w: 1; h: 12; bg: #ffffff33 }
+    .pop_sub { size: 12; color: #ffffff99 }
+    .pop_bio { w: fill; size: 13.5; color: #ffffffcc }
+    .pop_showcase_wrap { w: fill; pad: (14, 16, 0, 16) }
+    .pop_game_wrap { w: fill; pad: (10, 16, 0, 16) }
+
+    .pop_game_tile {
+        w: fill; pad: (10, 14); gap: 10; align: center
+        radius: 10; bg: #ffffff0f; border: 1 #ffffff1a
+    }
+    .pop_game_ico { w: 16; h: 16; color: #38bdf8 }
+    .pop_game_meta { w: fill; gap: 2 }
+    .pop_game_name { size: 12.5; weight: 600; color: #fafafa }
+    .pop_game_sub { size: 11; color: #ffffff80 }
+    .pop_bottom_pad { w: fill; h: 16 }
+
+    .pop_actions {
+        w: fill
+        pad: (12, 16, 14, 16)
+        gap: 8
+        align: center
+        justify: between
+    }
+    .pop_actions_left {
+        gap: 8
+        align: center
+    }
+    .pop_btn_primary {
+        h: 34; pad: (0, 14); gap: 6; radius: 8; align: center; justify: center
+        bg: @tawks.primary; animate: 130ms
+        :hover { bg: #52ff33 }
+        :pressed { scale: 0.97 }
+
+        [purple] { bg: #d946ef }
+        [gold] { bg: #eab308 }
+        [cyan] { bg: #38bdf8 }
+        [rose] { bg: #f43f5e }
+        [orange] { bg: #f97316 }
+        [emerald] { bg: #34d399 }
+        [indigo] { bg: #818cf8 }
+    }
+    .pop_btn_ico_dark { w: 14; h: 14; color: #0a0a0a }
+    .pop_btn_lbl_dark { size: 12.5; weight: 600; color: #0a0a0a }
+    .pop_btn_sec {
+        h: 34; pad: (0, 12); gap: 6; radius: 8; align: center; justify: center
+        bg: #27272a; animate: 130ms
+        :hover { bg: #3f3f46 }
+        :pressed { scale: 0.97 }
+    }
+    .pop_btn_more {
+        w: 34; h: 34; radius: 8; align: center; justify: center
+        bg: transparent; animate: 130ms
+        :hover { bg: #ffffff12 }
+        :pressed { scale: 0.95 }
+        [active] { bg: #ffffff16 }
+    }
+    .more_anchor { align: end }
+    .more_menu {
+        w: 224; pad: 5; gap: 2; radius: 10
+        bg: #141418; border: 1 #ffffff1f
+    }
+    .ctx_sep_wrap { w: fill; pad: (4, 0) }
+    .more_sep { w: fill; h: 1; bg: #ffffff14 }
+    .more_sub_list { w: fill; pad: (2, 0, 2, 14); gap: 2 }
+    .more_sub_lbl { size: 12; color: #d4d4d8 }
+    .ctx_item_danger {
+        w: fill; h: 36; pad: (0, 8); gap: 10; radius: 6; align: center
+        bg: transparent; animate: 120ms
+        :hover { bg: #ef444424 }
+    }
+    .ctx_ico_danger { w: 15; h: 15; color: #f87171 }
+    .ctx_lbl_danger { size: 13.75; color: #f87171 }
+    .pop_btn_ico { w: 14; h: 14; color: #fafafa }
+    .pop_btn_lbl { size: 12.5; weight: 600; color: #fafafa }
+
+    .pop_customize_layer {
+        w: fill
+        pad: (16, 12, 12, 12)
+        radius: (0, 0, 13, 13)
+        bg: #09090be0
+        opacity: 0.0
+        animate: 160ms
+        :hover { opacity: 1.0 }
+        [group_hover] { opacity: 1.0 }
+    }
+    .pop_customize_btn {
+        w: fill; h: 36; pad: (0, 14); gap: 8; radius: 8; align: center; justify: center
+        bg: @tawks.primary; animate: 130ms
+        :hover { bg: #52ff33 }
+        :pressed { scale: 0.98 }
+    }
+
+    .ctx_menu {
+        w: 224; pad: 4; gap: 0; radius: 10
+        bg: #0c0c0e; border: 1 #ffffff1a
+    }
+    .ctx_item {
+        w: fill; h: 36; pad: (0, 8); gap: 10; radius: 6; align: center
+        bg: transparent; animate: 120ms
+        :hover { bg: #ffffff14 }
+    }
+    .ctx_item_between {
+        w: fill; h: 36; pad: (0, 8); gap: 10; radius: 6; align: center; justify: between
+        bg: transparent; animate: 120ms
+        :hover { bg: #ffffff14 }
+    }
+    .ctx_item_left { gap: 10; align: center }
+    .ctx_ico { w: 15; h: 15; color: #a1a1aa }
+    .ctx_chev { w: 13; h: 13; color: #71717a }
+    .ctx_lbl { size: 13.75; color: #e4e4e7 }
+
+    // Exact `user-list.svelte` footer (`p-2.5 gap-1`)
+    .footer {
+        w: fill
+        h: 60
+        pad: (10, 10)
+        gap: 4
+        align: center
+    }
+    .filter_anchor { w: fill }
+    .help_anchor { align: end }
+
+    .filter_pill {
+        w: fill
+        h: 40
+        pad: (0, 10, 0, 12)
+        gap: 10
+        radius: 8
+        bg: #00000040
+        border: 1 #ffffff0f
+        align: center
+        animate: 140ms
+
+        :hover { border: 1 #ffffff26 }
+        [active] { border: 1 #ffffff26 }
+    }
+
+    .filter_icon { w: 15; h: 15; color: #71717a }
+    .filter_label { size: 14; weight: 400; color: #71717a }
+
+    .filter_popover {
+        w: 188
+        max_h: 280
+        pad: (5, 5, 8, 5)
+        radius: 10
+        bg: #0c0c0e
+        border: 1 #ffffff1f
+    }
+    .filter_scroll { w: fill; max_h: 268 }
+    .filter_list { w: fill; gap: 2 }
+    .filter_empty { w: fill; pad: (14, 8); size: 12.5; color: #71717a }
+    .filter_clear_row {
+        w: fill; pad: (6, 8); radius: 6; align: center; animate: 120ms
+        :hover { bg: #ffffff10 }
+    }
+    .filter_clear_txt { size: 12; weight: 600; color: @tawks.primary }
+    .filter_item {
+        w: fill; h: 30; pad: (0, 8); gap: 8; radius: 6; align: center; justify: between; animate: 120ms
+        :hover { bg: #ffffff0f }
+    }
+    .filter_item_left { gap: 8; align: center }
+    .filter_chk {
+        w: 16; h: 16; radius: 4; border: 1 #3f3f46; bg: transparent; align: center; justify: center
+        [checked] { bg: @tawks.primary; border: 1 @tawks.primary }
+    }
+    .filter_chk_ico { w: 11; h: 11; color: #050507 }
+    .filter_item_name { size: 13; color: #e4e4e7 }
+    .filter_item_cnt { size: 11.5; color: #71717a }
+
+    .help_popover {
+        w: 280
+        pad: 12
+        gap: 8
+        radius: 10
+        bg: #111114
+        border: 1 #ffffff1f
+    }
+    .help_title { size: 13; weight: 700; color: #fafafa }
+    .help_body { w: fill; size: 12; color: #a1a1aa }
+
+    .icon_btn {
+        w: 40; h: 40; radius: 8
+        align: center; justify: center
+        color: #71717a
+        animate: 130ms
+
+        :hover { bg: #ffffff0f; color: #d4d4d8 }
+        :pressed { scale: 0.93 }
+        [active] { bg: #ffffff12; color: #fafafa }
+    }
+    .foot_icon { w: 16; h: 16 }
+}

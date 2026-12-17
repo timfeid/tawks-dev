@@ -19,6 +19,7 @@ import {
 
 // Serialized by the Rust builders (workflow_model::builder and workflow_model::ui) from the same chains below.
 const rust: Record<string, string> = {
+  dates: '[{"Date":{"label":"Played on","placeholder":null,"min":"today-7","max":"today"}}]',
   dropdowns: '[{"Select":{"filter":null,"items_key":"","as":"","value":"","content":[],"selected_content":null,"unselected_content":null,"options":[{"value":"5","label":"$5"}],"option_label":null,"label":"Stake","placeholder":"Pick"}},{"Select":{"filter":null,"items_key":"rows","as":"g","value":"{g.id}","content":[],"selected_content":null,"unselected_content":null,"options":[],"option_label":"{g.name}","label":"Game","placeholder":null}}]',
   definition: '{"id":"hello","name":"Hello","description":"A greeting","nodes":{"home":{"title":"Home","description":"Start","visuals":[{"id":"page","display":{"Block":{"content":[{"type":{"Text":{"text":"Hi"}}},{"type":{"Div":{"content":[{"type":{"Text":{"text":"a"}}},{"type":{"Text":{"text":"b"}}}]}}}]}}}],"condition":"Always","parent_id":null},"done":{"title":"Done","description":null,"visuals":[{"id":"n","display":{"Notification":{"variant":"Success","content":[{"type":{"Text":{"text":"ok"}}}]}}},{"id":"c","display":{"Chat":{"chat_id":"chat-1"}}}],"condition":null,"parent_id":"home"}},"responses":{"count":3,"name":null},"context":{"niche":"dev"},"actions":[{"id":"go","action_type":"RunServerAction","allow_while_loading":false,"target":"sa-hello.go","progress_node":true},{"id":"next","action_type":"NextNode","allow_while_loading":true,"target":null,"progress_node":false}],"starting_server_action":"sa-hello.load","multi_instance_per_user":true}',
   definition_default: '{"id":"a","name":"A","description":null,"nodes":{},"responses":{},"context":{},"actions":[],"starting_server_action":null,"multi_instance_per_user":false}',
@@ -174,6 +175,7 @@ test('input builders match Rust', () => {
     InputTypeBuilder.dropdown('Stake', [{ value: '5', label: '$5' }], 'Pick'),
     InputTypeBuilder.dropdownFrom('Game', 'rows', 'g', '{g.id}', '{g.name}'),
   ]);
+  sameAsRust('dates', [InputTypeBuilder.date('Played on', 'today-7', 'today')]);
   sameAsRust('input_display', new WorkflowDisplayBuilder().input('name', inputs[0]).build());
   assert.deepEqual(InputTypeBuilder.serverActionLoader('t'), { ServerActionLoader: { target: 't' } });
   assert.deepEqual(InputTypeBuilder.display('hi'), { Display: { content: 'hi' } });

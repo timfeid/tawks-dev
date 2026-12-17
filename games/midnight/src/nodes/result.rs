@@ -24,7 +24,7 @@ pub fn create() -> WorkflowNode {
                 .build(),
         )
         .visual(WorkflowVisual {
-            id: "animation".into(),
+            id: "executed_animation".into(),
             display: DisplayVisual::Animation {
                 meta: HashMap::new(),
                 id: r#"[data-mark~="executed-true"]"#.into(),
@@ -34,7 +34,7 @@ pub fn create() -> WorkflowNode {
             },
         })
         .visual(WorkflowVisual {
-            id: "animation".into(),
+            id: "winner_animation".into(),
             display: DisplayVisual::Animation {
                 meta: HashMap::new(),
                 id: r#"[data-mark~="winner-true"]"#.into(),

@@ -188,11 +188,12 @@ fn routes_on_foot_go_through_doors() {
         }
     }
     assert_eq!(rooms, vec![None, Some("bank"), Some("vault")]);
-    for (from, to, room) in [
-        (JAIL_EXIT, JAIL, "jail"),
-        ((-28., -20.), ESCAPE, "garage"),
-        ((-20., 30.), POWER, "power"),
-    ] {
+    let mut trips = vec![(JAIL_EXIT, JAIL, "jail"), ((-20., 30.), POWER, "power")];
+    for g in &city_buildings::GARAGES {
+        // From the street north of each garage, in through its front door.
+        trips.push(((g.van.0, g.area.max[1] + 4.), g.van, g.id));
+    }
+    for (from, to, room) in trips {
         let path = route(from, to, false);
         let mut here = from;
         for &next in &path {

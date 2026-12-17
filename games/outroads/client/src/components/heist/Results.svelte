@@ -1,23 +1,25 @@
 <script lang="ts">
   import type { DriveConnection } from '../../lib/net.svelte';
   import type { HeistView, Results } from '../../heist/protocol';
+  import { verdict } from '../../heist/verdict';
 
   let { conn, view, results }: { conn: DriveConnection; view: HeistView; results: Results } = $props();
 
   const names = (ids: string[]) => ids.map((id) => view.players.find((p) => p.id === id)?.name ?? id).join(', ') || 'nobody';
-  const title = $derived(results.outcome === 'delivered' ? 'Delivered' : results.outcome === 'arrested' ? 'Arrested' : 'Out of time');
+  const told = $derived(verdict(results, view.me?.role ?? null, view.settings.minutes));
   const who = $derived(results.outcome === 'delivered' ? `The crew wins: ${names(results.thieves)}` : `The police win: ${names(results.cops)}`);
   const mins = $derived(`${Math.floor(results.seconds / 60)}:${String(Math.floor(results.seconds % 60)).padStart(2, '0')}`);
 </script>
 
 <div class="backdrop">
   <section class="panel results">
-    <h1 class:won={results.outcome === 'delivered'}>{title}</h1>
+    <h1 class:won={told.won === true} class:watched={told.won === null}>{told.title}</h1>
+    {#if told.side}<p class="side">{told.side}</p>{/if}
+    <p>{told.how}</p>
     <p>{who}</p>
-    {#if results.car}<p>The car: a {results.car}</p>{/if}
     <dl>
-      <dt>Payout</dt><dd>${results.payout.toLocaleString()} in-game cash</dd>
-      <dt>Condition</dt><dd>{Math.round(results.condition * 100)}%</dd>
+      {#if results.outcome === 'delivered'}<dt>Payout</dt><dd>${results.payout.toLocaleString()} in-game cash</dd>{/if}
+      {#if results.car}<dt>The car</dt><dd>A {results.car}, in {Math.round(results.condition * 100)}% condition</dd>{/if}
       <dt>Time</dt><dd>{mins}</dd>
       <dt>Driven</dt><dd>{(results.stats.driven / 1000).toFixed(1)} km</dd>
       <dt>Peak heat</dt><dd>{Math.round(results.stats.peak_heat)}</dd>
@@ -65,6 +67,13 @@
   }
   h1.won {
     color: var(--go);
+  }
+  h1.watched {
+    color: var(--text);
+  }
+  .side {
+    color: var(--text);
+    font-weight: 700;
   }
   p {
     margin: 0;

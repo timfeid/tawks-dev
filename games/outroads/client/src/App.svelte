@@ -1,5 +1,6 @@
 <script lang="ts">
   import { connect, onFullscreenChange, type Activity } from '@tawks/activity-sdk';
+  import { openControls } from '@tawks/activity-sdk/controls';
   import { onDestroy } from 'svelte';
   import { Camera, Siren, MapPin, Maximize, Minimize, Navigation, RotateCcw, Settings, Users, Volume2, VolumeX, X } from '@lucide/svelte';
   import Hud from './components/Hud.svelte';
@@ -7,6 +8,7 @@
   import Minimap from './components/Minimap.svelte';
   import PlacePicker from './components/PlacePicker.svelte';
   import TouchControls from './components/TouchControls.svelte';
+  import { DRIVE_SHEET, driveKeys, keyOf, loadKeys } from './lib/controls.svelte';
   import { Game, type Hud as HudState } from './lib/game';
   import { DriveConnection } from './lib/net.svelte';
   import type { Pass } from './lib/types';
@@ -79,12 +81,14 @@
   async function start() {
     const fromAddress = passFromAddress();
     if (fromAddress) {
+      loadKeys(null);
       conn = new DriveConnection(fromAddress, () => Promise.reject(new Error('expired')));
       return;
     }
     try {
       const frame = await connect();
       activity = frame;
+      loadKeys(frame);
       fullscreen = false;
       frame.onFullscreen((on) => (fullscreen = on));
       const first = isPass(frame.state) ? frame.state : await nextPass(frame, null);
@@ -165,6 +169,14 @@
   });
   const hostName = $derived(room?.drivers.find((d) => d.user_id === room.host)?.name ?? null);
   const narrow = $derived(width < 640);
+
+  function showControls() {
+    openControls({
+      device: touch ? 'touch' : 'keyboard',
+      bindings: driveKeys,
+      actions: DRIVE_SHEET,
+    });
+  }
   const hour = $derived(hourDraft ?? room?.hour ?? 15.5);
 
   function setHour(value: number) {
@@ -234,7 +246,7 @@
 
   {#if game && room && !photoMode}
     <div class="top-left">
-      <button class="chip place" onclick={() => (picking = true)} title="Change place (M)">
+      <button class="chip place" onclick={() => (picking = true)} title="Change place ({keyOf(driveKeys, 'map')})">
         <MapPin size={16} />
         <span>{room.place?.name ?? 'Pick a place'}</span>
       </button>
@@ -244,11 +256,11 @@
       <button class="chip icon" class:on={panel === 'settings'} onclick={() => (panel = panel === 'settings' ? 'none' : 'settings')} aria-label="Settings">
         <Settings size={18} />
       </button>
-      <button class="chip icon" onclick={togglePhoto} aria-label="Photo mode (P)"><Camera size={18} /></button>
+      <button class="chip icon" onclick={togglePhoto} aria-label="Photo mode ({keyOf(driveKeys, 'photo')})"><Camera size={18} /></button>
       {#if conn?.host}
         <button class="chip" onclick={() => conn?.heistOpen(true)} title="Turn the drive into a night heist for the lobby"><Siren size={16} /> Port Run</button>
       {/if}
-      <button class="chip icon" onclick={() => game?.respawn()} aria-label="Back on the road (R)"><RotateCcw size={18} /></button>
+      <button class="chip icon" onclick={() => game?.respawn()} aria-label="Back on the road ({keyOf(driveKeys, 'respawn')})"><RotateCcw size={18} /></button>
       {#if fullscreen !== null}
         <button class="chip icon" onclick={toggleFullscreen} aria-label="Full screen">
           {#if fullscreen}<Minimize size={18} />{:else}<Maximize size={18} />{/if}
@@ -323,7 +335,7 @@
             <p>Satellite ground: Sentinel-2 cloudless 2016 by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016).</p>
           </div>
         {/if}
-        <p class="keys">WASD or arrows drive, Space drifts, H honks, L lights, R back on the road, C camera, P photo, M places. Gamepads work too.</p>
+        <button class="ghost small" onclick={showControls}>Controls</button>
       </section>
     {/if}
 
@@ -581,12 +593,6 @@
   .credits-list ul {
     margin: 0 0 6px;
     padding-left: 16px;
-  }
-  .keys {
-    margin: 0;
-    color: var(--text-faint);
-    font-size: 13px;
-    line-height: 1.45;
   }
   .photo-bar {
     position: absolute;

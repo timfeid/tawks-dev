@@ -253,6 +253,46 @@ pub const POWER_AREA: Rect = Rect::new(-12.6, 27., -5.4, 35.);
 pub const JAIL_AREA: Rect = Rect::new(25.6, -36., 31.4, -24.8);
 pub const GARAGE_AREA: Rect = Rect::new(-31.2, -36., -25.9, -24.8);
 
+/// A lock-up the escape van may wait in. Every one has the same shape: a
+/// front door on its north wall and a wider back door on its south wall.
+#[derive(Clone, Copy, Debug)]
+pub struct Garage {
+    pub id: &'static str,
+    pub area: Rect,
+    /// Where the van stands inside.
+    pub van: (f32, f32),
+    /// The x of both doors.
+    door: f32,
+}
+
+/// The van moves between these from job to job.
+pub const GARAGES: [Garage; 4] = [
+    Garage {
+        id: "garage",
+        area: GARAGE_AREA,
+        van: (-28.5, -30.),
+        door: -28.,
+    },
+    Garage {
+        id: "garage_east",
+        area: Rect::new(49.35, -5.6, 54.65, 5.6),
+        van: (52., 0.4),
+        door: 52.5,
+    },
+    Garage {
+        id: "garage_west",
+        area: Rect::new(-54.65, -5.6, -49.35, 5.6),
+        van: (-52., 0.4),
+        door: -51.5,
+    },
+    Garage {
+        id: "garage_south",
+        area: Rect::new(-2.65, -36.4, 2.65, -25.2),
+        van: (0., -30.4),
+        door: 0.5,
+    },
+];
+
 /// The buildings you can walk into.
 pub fn heist_buildings() -> &'static [Building] {
     static B: OnceLock<Vec<Building>> = OnceLock::new();
@@ -325,23 +365,32 @@ pub fn heist_buildings() -> &'static [Building] {
                     item(26.05, -28.3, 26.75, -25.7, 0.5, "bench"),
                 ],
             ),
+        ]
+        .into_iter()
+        .chain(GARAGES.iter().map(|g| {
+            // A leaked pair of door lists per garage, built once.
+            let north: &'static [(f32, f32)] = Box::leak(Box::new([(g.door, DOOR)]));
+            let south: &'static [(f32, f32)] = Box::leak(Box::new([(g.door, 3.)]));
+            let [x0, _] = g.area.min;
+            let [_, z1] = g.area.max;
             build(
                 Kind::Garage,
-                GARAGE_AREA,
-                shell(GARAGE_AREA, &[(-28., DOOR)], &[(-28., 3.)], &[], &[]),
+                g.area,
+                shell(g.area, north, south, &[], &[]),
                 vec![],
                 vec![Room {
-                    id: "garage",
-                    area: GARAGE_AREA,
+                    id: g.id,
+                    area: g.area,
                 }],
-                vec![item(-30.9, -26.9, -30.3, -25.1, 1.8, "shelf")],
-            ),
-        ]
+                vec![item(x0 + 0.3, z1 - 2.1, x0 + 0.9, z1 - 0.3, 1.8, "shelf")],
+            )
+        }))
+        .collect()
     })
 }
 
 /// Half sizes of the town building models at scale one.
-fn model_half(model: &str) -> Option<(f32, f32)> {
+pub(crate) fn model_half(model: &str) -> Option<(f32, f32)> {
     Some(match model.strip_prefix("town-building-")? {
         "a" => (0.44, 0.47),
         "b" => (0.49, 0.47),
@@ -365,7 +414,7 @@ fn model_half(model: &str) -> Option<(f32, f32)> {
 }
 
 /// Pulls a building's edge back off any street it overhangs.
-fn off_streets(mut r: Rect) -> Rect {
+pub(crate) fn off_streets(mut r: Rect) -> Rect {
     for axis in 0..2 {
         let center = (r.min[axis] + r.max[axis]) / 2.;
         for s in STREETS {

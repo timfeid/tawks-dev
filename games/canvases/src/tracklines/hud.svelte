@@ -1,191 +1,903 @@
 <script lang="ts">
-  import { TrainFront, Pause, Play, Maximize2, Minimize2, Scan, Ticket, X, Check, Users, Trophy, Layers, Map } from '@lucide/svelte';
-  import type { Card, Game, TicketView } from './types';
+  import type { Snippet } from 'svelte';
+  import { Button } from '@tawks/ui/button';
+  import {
+    TrainFront, Maximize2, Minimize2, Scan, Ticket, X, Check, Trophy, Lightbulb, CircleHelp, Plus, Minus, Layers,
+    TriangleAlert, Route, Gamepad2, Hourglass, Play, GraduationCap, KeyRound, Waves, EyeOff, Square, SquareCheck, CircleX,
+    Volume2, VolumeX,
+  } from '@lucide/svelte';
+  import { CARD_HEX, CARD_LABEL, CARD_ORDER, CARD_SHAPE } from './symbols';
+  import type { Act, AiLevel, Card, Game, LogLine, Payment, RouteColor, TicketView } from './types';
+  import type { IntroStep } from './intro';
 
-  let { game, colors, labels, playerColor, paused, fullscreen, togglePause, toggleFullscreen, fitMap, submit,
-    selectedId, closeRoute, claim, offerKeep, toggleOffer, keepTickets, previewTicket, clearTicket, mobilePanel = $bindable('map') }: {
-    mobilePanel?: 'map' | 'cards' | 'tickets' | 'crews';
-    game: Game;
-    colors: Record<string, string>;
-    labels: Record<string, string>;
-    playerColor: (id: string) => string;
-    paused: boolean;
+  let {
+    game, playerColor, act, fullscreen, toggleFullscreen, fitMap, zoomIn, zoomOut, selected, select, popover,
+    focusTicket, showTicket, hintsOn, toggleHints, gamepadOn, muted, toggleMuted, notice, dismissNotice, say, ticker, helpOpen = $bindable(false),
+    introOffered, introStep, startIntro, skipIntro, finishIntro, introNext, introAvailable, insets = $bindable({ top: 0, bottom: 0 }), children,
+  }: {
+    game: Game | null;
+    playerColor: (id: string | null | undefined) => string;
+    act: (action: Act) => void;
     fullscreen: boolean;
-    togglePause: () => void;
     toggleFullscreen: () => void;
     fitMap: () => void;
-    submit: (action: string, payload?: Record<string, any>) => void;
-    selectedId: number | null;
-    closeRoute: () => void;
-    claim: (id: number, card: Card) => void;
-    offerKeep: Set<number>;
-    toggleOffer: (id: number) => void;
-    keepTickets: () => void;
-    previewTicket: (ticket: TicketView) => void;
-    clearTicket: () => void;
+    zoomIn: () => void;
+    zoomOut: () => void;
+    selected: number | null;
+    select: (id: number | null) => void;
+    popover: { x: number; y: number } | null;
+    focusTicket: number | null;
+    showTicket: (id: number | null) => void;
+    hintsOn: boolean;
+    toggleHints: () => void;
+    gamepadOn: boolean;
+    muted: boolean;
+    toggleMuted: () => void;
+    notice: { id: number; text: string } | null;
+    dismissNotice: () => void;
+    say: (text: string) => void;
+    ticker: LogLine[];
+    helpOpen?: boolean;
+    introOffered: boolean;
+    introStep: (IntroStep & { at: number; of: number; nudge: string | null }) | null;
+    startIntro: () => void;
+    skipIntro: () => void;
+    finishIntro: () => void;
+    introNext: () => void;
+    introAvailable: boolean;
+    /** How much of the map the panels at its top and bottom edges cover, so the camera can frame around them. */
+    insets?: { top: number; bottom: number };
+    children: Snippet;
   } = $props();
-  const viewer = $derived(game.viewer);
-  const selected = $derived(game.routes.find((route) => route.id === selectedId));
-  const options = $derived(viewer?.claimable.find((route) => route.route === selectedId)?.options ?? []);
-  const activeName = $derived(game.players.find((player) => player.id === game.active_player_id)?.name ?? '');
-  const cityName = (id: string) => game.cities.find((city) => city.id === id)?.name ?? id;
-  // A touch preview stays on the board when the player closes the drawer.
-  const clearHover = () => { if (window.matchMedia('(hover: hover)').matches) clearTicket(); };
-  const offerKey = $derived(viewer?.ticket_offer.map(ticket => ticket.id).join(',') ?? '');
-  $effect(() => { mobilePanel = game.stage !== 'playing' ? 'cards' : offerKey ? 'tickets' : 'map'; });
-  $effect(() => { if (selectedId !== null) mobilePanel = 'tickets'; });
+
+  const viewer = $derived(game?.viewer ?? null);
+  const me = $derived(viewer?.id ?? '');
+  const players = $derived(game?.players ?? []);
+  const active = $derived(players.find((p) => p.id === game?.active_player_id) ?? null);
+  const host = $derived(players.find((p) => p.is_host) ?? null);
+  const myTurn = $derived(!!viewer?.is_active && game?.stage === 'playing');
+  const mySeat = $derived(players.find((p) => p.id === me) ?? null);
+  const who = (id: string) => (id === me ? 'You' : players.find((p) => p.id === id)?.name ?? 'Someone');
+  const cityName = (id: string) => game?.cities.find((city) => city.id === id)?.name ?? id;
+  const routeOf = (id: number | null) => game?.routes.find((route) => route.id === id) ?? null;
+  const routeName = (id: number) => {
+    const route = routeOf(id);
+    return route ? `${cityName(route.from)} to ${cityName(route.to)}` : 'a route';
+  };
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const cardWords = (card: Card) => (card === 'wild' ? 'a face-up wild' : `a face-up ${card} card`);
+  const paymentWords = (p: Payment) =>
+    [p.count ? `${p.count} ${CARD_LABEL[p.card].toLowerCase()}` : '', p.wilds ? `${p.wilds} wild` : '', p.extra ? `${p.extra} more of any kind` : '']
+      .filter(Boolean).join(' + ');
+  const costWords = (color: RouteColor, length: number) =>
+    color === 'any' ? `${plural(length, 'card')} of any one color` : `${plural(length, `${color} card`)}`;
+  const LEVELS: { level: AiLevel; label: string }[] = [
+    { level: 'easy', label: 'Easy' }, { level: 'steady', label: 'Steady' }, { level: 'sharp', label: 'Sharp' },
+  ];
+  const regionWords = (region: number) =>
+    region <= 2 ? 'the East, as far west as Omaha and Houston. The plains, the Rockies and the West are out of play'
+    : region === 3 ? 'the East and the plains as far as Denver. The mountain cities and the West Coast are out of play'
+    : region === 4 ? 'everything but the West Coast, with both tracks of a double route open'
+    : 'the whole map, with both tracks of a double route open';
+
+  // ---- whose turn, and what they can do --------------------------------------
+
+  const turnsUntilMine = $derived.by(() => {
+    if (!game || !mySeat || !active) return null;
+    return (mySeat.seat - active.seat + players.length) % players.length;
+  });
+  const offered = $derived(viewer?.ticket_offer ?? []);
+  const opening = $derived(game?.stage === 'playing' && offered.length > 0 && !(myTurn && game?.phase === 'choosing_tickets'));
+  const status = $derived.by(() => {
+    if (!game) return { tone: 'idle', title: 'Setting up the board', detail: '' };
+    if (introStep?.id === 'done') return { tone: 'idle', title: 'Intro complete', detail: 'Press Finish to go to the table.' };
+    if (introStep) {
+      return myTurn || introStep.wants === 'read' || introStep.wants === 'ticket'
+        ? { tone: 'you', title: 'Your turn', detail: 'This is the intro. Follow the step on the map.' }
+        : { tone: 'wait', title: 'Practice AI is playing', detail: 'You are next.' };
+    }
+    if (game.stage === 'lobby') {
+      if (!viewer?.seated) return { tone: 'idle', title: 'Rails', detail: 'Take a seat to play.' };
+      if (viewer.is_host) return { tone: 'idle', title: 'Rails', detail: players.length < 2 ? 'Add a practice opponent or wait for a friend.' : 'Start when everyone is in.' };
+      return { tone: 'idle', title: 'Rails', detail: `Waiting for ${host?.name ?? 'the host'} to start.` };
+    }
+    if (game.stage === 'finished') {
+      const winner = game.winner_id ? who(game.winner_id) : 'Nobody';
+      return { tone: 'idle', title: `${winner} ${winner === 'You' ? 'win' : 'wins'}`, detail: 'The game is over. Every ticket is shown below.' };
+    }
+    if (!viewer?.seated) return { tone: 'wait', title: `${active?.name ?? 'Someone'} is playing`, detail: 'You are watching. Join the next game to play.' };
+    if (opening) return { tone: 'you', title: `Choose your opening tickets: keep at least ${viewer.must_keep}`, detail: 'Everyone chooses at once. Kept tickets add their points if joined and take them away if not.' };
+    if (myTurn) {
+      if (game.phase === 'choosing_tickets') return { tone: 'you', title: 'Your turn: keep at least 1 ticket', detail: 'Each one kept is +points if joined, the same minus if still open at the end.' };
+      if (game.phase === 'drew_one') return { tone: 'you', title: 'Your turn: take 1 more card', detail: 'From the face-up row (not a wild) or the deck.' };
+      const options = [
+        viewer.cards_to_take ? 'take 2 cards (a face-up wild is the whole draw)' : '',
+        viewer.can_build ? 'build a glowing route' : '',
+        viewer.can_take_tickets ? 'take tickets' : '',
+      ].filter(Boolean);
+      const sentence = options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options[options.length - 1]}` : options[0] ?? '';
+      return { tone: 'you', title: 'Your turn', detail: sentence ? `${sentence[0].toUpperCase()}${sentence.slice(1)}.` : '' };
+    }
+    const waitingOn = players.filter((p) => p.choosing).map((p) => p.name);
+    if (waitingOn.length) return { tone: 'wait', title: `${active?.name ?? 'Someone'} is up`, detail: `Waiting for ${waitingOn.join(', ')} to choose opening tickets.` };
+    const wait = turnsUntilMine === 1 ? 'You are next.' : turnsUntilMine ? `You play after ${turnsUntilMine - 1} more.` : '';
+    return { tone: 'wait', title: `${active?.name ?? 'Someone'} is playing`, detail: wait };
+  });
+
+  // The server says how long is left when the view is made; count on from there.
+  let clockSetAt = $state(0);
+  let now = $state(0);
+  $effect(() => {
+    void game?.turn_seconds_left;
+    void game?.turn;
+    clockSetAt = performance.now();
+    now = clockSetAt;
+    if (game?.turn_seconds_left == null) return;
+    const timer = setInterval(() => (now = performance.now()), 1000);
+    return () => clearInterval(timer);
+  });
+  const secondsLeft = $derived(
+    game?.turn_seconds_left == null ? null : Math.max(0, Math.round(game.turn_seconds_left - (now - clockSetAt) / 1000)),
+  );
+
+  const whyNotNow = $derived.by(() => {
+    if (!game || game.stage !== 'playing') return 'The game has not started yet.';
+    if (!viewer?.seated) return 'You are watching this game. Join the next one to play.';
+    if (offered.length) return `Choose which tickets to keep first: at least ${viewer.must_keep}.`;
+    if (!myTurn) return `It is ${active?.name ?? 'someone else'}'s turn. Yours is coming up.`;
+    return null;
+  });
+
+  const hint = $derived.by(() => {
+    const suggestion = viewer?.suggestion;
+    if (!hintsOn || !suggestion || !game || (!myTurn && !opening)) return null;
+    switch (suggestion.kind) {
+      case 'build': return { text: `build ${routeName(suggestion.route)}`, route: suggestion.route };
+      case 'buy_rights': return { text: `buy running rights over ${routeName(suggestion.route)}`, route: suggestion.route };
+      case 'washout': return { text: `wash out ${routeName(suggestion.route)}`, route: suggestion.route };
+      case 'take_card': {
+        const card = suggestion.slot === null ? null : game.market[suggestion.slot];
+        return { text: card ? `take the ${CARD_LABEL[card].toLowerCase()} card` : 'take a card from the deck', route: null };
+      }
+      case 'take_tickets': return { text: 'take tickets', route: null };
+      case 'keep_tickets': return { text: `keep ${plural(suggestion.keep.length, 'marked ticket')}`, route: null };
+    }
+  });
+  const hintSlot = $derived(hintsOn && myTurn && viewer?.suggestion?.kind === 'take_card' ? viewer.suggestion.slot : undefined);
+  const hintKeep = $derived(new Set(hintsOn && viewer?.suggestion?.kind === 'keep_tickets' ? viewer.suggestion.keep : []));
+  const openStake = $derived(viewer?.projection.tickets_open ?? 0);
+
+  function describe(line: LogLine): string | null {
+    const name = 'player' in line ? who(line.player) : '';
+    switch (line.kind) {
+      case 'took_card': return `${name} took ${line.card ? cardWords(line.card) : 'a card from the deck'}`;
+      case 'market_cleared': return 'Three wilds showed face up, so the row was dealt again';
+      case 'built': return `${name} built ${routeName(line.route)} for ${plural(line.points, 'point')}${line.repaired ? ', repairing the washout' : ''}`;
+      case 'rights': return `${name} bought running rights over ${routeName(line.route)}. ${who(line.owner)} scored ${line.points} for it`;
+      case 'washout': return `${name} washed out ${routeName(line.route)}. Building it now costs ${game?.washout_repair ?? 2} more cards`;
+      case 'took_tickets': return `${name} kept ${plural(line.kept, 'ticket')}`;
+      case 'skipped': return `${name} had no move and ${name === 'You' ? 'were' : 'was'} skipped`;
+      case 'autoplayed': return `${name} ran out of time, so the practice AI played the turn`;
+      case 'last_round': return `${name} ${name === 'You' ? 'are' : 'is'} down to ${game?.last_round_cars ?? 2} cars or fewer. Everyone else gets one more turn`;
+      default: return null;
+    }
+  }
+  // Your own draws are already in front of you; the feed is for what you might have missed.
+  const ownDraw = (line: LogLine) => (line.kind === 'took_card' || line.kind === 'took_tickets') && line.player === me;
+  const tickerLines = $derived(ticker.flatMap((line) => {
+    const text = ownDraw(line) ? null : describe(line);
+    const hit = (line.kind === 'washout' || line.kind === 'built') && line.player !== me;
+    return text ? [{ seq: line.seq, text, player: 'player' in line ? line.player : '', good: false, hit }] : [];
+  }).slice(-3));
+
+  // ---- cards -------------------------------------------------------------------
+
+  const hand = $derived(CARD_ORDER.flatMap((card) => {
+    const count = viewer?.hand.find((h) => h.card === card)?.count ?? 0;
+    return count ? [{ card, count }] : [];
+  }));
+  const handSize = $derived(hand.reduce((sum, item) => sum + item.count, 0));
+  const takeLabel = $derived(
+    !myTurn || !viewer?.cards_to_take ? 'Face-up cards' : viewer.cards_to_take === 2 ? 'Take 2 cards' : 'Take 1 more card',
+  );
+  function takeCard(slot: number | null) {
+    if (whyNotNow) return say(whyNotNow);
+    if (!viewer?.cards_to_take) return say(game?.phase === 'start' ? 'There are no cards left to take.' : 'Finish choosing tickets first.');
+    if (slot !== null && !viewer.market_open[slot]) return say('A face-up wild is a whole draw, so it cannot be your second card. Take another card or the deck.');
+    act({ kind: 'draw_card', slot });
+  }
+  function takeTickets() {
+    if (whyNotNow) return say(whyNotNow);
+    if (game?.phase === 'drew_one') return say('You already took a card this turn. Take one more to finish your turn.');
+    if (!viewer?.can_take_tickets) return say(viewer?.ticket_refusal ?? 'You cannot take tickets right now.');
+    act({ kind: 'draw_tickets' });
+  }
+
+  // ---- the selected route ------------------------------------------------------
+
+  const route = $derived(routeOf(selected));
+  const offer = $derived(viewer?.offers.find((o) => o.route === selected) ?? null);
+  let payWith = $state<Card | null>(null);
+  $effect(() => {
+    void selected;
+    payWith = null;
+  });
+  const freshTurn = $derived(myTurn && game?.phase === 'start' && !offered.length);
+  const payment = $derived(offer?.payments.find((p) => p.card === payWith) ?? offer?.payments[0] ?? null);
+  const rightsPayment = $derived(offer?.rights.find((p) => p.card === payWith) ?? offer?.rights[0] ?? null);
+  const canBuildNow = $derived(freshTurn && !!payment);
+  const canCrossNow = $derived(freshTurn && !!rightsPayment && !!route?.owner && route.owner !== me);
+  const canWashNow = $derived(freshTurn && !!offer?.can_wash);
+  const payChoices = $derived(canBuildNow ? offer?.payments ?? [] : canCrossNow ? offer?.rights ?? [] : []);
+  const routeTickets = $derived(
+    (viewer?.tickets ?? []).flatMap((t, i) => (selected !== null && !t.done && t.path.includes(selected) ? [String.fromCharCode(65 + i)] : [])),
+  );
+  const holdsRights = $derived(selected !== null && !!mySeat?.rights.includes(selected));
+  const routeNote = $derived.by(() => {
+    if (!route || !game) return null;
+    if (!route.in_play) return `This part of the map is out of play with ${plural(game.seats, 'player')}.`;
+    if (route.owner) {
+      if (route.owner === me) return 'You built this route.';
+      if (holdsRights) return `${who(route.owner)} built this route. You hold running rights over it, so it joins your tickets.`;
+      if (canCrossNow) return null;
+      return offer?.rights_refusal ?? `${who(route.owner)} built this route. It is closed to everyone else.`;
+    }
+    if (!viewer?.seated) return 'You are watching this game. Join the next one to build.';
+    if (offer?.refusal) return offer.refusal;
+    if (canBuildNow) return null;
+    if (!myTurn) return 'You hold the cards for this. Build it on your turn.';
+    if (game.phase === 'drew_one') return 'You already took a card this turn. Take one more, then build this next turn.';
+    return 'Choose your tickets first.';
+  });
+  let stageSize = $state({ width: 0, height: 0 });
+  let routePanel = $state({ width: 280, height: 220 });
+  // Above the route when there is room, below it otherwise, and always inside the map.
+  const routePlace = $derived.by(() => {
+    if (!popover) return '';
+    const inside = (value: number, size: number, room: number) => Math.round(Math.max(8, Math.min(value, room - size - 8)));
+    const { width, height } = routePanel;
+    const above = popover.y - 24 - height;
+    const below = popover.y + 28;
+    if (above >= 8 || below + height <= stageSize.height - 8) {
+      return `left:${inside(popover.x - width / 2, width, stageSize.width)}px; top:${above >= 8 ? Math.round(above) : below}px`;
+    }
+    // A short stage has no room above or below, so the panel stands beside the route instead of on it.
+    const right = popover.x + 36;
+    const left = right + width <= stageSize.width - 8 ? right : popover.x - 36 - width;
+    return `left:${inside(left, width, stageSize.width)}px; top:${inside(popover.y - height / 2, height, stageSize.height)}px`;
+  });
+  let buildButton = $state<HTMLButtonElement | null>(null);
+  // The panel is drawn a frame after the route is selected, so wait for the button itself.
+  $effect(() => {
+    if (selected !== null && (canBuildNow || canCrossNow) && buildButton) buildButton.focus({ preventScroll: true });
+  });
+  function build() {
+    if (!route) return;
+    if (canBuildNow && payment) act({ kind: 'claim_route', route: route.id, color: payment.card });
+    else if (canCrossNow && rightsPayment) act({ kind: 'buy_rights', route: route.id, color: rightsPayment.card });
+  }
+
+  // ---- tickets -----------------------------------------------------------------
+
+  const tickets = $derived((viewer?.tickets ?? []).map((t, i) => ({ ...t, letter: String.fromCharCode(65 + i) })));
+  const built = (t: TicketView) => t.path.length - t.missing.length;
+  const ticketProgress = (t: TicketView) =>
+    t.done ? 'Joined'
+    : t.lost ? t.lost
+    : t.out_of_reach ? `Out of reach: needs ${plural(t.cars_needed, 'car')}, you have ${mySeat?.cars ?? 0}`
+    : built(t) === 0 ? `Needs ${plural(t.cars_needed, 'car')}${t.rights.length ? ' and running rights' : ''}`
+    : `${built(t)} of ${plural(t.path.length, 'route')} built, ${plural(t.cars_needed, 'car')} to go`;
+  const stake = (t: TicketView) => `Adds ${t.points} at the end if the two cities are joined. Takes ${t.points} away if not.`;
+  let keep = $state<number[]>([]);
+  // A new offer starts with nothing ticked; a fresh view of the same offer keeps the ticks.
+  const offerKey = $derived(offered.map((t) => t.id).join());
+  let tickedFor = '';
+  $effect(() => {
+    if (offerKey === tickedFor) return;
+    tickedFor = offerKey;
+    keep = [];
+  });
+  const toggleKeep = (id: number) => (keep = keep.includes(id) ? keep.filter((k) => k !== id) : [...keep, id]);
+  const offerWords = (t: TicketView) => {
+    const cars = mySeat?.cars ?? 0;
+    const parts = [`About ${plural(t.cars_needed, 'car')} of track; you have ${cars}`];
+    if (t.shared_cars) parts.push(`${t.shared_cars} of them shared with your other tickets`);
+    if (t.rights.length) parts.push('the cheapest way crosses rival track');
+    if (t.out_of_reach) parts.push('more cars than you have');
+    return parts.join(', ') + '.';
+  };
+
+  // ---- end of game -------------------------------------------------------------
+
+  const standings = $derived([...players].sort((a, b) => b.score - a.score || b.tickets_done - a.tickets_done));
+  let resultsOpen = $state(true);
+  // Open the scores when the game ends, not on every later view, so "Look at the board" stays put.
+  const finished = $derived(game?.stage === 'finished');
+  $effect(() => {
+    if (finished) resultsOpen = true;
+  });
+  let confirmEnd = $state(false);
+  const leastCars = $derived(players.length ? Math.min(...players.map((p) => p.cars)) : 0);
+
+  let coachHeight = $state(0);
+  let offerHeight = $state(0);
+  const choosing = $derived(game?.stage === 'playing' && offered.length > 0);
+  $effect(() => {
+    const next = { top: introStep ? coachHeight + 16 : 0, bottom: choosing ? offerHeight + 16 : 0 };
+    if (next.top !== insets.top || next.bottom !== insets.bottom) insets = next;
+  });
 </script>
 
-<div class="hud" data-panel={mobilePanel}>
-  <header class="topbar">
-    <div class="identity"><TrainFront size={25} strokeWidth={1.5} /><div><h1>TRACKLINES</h1><span>NORTH AMERICA / 26 STATIONS</span></div></div>
-    <div class="status" class:active={viewer?.is_active}>
-      <span class="status-dot"></span>
-      {#if game.stage === 'lobby'}Boarding open{:else if game.stage === 'finished'}Journey complete{:else if viewer?.ticket_offer.length}Choose your destinations{:else if viewer?.is_active}Your turn{:else}{activeName}'s turn{/if}
-      {#if game.stage === 'playing'}<small>{game.final_round ? 'FINAL ROUND' : `ROUND ${game.round}`}</small>{/if}
+{#snippet shape(color: RouteColor, size: number)}
+  <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" class="shrink-0">
+    <path d={CARD_SHAPE[color]} fill={CARD_HEX[color]} fill-rule="evenodd" stroke="#0b1213" stroke-width="1.6" stroke-linejoin="round" />
+  </svg>
+{/snippet}
+
+{#snippet seat(id: string)}
+  {@const p = players.find((player) => player.id === id)}
+  <span class="seat" style="background:{playerColor(id)}">{(p?.seat ?? 0) + 1}</span>
+{/snippet}
+
+<div class="hud text-foreground" data-stage={game?.stage ?? 'loading'}>
+  <header class="banner" data-tone={status.tone}>
+    <div class="status" role="status" aria-live="polite">
+      {#if active && game?.stage === 'playing'}{@render seat(active.id)}{:else}<TrainFront size={20} class="text-muted-foreground" />{/if}
+      <div class="min-w-0">
+        <div class="status-title">{status.title}</div>
+        {#if status.detail}<div class="status-detail">{status.detail}</div>{/if}
+      </div>
+      {#if game?.last_round && game.stage === 'playing'}
+        <span class="pill warn" data-last-round><Hourglass size={13} /> Last round: {plural(game.last_round.turns_left, 'turn')} left.{openStake ? ` Your open tickets cost ${openStake} if not joined.` : ''}</span>
+      {:else if game?.stage === 'playing' && leastCars <= game.last_round_cars + 6}
+        <span class="pill" class:warn={leastCars <= game.last_round_cars + 3} data-ending-soon title="When someone is down to {game.last_round_cars} cars or fewer, everyone else takes one more turn and the game ends.">Ends at {game.last_round_cars} cars. Fewest now: {leastCars}.{openStake ? ` Your open tickets: ${openStake} at stake.` : ''}</span>
+      {/if}
+      {#if game?.stage === 'playing' && secondsLeft !== null && secondsLeft <= 30}
+        <span class="pill" class:warn={myTurn} data-clock title="When the time runs out the practice AI plays this turn so the table keeps moving.">
+          <Hourglass size={13} /> {myTurn ? `${secondsLeft}s to move` : `${secondsLeft}s, then the practice AI plays for ${active?.name ?? 'them'}`}
+        </span>
+      {/if}
     </div>
-    <nav class="map-controls" aria-label="Map controls">
-      <button class="icon-button" onclick={togglePause} aria-label={paused ? 'Resume trains' : 'Pause trains'} title={paused ? 'Resume trains' : 'Pause trains'}>{#if paused}<Play size={17} />{:else}<Pause size={17} />{/if}</button>
-      <button class="icon-button" onclick={fitMap} aria-label="Fit map" title="Fit map"><Scan size={18} /></button>
-      <button class="icon-button" onclick={toggleFullscreen} aria-label={fullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'}>{#if fullscreen}<Minimize2 size={18} />{:else}<Maximize2 size={18} />{/if}</button>
+    <nav class="tools" aria-label="Board tools">
+      {#if game?.stage === 'playing'}
+        <Button variant={hintsOn ? 'secondary' : 'ghost'} size="icon" aria-pressed={hintsOn} aria-label={hintsOn ? 'Turn suggestions off' : 'Turn suggestions on'} title={hintsOn ? 'Suggestions are on' : 'Suggestions are off'} data-hints-toggle onclick={toggleHints}><Lightbulb /></Button>
+      {/if}
+      <Button variant="ghost" size="icon" aria-pressed={muted} aria-label={muted ? 'Turn sound on' : 'Turn sound off'} title={muted ? 'Sound is off' : 'Sound is on'} data-sound-toggle onclick={toggleMuted}>{#if muted}<VolumeX />{:else}<Volume2 />{/if}</Button>
+      <Button variant={helpOpen ? 'secondary' : 'ghost'} size="icon" aria-label="How to play" title="How to play" onclick={() => (helpOpen = !helpOpen)}><CircleHelp /></Button>
+      <span class="zoom-tools">
+        <Button variant="ghost" size="icon" aria-label="Zoom out" title="Zoom out" onclick={zoomOut}><Minus /></Button>
+        <Button variant="ghost" size="icon" aria-label="Zoom in" title="Zoom in" onclick={zoomIn}><Plus /></Button>
+      </span>
+      <Button variant="ghost" size="icon" aria-label="Show the whole map" title="Show the whole map" onclick={fitMap}><Scan /></Button>
+      <Button variant="ghost" size="icon" aria-label={fullscreen ? 'Leave full screen' : 'Full screen'} title={fullscreen ? 'Leave full screen' : 'Full screen'} onclick={toggleFullscreen}>{#if fullscreen}<Minimize2 />{:else}<Maximize2 />{/if}</Button>
     </nav>
   </header>
 
-  <aside class="roster" aria-label="Players">
-    <button class="mobile-close" onclick={() => mobilePanel = 'map'} aria-label="Close crews"><span>CREWS</span><X size={18} /></button>
-    <div class="section-label"><Users size={12} /> CREWS <span>{game.players.length}/5</span></div>
-    {#each game.players as player (player.id)}
-      <div class="player" class:current={player.is_active} style="--player:{playerColor(player.id)}">
-        <div class="player-name"><i></i><strong>{player.name}</strong>{#if player.is_ai}<small>AI</small>{/if}<b>{player.score}</b></div>
-        <div class="player-stats"><span>{player.trains} trains</span><span>{player.hand_size} cards</span></div>
-      </div>
-    {/each}
-    {#if game.stage === 'lobby'}<p class="roster-note">{5 - game.players.length} open seats<br />Invite friends or add a practice AI.</p>{/if}
-  </aside>
+  <div class="stage" bind:clientWidth={stageSize.width} bind:clientHeight={stageSize.height}>
+    {@render children()}
 
-  {#if game.stage === 'playing' && viewer}
-    <aside class="inspector" aria-label="Route planning">
-      <button class="mobile-close" onclick={() => mobilePanel = 'map'} aria-label="Close planning"><span>BACK TO MAP</span><X size={18} /></button>
-      {#if viewer.ticket_offer.length}
-        <div class="section-label"><Ticket size={14} /> DESTINATIONS <span>{offerKeep.size}/{viewer.must_keep}+</span></div>
-        <h2>Choose tickets</h2>
-        <p>Keep at least {viewer.must_keep}. Tap or hover a ticket to trace it on the map.</p>
-        <div class="ticket-list">
-          {#each viewer.ticket_offer as ticket (ticket.id)}
-            <label class="ticket-row" class:checked={offerKeep.has(ticket.id)} onmouseenter={() => previewTicket(ticket)} onmouseleave={clearHover}>
-              <input type="checkbox" checked={offerKeep.has(ticket.id)} onchange={() => { toggleOffer(ticket.id); previewTicket(ticket); }} onfocus={() => previewTicket(ticket)} onblur={clearHover} />
-              <span>{ticket.from_name}<small>to {ticket.to_name}</small></span><b>{ticket.points}<small>PTS</small></b>
-            </label>
-          {/each}
-        </div>
-        <button class="primary wide" disabled={offerKeep.size < viewer.must_keep} onclick={keepTickets}>Keep {offerKeep.size} tickets</button>
-        <p class="fine-print">Unfinished tickets cost their points at the end.</p>
-      {:else if selected}
-        <div class="section-label"><TrainFront size={14} /> ROUTE DETAILS <button class="close" onclick={closeRoute} aria-label="Close route"><X size={16} /></button></div>
-        <h2>{cityName(selected.from)}<small>to {cityName(selected.to)}</small></h2>
-        <div class="route-facts"><span style="--card:{colors[selected.color]}"><i></i>{labels[selected.color]}</span><span>{selected.length} cards + trains</span><b>{selected.points} pts</b></div>
-        {#if selected.owner}
-          <p>Claimed by {game.players.find((player) => player.id === selected.owner)?.name}.</p>
-        {:else if options.length}
-          {#each options as option (option.card)}
-            <button class="primary wide claim" onclick={() => claim(selected!.id, option.card)}>Claim with {selected.length - option.locomotives} {labels[option.card]}{#if option.locomotives} + {option.locomotives} locomotive{option.locomotives === 1 ? '' : 's'}{/if}</button>
-          {/each}
-        {:else}<p>{viewer.is_active && game.phase === 'start' ? 'You do not hold the cards for this route.' : 'Open route. Claim it on your turn.'}</p>{/if}
-      {:else}
-        <div class="section-label"><Ticket size={14} /> YOUR DESTINATIONS <span>{viewer.tickets.filter((ticket) => ticket.completed).length}/{viewer.tickets.length}</span></div>
-        {#each viewer.tickets as ticket (ticket.id)}
-          <button class="ticket-row saved" class:checked={ticket.completed} onmouseenter={() => previewTicket(ticket)} onmouseleave={clearHover} onfocus={() => previewTicket(ticket)} onblur={clearHover} onclick={() => previewTicket(ticket)}>
-            {#if ticket.completed}<Check size={14} />{:else}<Ticket size={14} />{/if}
-            <span>{ticket.from_name}<small>to {ticket.to_name}</small></span><b>{ticket.points}<small>PTS</small></b>
-          </button>
-        {/each}
-        <p class="fine-print">Select a line on the map to see its cost and claim it.</p>
-      {/if}
-    </aside>
-  {/if}
-
-  <footer class="command-dock" class:playing={game.stage === 'playing'} aria-label="Game controls">
-    <button class="mobile-close" onclick={() => mobilePanel = 'map'} aria-label="Close game controls"><span>{game.stage === 'playing' ? 'CARDS' : 'BOARDING'}</span><X size={18} /></button>
-    {#if game.stage === 'lobby'}
-      <div class="boarding-copy"><div class="section-label">YOUR NEXT JOURNEY</div><h2>Build a line across the continent.</h2><p>Claim tracks. Connect your destinations. Two to five players.</p></div>
-      <div class="boarding-actions">
-        {#if !viewer?.seated}<button class="primary" onclick={() => submit('join')} disabled={game.players.length >= 5}><TrainFront size={17} /> {game.players.length >= 5 ? 'Table full' : 'Take a seat'}</button>{/if}
-        {#if viewer?.is_host}
-          <button class="secondary" onclick={() => submit('add_ai')} disabled={game.players.length >= 5}>Add a practice AI</button>
-          <button class="primary" onclick={() => submit('start')} disabled={game.players.length < 2}><Play size={16} /> Start game</button>
-        {:else if viewer?.seated}<span class="waiting">Seat reserved. Waiting for the host.</span>{/if}
-      </div>
-    {:else if game.stage === 'finished'}
-      <div class="boarding-copy"><div class="section-label"><Trophy size={14} /> FINAL STANDINGS</div><h2>{game.players.find((player) => player.id === game.winner_id)?.name ?? 'Nobody'} wins</h2>
-        <div class="standings">{#each game.standings as row, i}<span title="{row.tickets_done} completed, {row.tickets_missed} missed{row.longest_path ? ', longest line' : ''}">{i + 1}. {row.name} <b>{row.score}</b></span>{/each}</div>
-      </div>
-      <button class="primary" onclick={() => submit('reset')}>Play again</button>
-    {:else if viewer}
-      <section class="hand" aria-label="Your hand"><div class="section-label"><Layers size={13} /> YOUR HAND <span>{viewer.hand.reduce((sum, item) => sum + item.count, 0)} CARDS</span></div>
-        <div class="hand-cards">{#each viewer.hand as item (item.card)}<div class="hand-card" style="--card:{colors[item.card]}" title={labels[item.card]}><span>{labels[item.card]}</span><b>{item.count}</b></div>{/each}{#if !viewer.hand.length}<p>No cards yet</p>{/if}</div>
-      </section>
-      <section class="market" aria-label="Train cards"><div class="section-label">TRAIN CARDS <span>{viewer.can_draw_deck ? 'CHOOSE A CARD' : 'WAITING'}</span></div>
-        <div class="market-cards">{#each game.face_up as card, slot (slot + card)}<button class="market-card" style="--card:{colors[card]}" aria-label="Draw {labels[card]} card" disabled={!viewer.can_draw_deck || (card === 'locomotive' && game.phase === 'drew_one')} onclick={() => submit('draw_card', { face_up: slot })}><i></i><span>{labels[card]}</span></button>{/each}</div>
-      </section>
-      <div class="draw-actions"><button class="secondary" disabled={!viewer.can_draw_deck} onclick={() => submit('draw_card', { face_up: null })}>Draw from deck <small>{game.deck_count}</small></button><button class="secondary" disabled={!viewer.can_draw_tickets} onclick={() => submit('draw_tickets')}>Draw tickets <small>{game.ticket_deck_count}</small></button></div>
+    {#if hint && !introStep && !choosing}
+      <button class="hint" data-nav data-hint data-route={hint.route} onclick={() => (hint.route !== null ? select(hint.route) : undefined)} title="Suggestions come from the practice AI. Turn them off with the light bulb.">
+        <Lightbulb size={14} /> <span>Suggested: {hint.text}</span>
+      </button>
     {/if}
-  </footer>
-  <nav class="mobile-tabs" aria-label="Game panels">
-    <button aria-pressed={mobilePanel === 'map'} onclick={() => mobilePanel = 'map'}><Map size={19} /><span>Map</span></button>
-    <button aria-pressed={mobilePanel === 'cards'} onclick={() => mobilePanel = mobilePanel === 'cards' ? 'map' : 'cards'}><Layers size={19} /><span>{game.stage === 'playing' ? 'Cards' : 'Boarding'}</span></button>
-    {#if game.stage === 'playing' && viewer}<button aria-pressed={mobilePanel === 'tickets'} onclick={() => mobilePanel = mobilePanel === 'tickets' ? 'map' : 'tickets'}><Ticket size={19} /><span>Tickets{viewer.ticket_offer.length ? ` (${viewer.ticket_offer.length})` : ''}</span></button>{/if}
-    <button aria-pressed={mobilePanel === 'crews'} onclick={() => mobilePanel = mobilePanel === 'crews' ? 'map' : 'crews'}><Users size={19} /><span>Crews</span></button>
-  </nav>
-  <div class="navigation-hint">DRAG TO PAN <span>·</span> SCROLL TO ZOOM</div>
+
+    {#if game && game.stage !== 'finished' && game.cities.some((c) => !c.in_play) && !introStep}
+      <div class="closed-note" data-closed-note title="The board grows with the table. Grey cities and routes are out of play.">Board for {plural(game.seats, 'player')}: grey cities are out of play</div>
+    {/if}
+
+    {#if introStep}
+      <section class="panel coach" aria-label="Intro" bind:clientHeight={coachHeight}>
+        <div class="eyebrow"><GraduationCap size={14} /> Intro, step {introStep.at} of {introStep.of}</div>
+        <h2>{introStep.title}</h2>
+        <p>{introStep.body}</p>
+        {#if introStep.nudge}<p class="nudge"><TriangleAlert size={14} /> {introStep.nudge}</p>{/if}
+        <div class="row">
+          {#if introStep.wants === 'next'}
+            <Button data-nav data-intro-finish onclick={finishIntro}><Check /> Finish</Button>
+          {:else}
+            {#if introStep.wants === 'read'}<Button data-nav data-intro-next onclick={introNext}>Next</Button>{/if}
+            <Button variant="ghost" data-nav data-intro-skip onclick={skipIntro}>Skip intro</Button>
+            {#if introStep.wants === 'wait'}<span class="muted">The practice opponent is playing.</span>{/if}
+          {/if}
+        </div>
+      </section>
+    {/if}
+
+    {#if game?.stage === 'lobby' && !introStep}
+      <section class="panel lobby" aria-label="Table">
+        {#if introOffered}
+          <div class="offer">
+            <div class="eyebrow"><GraduationCap size={14} /> New to Rails?</div>
+            <p>Play a two minute intro on the real board. It does not hold up the table, and you can skip it at any step.</p>
+            <div class="row">
+              <Button data-nav data-intro-start onclick={startIntro}><Play /> Play the intro</Button>
+              <Button variant="ghost" data-nav data-intro-decline onclick={skipIntro}>Skip</Button>
+            </div>
+          </div>
+        {/if}
+        <h2>Rails</h2>
+        <p>Build routes, join the cities on your secret tickets, and cut your rivals off. Two to five players.</p>
+        <p class="muted" data-board-words>With {plural(game.seats, 'player')}{game.length === 'full' ? ' in a full game' : ''} the board is {regionWords(game.region)}. It grows as seats fill and is fixed when the game starts.</p>
+        <ul class="seats">
+          {#each players as player (player.id)}
+            <li>{@render seat(player.id)} <strong>{player.id === me ? `${player.name} (you)` : player.name}</strong>{#if player.is_host}<span class="muted">Host</span>{/if}</li>
+          {/each}
+          {#if players.length < 5}<li class="muted">{plural(5 - players.length, 'open seat')}</li>{/if}
+        </ul>
+        {#if viewer?.is_host}
+          <div class="row" role="group" aria-label="Game length">
+            <Button variant={game.length === 'quick' ? 'secondary' : 'ghost'} size="sm" aria-pressed={game.length === 'quick'} data-nav onclick={() => act({ kind: 'set_length', length: 'quick' })}>Quick game</Button>
+            <Button variant={game.length === 'full' ? 'secondary' : 'ghost'} size="sm" aria-pressed={game.length === 'full'} data-nav onclick={() => act({ kind: 'set_length', length: 'full' })}>Full game</Button>
+            <span class="muted">{game.cars_per_player} cars each, about {game.length === 'quick' ? 15 : 25} minutes</span>
+          </div>
+          {#if players.some((p) => p.is_ai) || players.length < 2}
+            <div class="row" role="group" aria-label="Practice opponents">
+              <span class="muted">Practice opponents:</span>
+              {#each LEVELS as l (l.level)}
+                <Button variant={game.ai_level === l.level ? 'secondary' : 'ghost'} size="sm" aria-pressed={game.ai_level === l.level} data-nav data-ai-level={l.level} onclick={() => act({ kind: 'set_ai_level', level: l.level })}>{l.label}</Button>
+              {/each}
+            </div>
+          {/if}
+        {:else}
+          <p class="muted">{game.length === 'quick' ? 'Quick game' : 'Full game'}: {game.cars_per_player} cars each.</p>
+        {/if}
+        <div class="row">
+          {#if !viewer?.seated}
+            <Button data-nav data-join disabled={players.length >= 5} onclick={() => act({ kind: 'join' })}>{players.length >= 5 ? 'Table full' : 'Take a seat'}</Button>
+          {/if}
+          {#if viewer?.is_host}
+            <Button variant="secondary" data-nav data-add-ai disabled={players.length >= 5} onclick={() => act({ kind: 'add_ai' })}>Add practice opponent</Button>
+            {#if players.some((p) => p.is_ai)}<Button variant="ghost" data-nav onclick={() => act({ kind: 'remove_ai' })}>Remove one</Button>{/if}
+            <Button data-nav data-start disabled={players.length < 2} onclick={() => act({ kind: 'start' })}><Play /> Start game</Button>
+          {:else if viewer?.seated}
+            <span class="muted">You have a seat. Waiting for {host?.name ?? 'the host'} to start.</span>
+          {/if}
+          {#if viewer?.seated}<Button variant="ghost" data-nav data-leave onclick={() => act({ kind: 'leave' })}>Leave seat</Button>{/if}
+        </div>
+        {#if viewer?.is_host && players.length < 2}<p class="muted">You need two players. Add a practice opponent to play alone.</p>{/if}
+      </section>
+    {/if}
+
+    {#if game?.stage === 'finished'}
+      {#if resultsOpen}
+        <section class="panel results" aria-label="Final scores" data-results>
+          <div class="eyebrow"><Trophy size={14} /> Final scores</div>
+          <h2>{status.title}</h2>
+          <table>
+            <thead><tr><th>Player</th><th>Routes</th><th>Tickets</th><th>Bonuses</th><th>Total</th></tr></thead>
+            <tbody>
+              {#each standings as p (p.id)}
+                <tr class:winner={p.id === game.winner_id}>
+                  <td>{@render seat(p.id)} {p.id === me ? 'You' : p.name}{#if p.id === game.winner_id}<span class="tag">Winner</span>{/if}</td>
+                  <td>{p.route_points}</td>
+                  <td class:lost={p.ticket_points < 0}>{p.ticket_points}<small>{p.tickets_done} joined, {p.tickets_failed} open</small></td>
+                  <td>{p.bonus_points}<small>{[p.longest_bonus ? 'longest line' : '', p.most_tickets_bonus ? 'most tickets' : '', p.rights_bonus ? 'unused rights' : ''].filter(Boolean).join(', ') || 'none'}</small></td>
+                  <td><strong>{p.score}</strong></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <div class="reveal" data-reveal>
+            {#each standings as p (p.id)}
+              <div class="reveal-player">
+                <div class="reveal-name">{@render seat(p.id)} {p.id === me ? 'Your tickets' : `${p.name}'s tickets`}</div>
+                <ul>
+                  {#each p.revealed as t, i (i)}
+                    <li class:done={t.done}>{#if t.done}<Check size={13} />{:else}<CircleX size={13} />{/if} {t.from_name} to {t.to_name} <b>{t.done ? '+' : '-'}{t.points}</b></li>
+                  {/each}
+                  {#if !p.revealed.length}<li class="muted">No tickets</li>{/if}
+                </ul>
+              </div>
+            {/each}
+          </div>
+          <p class="muted">Routes score as built. Joined tickets add their points and open ones take them away. Longest line and most tickets joined earn {game.longest_line_bonus} each, and each unused running rights piece earns {game.unused_rights_points}.</p>
+          <div class="row">
+            <Button data-nav data-new-game onclick={() => act({ kind: 'reset' })}><Play /> New game</Button>
+            <Button variant="ghost" data-nav onclick={() => (resultsOpen = false)}>Look at the board</Button>
+          </div>
+        </section>
+      {:else}
+        <div class="reopen"><Button variant="secondary" data-nav onclick={() => (resultsOpen = true)}><Trophy /> Final scores</Button></div>
+      {/if}
+    {/if}
+
+    {#if route && popover && game}
+      <section class="panel route" aria-label="Route" style={routePlace} bind:clientWidth={routePanel.width} bind:clientHeight={routePanel.height} data-route-panel>
+        <div class="route-head">
+          <h2>{cityName(route.from)} to {cityName(route.to)}</h2>
+          <Button variant="ghost" size="icon-sm" aria-label="Close" onclick={() => select(null)}><X /></Button>
+        </div>
+        {#if route.in_play && (!route.owner || canCrossNow)}
+          <ul class="facts">
+            <li>{@render shape(route.color, 16)} {route.owner ? 'Rights cost' : 'Costs'} {costWords(route.color, route.length)}{#if route.washed_by && !route.owner}, plus {game.washout_repair} more of any kind{/if}</li>
+            {#if route.owner}
+              <li><KeyRound size={14} /> {who(route.owner)} scores its {plural(route.points, 'point')} again. You keep no track, but it joins your tickets. Once a game.</li>
+            {:else}
+              <li><Check size={14} /> Scores {plural(route.points, 'point')}</li>
+              {#if mySeat}<li><TrainFront size={14} /> Uses {route.length} of your {plural(mySeat.cars, 'car')}</li>{/if}
+            {/if}
+            {#if routeTickets.length}<li><Ticket size={14} /> On the way for ticket {routeTickets.join(' and ')}</li>{/if}
+          </ul>
+        {/if}
+        {#if route.washed_by && !route.owner}<p class="washed" data-washed><Waves size={14} /> Washed out by {who(route.washed_by)}. Whoever builds it pays {game.washout_repair} more cards to repair it.</p>{/if}
+        {#if routeNote}<p class="note" data-route-note>{routeNote}</p>{/if}
+        {#if payChoices.length > 1}
+          <div class="pay" role="radiogroup" aria-label="Pay with">
+            {#each payChoices as p (p.card)}
+              <button role="radio" aria-checked={(canBuildNow ? payment : rightsPayment)?.card === p.card} data-nav onclick={() => (payWith = p.card)}>
+                {@render shape(p.card, 14)} {paymentWords(p)}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if canBuildNow && payment}
+          <div class="row">
+            <Button bind:ref={buildButton} data-nav data-build onclick={build}>Build for {paymentWords(payment)}</Button>
+            <Button variant="ghost" data-nav onclick={() => select(null)}>Cancel</Button>
+          </div>
+        {:else if canCrossNow && rightsPayment}
+          <div class="row">
+            <Button bind:ref={buildButton} data-nav data-buy-rights onclick={build}><KeyRound /> Buy rights for {paymentWords(rightsPayment)}</Button>
+            <Button variant="ghost" data-nav onclick={() => select(null)}>Cancel</Button>
+          </div>
+        {/if}
+        {#if !route.owner && route.in_play && viewer?.seated && game.stage === 'playing'}
+          {#if canWashNow}
+            <div class="wash-row">
+              <Button variant="secondary" size="sm" data-nav data-washout onclick={() => act({ kind: 'washout', route: route.id })}><Waves /> Wash it out</Button>
+              <small>Your one washout. Uses your turn. Whoever builds it later pays {game.washout_repair} more cards.</small>
+            </div>
+          {:else if offer?.wash_refusal && (mySeat?.washouts_left ?? 0) > 0 && !route.washed_by}
+            <small class="muted" data-wash-refusal>Washout: {offer.wash_refusal}</small>
+          {/if}
+        {/if}
+      </section>
+    {/if}
+
+    {#if helpOpen}
+      <section class="panel help" aria-label="How to play">
+        <div class="route-head">
+          <h2>How to play</h2>
+          <Button variant="ghost" size="icon-sm" aria-label="Close" onclick={() => (helpOpen = false)}><X /></Button>
+        </div>
+        <ol>
+          <li>On your turn do one thing: take 2 cards, build a route, take tickets, buy running rights, or wash out a route. A face-up wild is a whole draw on its own.</li>
+          <li>A route costs as many cards as it is long, all in its color. Grey routes take any one color. Wild cards stand in for any color. Long routes pay far more per car.</li>
+          <li>Your tickets are secret: rivals only see how many you hold. At the end a joined ticket adds its points and an open one takes them away. You keep at least 2 of 3 at the start and at least 1 of 2 when you take more.</li>
+          <li>A built route is closed to everyone else, and there are fewer routes than players need. Block a rival by taking the route they need. The answer is a longer way round, or once a game, running rights: pay a rival route's cost, they score it again, and it joins your tickets. An unused rights piece earns {game?.unused_rights_points ?? 3} at the end.</li>
+          <li>Once a game you can wash out an unbuilt route. Whoever builds it later pays {game?.washout_repair ?? 2} more cards. Not the last open way into a city, not one of a built pair, and not in the last round.</li>
+          <li>The board grows with the table: with fewer players the West is out of play, and double routes open at four.</li>
+          <li>When someone is down to {game?.last_round_cars ?? 2} cars or fewer, everyone else takes one more turn. Longest line and most tickets joined earn {game?.longest_line_bonus ?? 10} each. Most points wins.</li>
+        </ol>
+        <dl class="controls">
+          <dt>Mouse or touch</dt><dd>Drag to move the map, scroll or pinch to zoom, select a route to see its cost.</dd>
+          <dt>Keys</dt><dd>Arrows move, plus and minus zoom, 0 shows the whole map, R steps through routes, 1 to 5 take a face-up card, D takes from the deck, T takes tickets.</dd>
+          <dt>Controller</dt><dd>Stick moves, triggers zoom, bumpers step through routes, the pad moves between buttons, A selects, B goes back.</dd>
+        </dl>
+        <div class="row">
+          <Button variant="secondary" data-nav data-intro-start disabled={!introAvailable || !!introStep} onclick={startIntro}><GraduationCap /> Play the intro</Button>
+          {#if !introAvailable}<span class="muted">The intro is here again once this game is over.</span>{/if}
+        </div>
+        {#if game?.stage === 'playing'}<p class="muted">If someone leaves mid-game their seat stays: after the turn clock the practice AI plays for them, and the board does not change.</p>{/if}
+        {#if viewer?.is_host && game?.stage === 'playing' && !introStep}
+          <div class="row">
+            {#if confirmEnd}
+              <Button variant="destructive" size="sm" data-nav data-end-game-confirm onclick={() => { confirmEnd = false; helpOpen = false; act({ kind: 'reset' }); }}>End it for everyone</Button>
+              <Button variant="ghost" size="sm" data-nav onclick={() => (confirmEnd = false)}>Keep playing</Button>
+            {:else}
+              <Button variant="ghost" size="sm" data-nav data-end-game onclick={() => (confirmEnd = true)}>End this game</Button>
+              <span class="muted">Only the host can.</span>
+            {/if}
+          </div>
+        {/if}
+      </section>
+    {/if}
+
+    <div class="feed">
+      {#if gamepadOn && game?.stage === 'playing'}
+        <div class="pad-hint"><Gamepad2 size={13} /> Bumpers: routes. Pad: buttons. A: select. B: back. Stick: move. Triggers: zoom.</div>
+      {/if}
+      {#if tickerLines.length && game?.stage === 'playing'}
+        <ol class="ticker" aria-label="What just happened" aria-live="polite" data-ticker>
+          {#each tickerLines as line (line.seq)}
+            <li>{#if line.player}{@render seat(line.player)}{/if}<span>{line.text}.</span></li>
+          {/each}
+        </ol>
+      {/if}
+      {#if notice}
+        {#key notice.id}
+          <div class="notice" role="alert" data-notice>
+            <TriangleAlert size={16} /> <span>{notice.text}</span>
+            <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onclick={dismissNotice}><X /></Button>
+          </div>
+        {/key}
+      {/if}
+      {#if choosing && viewer}
+        <section class="offer-tickets" aria-label="Choose tickets" bind:clientHeight={offerHeight} data-ticket-offer>
+          <div class="eyebrow"><Ticket size={14} /> {opening ? 'Opening tickets' : 'New tickets'}: keep at least {viewer.must_keep} of {offered.length}
+            <Button size="sm" class="ml-auto" data-nav data-keep-tickets disabled={keep.length < viewer.must_keep} onclick={() => act({ kind: 'keep_tickets', keep })}>
+              {keep.length < viewer.must_keep ? `Tick ${viewer.must_keep - keep.length} more` : `Keep ${plural(keep.length, 'ticket')}`}
+            </Button>
+          </div>
+          <p class="offer-help">Each ticket you keep adds its points if you join its cities by the end and takes the same away if you do not. Longer trips pay more and risk more. Select one to see its way on the map. Nobody else sees which you keep.</p>
+          <div class="offer-list">
+            {#each offered as t, i (t.id)}
+              <div class="offer-card" class:lit={focusTicket === t.id} class:ticked={keep.includes(t.id)} data-suggested={hintKeep.has(t.id)}>
+                <button class="tick" role="checkbox" aria-checked={keep.includes(t.id)} aria-label="Keep {t.from_name} to {t.to_name}" data-nav data-tick-ticket={t.id} onclick={() => toggleKeep(t.id)}>
+                  {#if keep.includes(t.id)}<SquareCheck size={20} />{:else}<Square size={20} />{/if}
+                </button>
+                <button class="offer-body" data-nav data-offer-ticket={t.id} onclick={() => showTicket(focusTicket === t.id ? null : t.id)} title="Show on the map">
+                  <span class="letter">{i + 1}</span>
+                  <span><strong>{t.from_name} to {t.to_name} <b class="plus">+{t.points}</b> <b class="minus">or -{t.points}</b>{#if hintKeep.has(t.id)}<span class="tag">Suggested</span>{/if}</strong><small>{offerWords(t)}</small></span>
+                </button>
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
+    </div>
+  </div>
+
+  {#if game?.stage === 'playing' || (game?.stage === 'finished' && !resultsOpen)}
+    <footer class="dock" class:scores-only={!(viewer?.seated && game.stage === 'playing')} aria-label="Your table">
+      <section class="players" aria-label="Players">
+        <ul class:roomy={players.length <= 3}>
+          {#each players as p (p.id)}
+            <li class:current={p.is_active} class:me={p.id === me} data-player={p.id} title="{plural(p.cars, 'car')} left, {plural(p.hand_size, 'card')} in hand, {plural(p.tickets, 'ticket')} held{p.id === me ? '' : ' (hidden)'}, longest line {plural(p.longest, 'car')}">
+              {@render seat(p.id)}
+              <span class="name">{p.id === me ? 'You' : p.name}{#if p.away}<span class="tag away" title="The practice AI played their last turn. Their clock runs short until they move.">Away</span>{/if}{#if p.choosing}<span class="tag away">Choosing</span>{/if}</span>
+              {#if game.longest_line.includes(p.id)}<span class="longest" title="Longest line so far, worth {game.longest_line_bonus} at the end"><Route size={13} /></span>{/if}
+              {#if p.rights_left}<span class="piece" title="Holds a running rights piece"><KeyRound size={12} /></span>{/if}
+              {#if p.washouts_left}<span class="piece" title="Holds a washout"><Waves size={12} /></span>{/if}
+              <span class="cars" class:low={p.cars <= game.last_round_cars + 3} title="Cars left" data-cars>{#if p.cars <= game.last_round_cars + 3}<TriangleAlert size={12} />{:else}<TrainFront size={12} />{/if}{p.cars}</span>
+              <span class="tally">{#key p.score}<strong class="score" title={game.stage === 'playing' ? 'Built points. Tickets are settled at the end.' : 'Final score'}>{p.score}</strong>{/key}</span>
+              <small class="sub">{plural(p.hand_size, 'card')}, {plural(p.tickets, 'ticket')}{#if p.id !== me && game.stage === 'playing'} <EyeOff size={10} />{/if}</small>
+            </li>
+          {/each}
+        </ul>
+        <p class="ends">
+          {#if game.stage === 'finished'}The game is over.
+          {:else if game.last_round}Last round. {plural(game.last_round.turns_left, 'turn')} left.
+          {:else}Ends a round after someone is down to {game.last_round_cars} cars. Fewest now: {leastCars}.{/if}
+          {#if game.stage === 'playing'} Scores show built points; tickets are hidden and settled at the end.{/if}
+        </p>
+      </section>
+
+      {#if viewer?.seated && game.stage === 'playing'}
+        <section class="cards" aria-label="Cards">
+          <div class="label"><Layers size={12} /> Your cards <span>{plural(handSize, 'card')}</span></div>
+          <div class="hand" data-hand>
+            {#each hand as item (item.card)}
+              <div class="card" title="{item.count} {CARD_LABEL[item.card].toLowerCase()}" data-card={item.card}>{@render shape(item.card, 20)}<b>{item.count}</b><small>{CARD_LABEL[item.card]}</small></div>
+            {/each}
+            {#if !hand.length}<span class="muted">No cards yet.</span>{/if}
+          </div>
+          <div class="label" class:act={myTurn && !!viewer.cards_to_take}>{takeLabel}</div>
+          <div class="market" data-market>
+            {#each game.market as card, slot (slot)}
+              <button class="card take" class:suggested={hintSlot === slot} data-nav data-slot={slot} data-card={card} aria-disabled={!myTurn || !viewer.cards_to_take || !viewer.market_open[slot]} aria-label="Take the {CARD_LABEL[card].toLowerCase()} card{card === 'wild' ? ', which is your whole draw' : ''}" onclick={() => takeCard(slot)}>
+                {@render shape(card, 20)}<small>{card === 'wild' ? 'Wild: all' : CARD_LABEL[card]}</small>
+              </button>
+            {/each}
+            <button class="card take deck" class:suggested={hintSlot === null} data-nav data-deck aria-disabled={!myTurn || !viewer.cards_to_take || !game.deck_count} aria-label="Take a card from the deck" onclick={() => takeCard(null)}>
+              <Layers size={18} /><small>Deck {game.deck_count}</small>
+            </button>
+          </div>
+        </section>
+
+        <section class="tickets" aria-label="Your tickets">
+          <div class="label"><Ticket size={12} /> Your tickets <EyeOff size={11} />
+            <button class="quiet take-ticket" class:suggested={hint?.text === 'take tickets'} data-nav data-take-ticket aria-disabled={!viewer.can_take_tickets} onclick={takeTickets}><Plus size={13} /> Take tickets</button>
+          </div>
+          <ul>
+            {#each tickets as t (t.id)}
+              <li>
+                <button class="ticket" class:lit={focusTicket === t.id} class:stranded={!t.done && (t.out_of_reach || !!t.lost)} class:joined={t.done} data-nav data-ticket={t.id} data-lost={t.lost ? 'yes' : undefined} aria-pressed={focusTicket === t.id} title="{stake(t)} Select it to see the way on the map." onclick={() => showTicket(focusTicket === t.id ? null : t.id)}>
+                  <span class="letter">{t.letter}</span>
+                  <span class="trip"><strong>{t.from_name} to {t.to_name}</strong><small>{ticketProgress(t)}</small>
+                    {#if !t.done && !t.lost}<span class="bar" aria-hidden="true">{#each t.path as id (id)}<i class:done={!t.missing.includes(id)}></i>{/each}</span>{/if}
+                  </span>
+                  <span class="stake">{#if t.done}<b>+{t.points}</b><small class="ok">joined</small>{:else}<b>+{t.points}</b><small data-ticket-cost>or -{t.points}</small>{/if}</span>
+                </button>
+              </li>
+            {/each}
+            {#if !tickets.length}<li class="muted">No tickets yet.</li>{/if}
+          </ul>
+          {#if viewer.projection}
+            {@const pr = viewer.projection}
+            <p class="stake-line" data-projection>If it ended now: {pr.routes} routes + {pr.tickets_joined} joined{#if pr.tickets_open}{' '}<span class="risk">- {pr.tickets_open} open</span>{/if}{#if pr.longest}{` + ${pr.longest} longest line`}{/if}{' '}= <strong>{pr.total}</strong></p>
+          {/if}
+        </section>
+      {/if}
+    </footer>
+  {/if}
 </div>
 
 <style>
-  .hud { position:absolute; inset:0; pointer-events:none; color:#e7ebdf; font:13px/1.4 system-ui,sans-serif; container-type:size; }
-  .mobile-tabs,.mobile-close { display:none; }
-  .topbar,.roster,.inspector,.command-dock { pointer-events:auto; }
-  .topbar { position:absolute; inset:0 0 auto; height:72px; padding:0 24px; display:flex; align-items:center; justify-content:space-between; gap:20px; background:linear-gradient(#102024f5,#102024bb); border-bottom:1px solid #a7b5ab20; }
-  .identity { display:flex; gap:12px; align-items:center; color:#deb97b; }
-  h1 { font-size:16px; letter-spacing:0.2em; font-weight:750; margin:0; color:#f6e9cf; }
-  .identity span { font-size:9px; letter-spacing:0.15em; color:#96a79e; }
-  .status { display:flex; align-items:center; gap:8px; color:#a9b9ad; font-size:12px; }
-  .status small { font-size:9px; border-left:1px solid #ffffff20; padding-left:10px; margin-left:6px; color:#91a294; letter-spacing:0.08em; }
-  .status-dot { width:6px; height:6px; border-radius:50%; background:#97a497; }
-  .status.active { color:#f2d59a; }.active .status-dot { background:#f2c778; box-shadow:0 0 12px #eab95a70; }
-  .map-controls { display:flex; gap:5px; }.icon-button { width:34px; height:34px; display:grid; place-items:center; border:1px solid #c2cec51b; border-radius:6px; background:#263a3b80; }
-  button { cursor:pointer; transition:background 120ms,border-color 120ms; }button:hover:not(:disabled) { filter:brightness(1.15); }button:disabled { opacity:0.4; cursor:not-allowed; }button:focus-visible,input:focus-visible { outline:2px solid #e5c182; outline-offset:3px; }
-  .roster { position:absolute; left:20px; top:92px; width:168px; }.section-label { display:flex; align-items:center; gap:7px; font-size:9px; letter-spacing:0.12em; color:#a4b5a8; font-weight:650; margin-bottom:12px; }.section-label>span { margin-left:auto; font-size:9px; }
-  .player { padding:9px 10px; background:#122729dd; border-left:2px solid var(--player); margin-bottom:5px; border-radius:0 5px 5px 0; }.player.current { background:#304442e8; }
-  .player-name { display:flex; align-items:center; gap:6px; }.player-name strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }.player-name b { margin-left:auto; font-size:15px; font-variant-numeric:tabular-nums; }.player-name small { font-size:9px; color:#97aaa0; }.player-stats { display:flex; gap:12px; color:#a3b4ab; font-size:10px; margin-top:3px; }.roster-note { font-size:11px; color:#829a90; line-height:1.8; }
-  .inspector { position:absolute; top:92px; right:20px; width:264px; padding:17px; background:#13292dee; border:1px solid #bac9b226; border-top:2px solid #bb985c; border-radius:6px; max-height:calc(100% - 300px); overflow:auto; box-shadow:0 12px 30px #00000025; }
-  h2 { font-size:17px; line-height:1.3; font-weight:600; margin:0 0 8px; color:#f1e8d5; }h2 small { display:block; color:#aebfb3; font-size:13px; margin-top:4px; }p { color:#9eb1a6; font-size:11px; margin:6px 0 12px; }
-  .ticket-list { margin:14px 0; }.ticket-row { display:flex; align-items:center; width:100%; gap:10px; padding:10px 8px; background:#ffffff04; border:1px solid #ffffff0c; border-radius:4px; text-align:left; margin-bottom:7px; cursor:pointer; }.ticket-row:hover { border-color:#adcea873; background:#e2e6cc0b; }.ticket-row span { flex:1; font-size:12px; }.ticket-row small { display:block; font-size:10px; color:#a1b1a8; margin-top:2px; }.ticket-row b { text-align:right; font-size:17px; color:#ebce99; }.ticket-row b small { font-size:8px; letter-spacing:0.1em; }.ticket-row.checked { border-color:#82b79480; background:#55875d19; }.ticket-row input { accent-color:#d6b575; }.fine-print { font-size:10px; color:#8fa49a; margin-bottom:0; }.close { margin-left:auto; }.route-facts { display:flex; flex-wrap:wrap; gap:10px; font-size:11px; margin:14px 0; color:#c2cdbf; }.route-facts span { display:flex; align-items:center; gap:5px; }.route-facts i { width:10px; height:10px; background:var(--card); border-radius:2px; }
-  .command-dock { position:absolute; bottom:20px; left:20px; right:20px; display:flex; align-items:center; justify-content:space-between; gap:28px; padding:20px 24px; background:#10252af2; border:1px solid #b2c3b326; border-top:2px solid #a3834e; border-radius:8px; box-shadow:0 12px 40px #00000040; }.boarding-copy .section-label { color:#caad75; margin-bottom:6px; }.boarding-copy p { margin:0; }.boarding-actions { display:flex; gap:10px; align-items:center; }.primary,.secondary { display:flex; align-items:center; justify-content:center; gap:8px; padding:11px 18px; border-radius:4px; white-space:nowrap; font-size:12px; font-weight:650; }.primary { background:#dcbd80; color:#182a29; border:1px solid #ebd09b; }.secondary { background:#263b3e; color:#d1dcd0; border:1px solid #a7bcab30; }.wide { width:100%; }.claim { white-space:normal; margin-top:8px; }.waiting { color:#c2cdbb; font-size:12px; }
-  .playing { align-items:stretch; gap:20px; padding:15px 20px; }.hand { flex:1; min-width:0; }.hand-cards { display:flex; gap:5px; flex-wrap:wrap; }.hand-card { min-width:48px; border-top:3px solid var(--card); border-radius:4px; background:#23373b; padding:6px 9px; }.hand-card span { display:block; font-size:9px; color:#b6c4bb; }.hand-card b { font-size:20px; font-variant-numeric:tabular-nums; color:#f0e9d7; }.market { flex:1.3; min-width:0; }.market-cards { display:flex; gap:6px; }.market-card { flex:1; background:#21373b; border:1px solid #b2c3b324; border-radius:5px; padding:8px 5px; min-width:0; }.market-card i { display:block; height:28px; width:20px; background:var(--card); border:1px solid #ffffff40; border-radius:3px; margin:0 auto 6px; box-shadow:3px 3px 0 #00000030; }.market-card span { font-size:9px; }.draw-actions { display:flex; flex-direction:column; justify-content:flex-end; gap:7px; }.draw-actions .secondary { justify-content:space-between; padding:9px 12px; font-size:11px; }.draw-actions small { color:#b4c4b9; font-weight:400; }.standings { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:#a7b9ae; }.standings b { color:#efcf94; margin-left:5px; }
-  .navigation-hint { position:absolute; bottom:158px; left:24px; font-size:8px; letter-spacing:0.15em; color:#8fa9a6; }.navigation-hint span { margin:0 8px; }
-  @container (max-width: 900px) { .topbar { padding:0 14px; gap:10px; }.status small,.identity span { display:none; }.roster { width:138px; left:12px; }.inspector { right:12px; width:228px; padding:13px; }.command-dock { left:12px; right:12px; bottom:12px; padding:14px; gap:12px; }.boarding-copy h2 { font-size:15px; }.boarding-copy p { max-width:250px; }.boarding-actions { flex-wrap:wrap; justify-content:flex-end; }.primary,.secondary { padding:9px 12px; }.hand-card { min-width:36px; padding:5px; }.market-cards { gap:3px; }.market-card span { font-size:8px; }.draw-actions { max-width:124px; } }
-  @container (max-width:760px) or ((max-height:500px) and (max-width:1000px)) {
-    .topbar { height:calc(60px + env(safe-area-inset-top)); padding:env(safe-area-inset-top) max(10px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left)); gap:6px; }
-    .identity { gap:7px; }.identity :global(svg) { width:19px; }h1 { font-size:12px; }.identity span { display:none; }
-    .status { position:absolute; top:calc(60px + env(safe-area-inset-top)); left:0; right:0; height:32px; padding:0 max(12px,env(safe-area-inset-left)); background:#102024e8; font-size:11px; }.status small { display:block; margin-left:auto; }
-    .map-controls { gap:2px; }.icon-button { width:44px; height:44px; }
-    .roster,.inspector,.command-dock { display:none; z-index:3; top:auto; bottom:calc(72px + env(safe-area-inset-bottom)); left:max(10px,env(safe-area-inset-left)); right:max(10px,env(safe-area-inset-right)); width:auto; max-height:min(46%,360px); overflow:auto; overscroll-behavior:contain; padding:12px; background:#10252afa; border:1px solid #b2c3b340; border-top:2px solid #b89a64; border-radius:8px; }
-    [data-panel='crews'] .roster,[data-panel='tickets'] .inspector { display:block; }
-    [data-panel='cards'] .command-dock { display:flex; flex-wrap:wrap; gap:12px; }
-    .mobile-close { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:44px; margin:-8px 0 8px; color:#b9c8b6; font-size:10px; letter-spacing:0.12em; flex:none; position:sticky; top:-12px; z-index:1; background:#10252a; }
-    .roster .section-label { display:none; }.player { padding:10px; }.player-stats { display:flex; }
-    .boarding-copy { width:100%; }.boarding-copy h2 { font-size:16px; }.boarding-copy p { max-width:none; }.boarding-actions { width:100%; justify-content:flex-start; }
-    .primary,.secondary { min-height:44px; white-space:normal; }.close { display:grid; place-items:center; min-width:44px; min-height:44px; }
-    [data-panel='cards'] .playing { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
-    .hand-cards { flex-wrap:nowrap; overflow:auto; padding-bottom:4px; }.hand-card { display:flex; align-items:center; gap:6px; min-width:max-content; padding:6px 9px; }.hand-card b { font-size:17px; }.hand-card span { font-size:10px; }
-    .section-label { margin-bottom:7px; }.market-card { min-height:60px; }.market-card span { font-size:9px; }.market-card i { height:24px; }.market-cards { gap:5px; }
-    .draw-actions { flex-direction:row; max-width:none; }.draw-actions button { flex:1; }.draw-actions .secondary { font-size:11px; }
-    .ticket-row { min-height:54px; }.ticket-row input { width:20px; height:20px; flex:none; }.inspector h2 { font-size:16px; }
-    .mobile-tabs { pointer-events:auto; display:flex; position:absolute; z-index:4; bottom:0; left:0; right:0; padding:4px max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left)); background:#102024; border-top:1px solid #a9beab30; }
-    .mobile-tabs button { display:flex; flex:1; flex-direction:column; align-items:center; justify-content:center; gap:4px; min-height:60px; color:#9db2a8; font-size:10px; border-top:2px solid transparent; }.mobile-tabs button[aria-pressed='true'] { color:#edca87; border-color:#edca87; background:#dfc0850b; }
-    .navigation-hint { display:none; }
+  .hud { position:absolute; inset:0; display:flex; flex-direction:column; font:13px/1.35 system-ui,sans-serif; }
+  .stage { position:relative; flex:1; min-height:0; }
+  .muted, .status-detail, small { color:#a3b3b0; }
+  .row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  h2 { margin:0; font-size:16px; font-weight:650; line-height:1.25; }
+  p { margin:0; }
+  ul, ol { margin:0; padding:0; list-style:none; }
+  small { display:block; font-size:11px; font-weight:400; }
+  .eyebrow, .label { display:flex; align-items:center; gap:6px; font-size:11px; font-weight:650; letter-spacing:0.04em; text-transform:uppercase; color:#a3b3b0; }
+  .label span { margin-left:auto; text-transform:none; letter-spacing:0; font-weight:500; }
+  .label.act { color:#fde68a; }
+  .seat { display:inline-grid; place-items:center; flex:none; width:18px; height:18px; border-radius:50%; color:#0b1213; font-size:11px; font-weight:800; line-height:1; vertical-align:middle; }
+  .tag { margin-left:6px; padding:1px 6px; border-radius:999px; background:#fde68a; color:#0b1213; font-size:10px; font-weight:700; }
+  .pill { display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; background:#1e2c2e; font-size:12px; }
+  .pill.warn { background:#fde68a; color:#0b1213; font-weight:650; }
+  .tag.away { background:#334446; color:#d5dedc; }
+
+  .banner { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 10px; background:#0f191b; border-bottom:1px solid #ffffff14; }
+  .banner[data-tone='you'] { background:#16321f; border-bottom-color:#4ade8066; }
+  .status { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-width:0; flex:1; }
+  .status > div { flex:1 1 230px; }
+  .status-title { font-size:16px; font-weight:700; line-height:1.2; }
+  .banner[data-tone='you'] .status-title { color:#86efac; }
+  .status-detail { font-size:12.5px; }
+  .tools { display:flex; align-items:center; flex:none; }
+  .zoom-tools { display:contents; }
+
+  .panel { position:absolute; z-index:3; display:flex; flex-direction:column; gap:10px; padding:14px; border-radius:10px; background:#101a1cf7; border:1px solid #ffffff24; box-shadow:0 12px 32px #00000066; }
+  .panel p { color:#d5dedc; }
+  .panel p.muted { color:#a3b3b0; }
+  .lobby, .results { left:50%; top:50%; transform:translate(-50%,-50%); width:min(440px,calc(100% - 20px)); max-height:calc(100% - 16px); overflow:auto; }
+  .results { width:min(600px,calc(100% - 20px)); }
+  .offer { display:flex; flex-direction:column; gap:8px; padding:10px; border-radius:8px; background:#16321f; border:1px solid #4ade8055; }
+  .seats { display:flex; flex-direction:column; gap:6px; }
+  .seats li { display:flex; align-items:center; gap:8px; }
+  .coach { left:50%; top:8px; transform:translateX(-50%); width:min(430px,calc(100% - 16px)); gap:6px; border-color:#67e8f966; }
+  .coach .eyebrow { color:#67e8f9; }
+  .nudge, .note { display:flex; gap:6px; align-items:flex-start; padding:7px 9px; border-radius:6px; background:#3b2f12; color:#fde68a !important; }
+  .nudge :global(svg) { flex:none; margin-top:2px; }
+  .help { right:8px; top:8px; width:min(380px,calc(100% - 16px)); max-height:calc(100% - 16px); overflow:auto; z-index:5; }
+  .help ol { display:flex; flex-direction:column; gap:6px; padding-left:18px; list-style:decimal; color:#d5dedc; }
+  .controls { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; margin:0; font-size:12px; color:#a3b3b0; }
+  .controls dt { font-weight:650; color:#d5dedc; white-space:nowrap; }
+  .controls dd { margin:0; }
+  .route { width:min(280px,calc(100% - 16px)); z-index:4; gap:8px; padding:12px; }
+  .route-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+  .facts { display:flex; flex-direction:column; gap:4px; color:#d5dedc; }
+  .facts li { display:flex; align-items:center; gap:7px; }
+  .pay { display:flex; flex-wrap:wrap; gap:6px; }
+  .pay button { display:flex; align-items:center; gap:5px; padding:5px 9px; border-radius:6px; border:1px solid #ffffff2e; background:#1a2729; cursor:pointer; }
+  .pay button[aria-checked='true'] { border-color:#4ade80; background:#16321f; }
+  .feed { position:absolute; left:8px; right:8px; bottom:8px; z-index:3; display:flex; flex-direction:column; align-items:flex-start; gap:6px; pointer-events:none; }
+  .feed > * { pointer-events:auto; }
+  .offer-tickets { align-self:center; display:flex; flex-direction:column; gap:8px; width:min(580px,100%); padding:10px 12px; border-radius:10px; background:#101a1cf7; border:1px solid #4ade8066; box-shadow:0 12px 32px #00000066; }
+  .offer-list { display:flex; gap:8px; flex-wrap:wrap; }
+  .offer-card { flex:1 1 230px; display:flex; align-items:center; gap:8px; padding:8px; border-radius:8px; background:#1a2729; border:1px solid #ffffff1f; }
+  .offer-card.lit { border-color:#67e8f9; }
+  .offer-body { display:flex; align-items:center; gap:8px; flex:1; min-width:0; text-align:left; cursor:pointer; }
+  .reopen { position:absolute; left:50%; top:8px; transform:translateX(-50%); z-index:3; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th { padding:4px 6px; text-align:right; font-size:11px; font-weight:600; color:#a3b3b0; }
+  td { padding:7px 6px; text-align:right; border-top:1px solid #ffffff14; vertical-align:top; }
+  th:first-child, td:first-child { text-align:left; }
+  tr.winner td { background:#16321f; }
+  td strong { font-size:16px; }
+
+  .ticker { display:flex; flex-direction:column; gap:4px; max-width:min(380px,100%); pointer-events:none; }
+  .ticker li { display:flex; align-items:flex-start; gap:6px; padding:5px 9px; border-radius:8px; background:#101a1ce6; border:1px solid #ffffff1a; animation:arrive 240ms ease-out; }
+  .ticker li:not(:last-child) { opacity:0.72; }
+  .ticker li.good { border-color:#4ade80; color:#bbf7d0; }
+  .hint { position:absolute; right:8px; top:8px; z-index:2; display:flex; align-items:center; gap:6px; max-width:min(300px,calc(100% - 16px)); padding:6px 10px; border-radius:8px; background:#16321fee; border:1px solid #4ade8077; color:#bbf7d0; text-align:left; cursor:pointer; }
+  .notice { align-self:center; display:flex; align-items:center; gap:8px; max-width:100%; padding:8px 8px 8px 12px; border-radius:8px; background:#3b2f12; border:1px solid #fde68a88; color:#fef3c7; box-shadow:0 8px 24px #00000066; animation:arrive 200ms ease-out; }
+  .notice :global(svg) { flex:none; }
+  .pad-hint { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:6px; background:#101a1ccc; font-size:11px; color:#a3b3b0; pointer-events:none; }
+  @keyframes arrive { from { opacity:0; transform:translateY(6px); } }
+
+  .dock { display:grid; grid-template-columns:minmax(248px,1.25fr) minmax(321px,1.6fr) minmax(190px,1.25fr); gap:1px; background:#ffffff14; border-top:1px solid #ffffff14; }
+  .dock > section { display:flex; flex-direction:column; gap:5px; min-width:0; padding:8px 10px; background:#0f191b; }
+  .players ul { display:flex; flex-direction:column; gap:3px; }
+  .dock.scores-only { grid-template-columns:minmax(0,1fr); }
+  .scores-only .players ul { flex-direction:row; flex-wrap:wrap; gap:6px; }
+  .scores-only .players li { flex:0 1 230px; border-color:#ffffff1f; }
+  .players li { display:flex; align-items:center; gap:6px; padding:3px 6px; border-radius:6px; border:1px solid transparent; }
+  .players li.current { background:#1e2c2e; border-color:#ffffff2e; }
+  .players li.me.current { background:#16321f; border-color:#4ade8066; }
+  .name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .players li { flex-wrap:wrap; }
+  .sub { display:none; flex-basis:100%; padding-left:24px; margin-top:-2px; }
+  .roomy .sub { display:block; }
+  .roomy .brief { display:none; }
+  .cars { display:inline-flex; align-items:center; gap:3px; color:#a3b3b0; font-variant-numeric:tabular-nums; }
+  .cars.low { color:#fde68a; font-weight:650; }
+  .longest { color:#67e8f9; display:inline-flex; }
+  .score { min-width:24px; text-align:right; font-size:15px; font-variant-numeric:tabular-nums; animation:bump 500ms ease-out; }
+  @keyframes bump { 0% { transform:scale(1.5); color:#86efac; } }
+  .ends { font-size:11px; color:#a3b3b0; }
+  .stake-line { font-size:11px; color:#a3b3b0; }
+  .stake-line .risk { font-weight:650; }
+  .take-ticket { margin-left:auto; text-transform:none; letter-spacing:0; white-space:nowrap; }
+  .quiet { display:inline-flex; align-items:center; gap:5px; align-self:flex-start; padding:3px 8px; border-radius:6px; border:1px solid #ffffff24; color:#d5dedc; font-size:12px; cursor:pointer; }
+  .quiet[aria-disabled='true'] { opacity:0.5; }
+  .quiet.suggested, .card.suggested { border-color:#4ade80; box-shadow:0 0 0 2px #4ade8055; }
+
+  .hand, .market { display:flex; flex-wrap:wrap; gap:5px; align-items:stretch; }
+  .card { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; min-width:46px; padding:4px 6px; border-radius:7px; background:#1a2729; border:1px solid #ffffff1f; position:relative; }
+  .hand .card { flex-direction:row; gap:5px; }
+  .hand .card small { display:none; }
+  .card b { font-size:16px; font-variant-numeric:tabular-nums; }
+  .card small { font-size:10px; color:#c3cfcc; white-space:nowrap; }
+  .take { cursor:pointer; min-height:44px; width:46px; min-width:0; padding:4px 2px; }
+  .take[aria-disabled='true'] { opacity:0.45; cursor:default; }
+  .take:not([aria-disabled='true']) { border-color:#ffffff66; background:#223336; }
+  .take:not([aria-disabled='true']):hover { background:#2b4145; }
+
+  .tickets ul { display:flex; flex-direction:column; gap:4px; }
+  .ticket { display:flex; align-items:center; gap:8px; width:100%; padding:3px 7px; border-radius:7px; background:#1a2729; border:1px solid #ffffff1f; text-align:left; cursor:pointer; }
+  .ticket.lit { border-color:#67e8f9; background:#12303a; }
+  .ticket b { font-size:14px; color:#fde68a; }
+  .stake { display:flex; flex-direction:column; align-items:flex-end; line-height:1.1; }
+  .stake small, .risk { color:#fca5a5; font-size:11px; font-style:normal; white-space:nowrap; }
+  .label .risk { text-transform:none; letter-spacing:0; font-weight:600; }
+  .ticket.stranded { border-color:#fca5a588; }
+  .ticket.stranded .trip small { color:#fca5a5; }
+  .tally { display:flex; flex-direction:column; align-items:flex-end; line-height:1.1; }
+  td.lost { color:#fca5a5; }
+  .trip { flex:1; min-width:0; }
+  .trip strong, .offer-body strong { display:block; font-weight:600; line-height:1.2; }
+  .letter { display:inline-grid; place-items:center; flex:none; width:20px; height:20px; border-radius:5px; background:#e2e8f0; color:#0b1213; font-size:12px; font-weight:800; }
+  .ticket.lit .letter, .offer-card.lit .letter { background:#67e8f9; }
+  .bar { display:flex; gap:2px; margin-top:3px; }
+  .bar i { flex:1; height:4px; border-radius:2px; background:#ffffff2b; }
+  .bar i.done { background:#4ade80; }
+
+  .closed-note { position:absolute; left:8px; top:8px; z-index:2; padding:4px 9px; border-radius:6px; background:#101a1ccc; border:1px solid #ffffff1f; color:#a3b3b0; font-size:11.5px; pointer-events:none; }
+  .washed { display:flex; gap:6px; align-items:flex-start; padding:7px 9px; border-radius:6px; background:#12303a; color:#a5f3fc; }
+  .washed :global(svg) { flex:none; margin-top:2px; }
+  .wash-row { display:flex; flex-direction:column; gap:4px; padding-top:6px; border-top:1px solid #ffffff14; }
+  .piece { display:inline-flex; color:#a5f3fc; }
+  .reveal { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; }
+  .reveal-player { padding:6px 8px; border-radius:8px; background:#1a2729; }
+  .reveal-name { display:flex; align-items:center; gap:6px; font-weight:650; margin-bottom:4px; }
+  .reveal li { display:flex; align-items:center; gap:5px; font-size:12px; color:#fca5a5; }
+  .reveal li.done { color:#bbf7d0; }
+  .reveal li b { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .offer-help { font-size:12px; color:#c3cfcc; }
+  .tick { display:grid; place-items:center; flex:none; width:44px; height:44px; border-radius:8px; color:#d5dedc; cursor:pointer; }
+  .tick[aria-checked='true'] { color:#4ade80; }
+  .offer-card.ticked { border-color:#4ade80; background:#16321f; }
+  .plus { color:#fde68a; }
+  .minus { color:#fca5a5; font-weight:600; }
+  .ticket.joined { border-color:#4ade8066; }
+  .ok { color:#86efac !important; }
+  .ticket[data-lost] .trip small { white-space:normal; }
+
+  button:focus-visible { outline:2px solid #fbbf24; outline-offset:2px; }
+
+  @container (max-width: 700px) {
+    .banner { padding:5px 8px; }
+    .status { flex-wrap:wrap; row-gap:3px; }
+    .status-title { font-size:14px; }
+    .status-detail { font-size:12px; }
+    .zoom-tools { display:none; }
+    .dock { grid-template-columns:minmax(0,1fr); max-height:58%; overflow:auto; }
+    .market { flex-wrap:nowrap; }
+    .dock > section { padding:6px 8px; }
+    .players { order:1; }
+    .tickets { order:2; }
+    .cards { order:3; }
+    .players ul { flex-direction:row; overflow-x:auto; gap:5px; }
+    .players li { flex:none; max-width:170px; border-color:#ffffff1f; }
+    .roomy .sub { display:none; }
+    .roomy .brief { display:block; }
+    .ends { display:none; }
+    .tickets ul { flex-direction:row; overflow-x:auto; }
+    .tickets li { flex:none; width:min(250px,78%); }
+    .cards .label:first-child { display:none; }
+    .take { width:auto; flex:1 1 0; max-width:64px; }
+    .ticker { font-size:12px; }
   }
-  @container (max-height:500px) and (min-width:601px) {
-    .roster,.inspector,.command-dock { top:calc(102px + env(safe-area-inset-top)); bottom:calc(72px + env(safe-area-inset-bottom)); left:auto; width:290px; max-height:none; }
-    .mobile-tabs { justify-content:center; }.mobile-tabs button { flex:0 1 130px; }
+  @container (max-height: 520px) {
+    .ends { display:none; }
+    .ticker li:not(:last-child) { display:none; }
+    .dock > section { padding:5px 8px; gap:3px; }
+    .take { min-height:38px; }
   }
 </style>

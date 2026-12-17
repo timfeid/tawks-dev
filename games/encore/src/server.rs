@@ -282,6 +282,18 @@ impl EncoreServer {
         avatar_url: &str,
         guest: bool,
     ) -> String {
+        self.issue_token_with_library(lobby_id, user_id, name, avatar_url, guest, false)
+    }
+
+    pub fn issue_token_with_library(
+        &self,
+        lobby_id: &str,
+        user_id: &str,
+        name: &str,
+        avatar_url: &str,
+        guest: bool,
+        library: bool,
+    ) -> String {
         let claims = Claims {
             match_id: lobby_id.to_string(),
             user_id: user_id.to_string(),
@@ -292,7 +304,9 @@ impl EncoreServer {
             guest,
             drives: Vec::new(),
             game: Some("encore".into()),
+            pinned: false,
             owner: false,
+            library,
         };
         auth::sign(&claims, &self.inner.secret)
     }
@@ -384,6 +398,26 @@ impl EncoreServer {
                 for (_, out) in listeners.iter().filter(|(listener, _)| listener == user) {
                     let _ = out.send(message.clone());
                 }
+            }
+        });
+    }
+
+    /// Tells Tawks a song started, finished or stopped early, so stakes,
+    /// predictions and friendly wagers on it lock, settle or call off.
+    fn report_round(&self, lobby_id: &str, event: &str, players: Vec<String>, places: Vec<(String, u32)>) {
+        let Some(sdk) = self.inner.bot.read().unwrap().clone() else {
+            return;
+        };
+        let report = json!({
+            "lobby_id": lobby_id,
+            "game_key": crate::room::AWARD_GAME,
+            "event": event,
+            "players": players,
+            "places": places.into_iter().map(|(user_id, place)| json!({ "user_id": user_id, "place": place })).collect::<Vec<_>>(),
+        });
+        tokio::spawn(async move {
+            if let Err(error) = sdk.web_client.mutate::<_, ()>("prediction_game_report", &report).await {
+                warn!(%error, "an Encore round report did not send");
             }
         });
     }
@@ -1013,7 +1047,9 @@ async fn run_room(
     let mut outs: HashMap<u64, mpsc::UnboundedSender<Message>> = HashMap::new();
     let mut ticker = tokio::time::interval(ROOM_TICK);
     let mut idle = 0u32;
+    let mut was = room.phase;
     loop {
+        let mut finished = Vec::new();
         tokio::select! {
             command = commands.recv() => {
                 let Some(command) = command else { break };
@@ -1021,7 +1057,7 @@ async fn run_room(
                 server.inner.presence.insert(match_id.clone(), room.presence());
             }
             _ = ticker.tick() => {
-                let finished = room.tick(now_ms());
+                finished = room.tick(now_ms());
                 if !finished.is_empty() {
                     let listeners = outs
                         .iter()
@@ -1047,6 +1083,15 @@ async fn run_room(
                 }
             }
         }
+        if let Some(event) = crate::room::round_event(was, room.phase) {
+            let players = room.players.values().filter(|p| p.playing).map(|p| p.user_id.clone()).collect();
+            let places = if event == "finished" { crate::room::places(&finished) } else { Vec::new() };
+            server.report_round(&match_id, event, players, places);
+        }
+        was = room.phase;
+    }
+    if matches!(was, crate::room::Phase::Loading | crate::room::Phase::Playing) {
+        server.report_round(&match_id, "abandoned", Vec::new(), Vec::new());
     }
     if server
         .inner

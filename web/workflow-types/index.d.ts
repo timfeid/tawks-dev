@@ -42,6 +42,21 @@ export type CaptionPlacement = "Over" | "Below"
 
 export type CardLayout = "Vertical" | { Image: { image_key: string } } | { ActionImage: { image_key: string; update_responses_key: string; from_input_key: string; action: string } }
 
+export type CardStat = { label: string; value: string }
+
+/**
+ * How a table's rows are drawn when it is shown as cards.
+ */
+export type CardsLook = 
+/**
+ * A grid of cards, the picture large over the words.
+ */
+"Cards" | 
+/**
+ * One line per row, the picture small beside the words.
+ */
+"List"
+
 export type ChartConfig = { x_label?: string | null; y_label?: string | null; x_format?: ChartXFormat; y_format?: ChartYFormat; series?: ChartSeries[]; split_by?: string | null }
 export type ChartSeries = { key: string; label?: string | null }
 export type ChartXFormat = "Auto" | "Text" | "Number" | "Date" | "DateTime"
@@ -87,7 +102,17 @@ row_accent?: Accent | null;
  * A `{key}` per item; items it fills in become section rows that
  * draw `section` once across every column instead of the cells.
  */
-section_key?: string | null; section?: WorkflowDisplay[] } } | { Wysiwyg: { content_key: string } } | "MultimediaLobby" | { Video: { src: string; poster_src: string | null } } | 
+section_key?: string | null; section?: WorkflowDisplay[]; 
+/**
+ * Shows the rows as cards or a list instead. A renderer that does
+ * not know it draws the table, so `headers` and `row` stay filled in.
+ */
+cards?: TableCards | null; 
+/**
+ * A `{key}` naming where each row goes, such as `{r.player_link}`.
+ * The row's first cell becomes the link; a row with none stays plain.
+ */
+row_link?: string | null } } | { Wysiwyg: { content_key: string } } | "MultimediaLobby" | { Video: { src: string; poster_src: string | null; captions_src?: string | null; chapters_key?: string | null } } | 
 /**
  * Plays the opening `seconds` of an audio file; `marks` are the
  * unlock points shown along the bar.
@@ -154,9 +179,12 @@ fixed?: boolean } } |
 { Hero: { eyebrow: string | null; title: string; lead: string | null; aside: WorkflowDisplay[]; actions: WorkflowDisplay[] } } | 
 /**
  * A part of a page under a rule, with its heading, a lead and `aside`
- * across from the heading.
+ * across from the heading. `open` leaves the rule out, for a page whose
+ * parts are set apart by space alone. `info` is an explanation of the
+ * section, kept behind a small button beside its title: it opens on
+ * hover or focus, and on a tap where there is no hover.
  */
-{ Section: { eyebrow: string | null; title: string; lead: string | null; aside: WorkflowDisplay[]; content: WorkflowDisplay[] } } | 
+{ Section: { eyebrow: string | null; title: string; lead: string | null; aside: WorkflowDisplay[]; content: WorkflowDisplay[]; open?: boolean; info?: WorkflowDisplay[] } } | 
 /**
  * An icon beside a title and a line or two; a card to open when it has
  * an `href`.
@@ -208,8 +236,11 @@ state?: string | null } } |
 { Stat: { value: string; label: string; tone: string } } | 
 /**
  * A thin bar filled to `percent` (a template for a number from 0 to 100).
+ * `ranked` is for a standing among others, such as a percentile: a
+ * thicker bar with a tick at the halfway mark, and its label, bar and
+ * value on one line so a run of them reads down as columns.
  */
-{ Meter: { label: string | null; value: string | null; percent: string; tone: string } } | 
+{ Meter: { label: string | null; value: string | null; percent: string; tone: string; ranked?: boolean } } | 
 /**
  * A row of small segments, one per item, each coloured by its `state` template.
  */
@@ -302,7 +333,7 @@ close_on_submit?: boolean; content: WorkflowDisplay[] } } |
  * sandboxed frame. The client gets the response `state` and sends each
  * move to `action` as input `input`.
  */
-{ Activity: { state: string; action: string } } | "BattlefieldCanvas" | "TracklinesCanvas" | "PartyCanvas" | "MadeCanvas" | "RemotePlayCanvas" | "NhlStreams" | 
+{ Activity: { state: string; action: string } } | "BattlefieldCanvas" | "TracklinesCanvas" | "PartyCanvas" | "MadeCanvas" | "RemotePlayCanvas" | "NhlStreams" | "LobbyPredictions" | "MadeArcade" | 
 /**
  * An authenticated, live installed-game invitation in a conversation.
  */
@@ -344,7 +375,12 @@ export type DisplayVisual = { Animation: { id: string; animation_type: string; t
 /**
  * Centres the content up and down, for a page that is mostly one thing.
  */
-center?: boolean; backdrop?: Backdrop; typeface?: Typeface } } | { Chat: { chat_id: string } } | { Redirect: { url_key: string } } | 
+center?: boolean; backdrop?: Backdrop; typeface?: Typeface; 
+/**
+ * The page's own accent, in place of its channel's: a page about one
+ * club inside a channel about the league. Blocks never carry one.
+ */
+accent?: Accent | null } } | { Chat: { chat_id: string } } | { Redirect: { url_key: string } } | 
 /**
  * A visual this build does not know. It draws nothing.
  */
@@ -381,7 +417,24 @@ columns?: number; min: number | null; max: number | null } } | { SelectFromList:
 /**
  * Lays the options out in this many columns; 0 stacks them.
  */
-columns?: number } }
+columns?: number } } | 
+/**
+ * A day picked from a month calendar, sent as `YYYY-MM-DD`. `min` and
+ * `max` are a day written that way, or `today`, `today+7` or `today-30`
+ * counted from the viewer's own day. The input's `default_value` reads
+ * the same.
+ */
+{ Date: { label?: string | null; placeholder?: string | null; min?: string | null; max?: string | null } } |
+/**
+ * A picture the member uploads from their device. It is stored by Tawks
+ * and the input sends its address, which a page shows with an `Image`.
+ */
+{ Photo: { label?: string | null;
+/**
+ * The id of a text input in the same form that gets the words read
+ * out of the picture, for the member to check before sending.
+ */
+read_into?: string | null } }
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 
@@ -466,7 +519,11 @@ export type State = "Default" |
 /**
  * Can't be chosen right now.
  */
-"Disabled" | "Success" | "Danger" | "Warning" | "Live" | "Pending"
+"Disabled" | 
+/**
+ * Finished or ticked off: quieter, and a row's title is struck through.
+ */
+"Done" | "Success" | "Danger" | "Warning" | "Live" | "Pending"
 
 export type StickyPosition = "Top" | "Bottom" | "Toolbar"
 
@@ -479,6 +536,33 @@ export type Tab = { label: string; icon: string | null;
 active: NodeCondition; act: Act | null; href: string | null }
 
 export type TabStyle = "Bottom" | "Underline" | "Segmented"
+
+/**
+ * Draws each row of a `Table` as a card or a list line instead of a table
+ * row. The renderer picks every size and shape, and a row whose picture is
+ * missing or fails to load shows the title's initials instead.
+ */
+export type TableCards = { look?: CardsLook; 
+/**
+ * A `{key}` naming each row's picture, such as `{p.photo}`.
+ */
+photo?: string | null; title: string; subtitle?: string | null; 
+/**
+ * A `{key}` naming a small picture shown beside the subtitle, such as
+ * `{p.team_logo}`.
+ */
+image?: string | null; 
+/**
+ * A short lead such as `{p.rank}`.
+ */
+rank?: string | null; stats?: CardStat[]; 
+/**
+ * A `{key}` naming where each card goes when pressed, such as
+ * `{p.player_link}`: a page inside Tawks opens in place, an outside
+ * address in a new tab. A row with no link draws a plain card, and so
+ * does a renderer that does not know this.
+ */
+link?: string | null }
 
 export type TableHeader = { label: string; key: string; width: string | null; align: string | null; 
 /**

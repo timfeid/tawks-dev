@@ -23,7 +23,7 @@ export interface WorkflowStateProvider {
   setActivityPresence?(workflowId: string, presence: ActivityPresence | null): void;
 }
 
-export type ActivityPresence = { details: string | null; state: string | null; started_at: number | null };
+export type ActivityPresence = { details: string | null; state: string | null; started_at: number | null; party?: { size: number; max: number } | null };
 
 export type ActivityInfo = {
   workflow_id: string;

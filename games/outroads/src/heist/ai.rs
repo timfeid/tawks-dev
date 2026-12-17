@@ -10,9 +10,22 @@ use super::map::{Map, P, closest_on, dist};
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum Mode {
     Patrol,
-    Respond { x: f64, z: f64 },
+    Respond {
+        x: f64,
+        z: f64,
+    },
     Chase,
-    Block { x: f64, z: f64, h: f64 },
+    Block {
+        x: f64,
+        z: f64,
+        h: f64,
+    },
+    /// Drives to a spot by road and sits there watching traffic until a time.
+    Watch {
+        x: f64,
+        z: f64,
+        until: f64,
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -34,6 +47,13 @@ pub struct Cop {
     pub pit_ready: f64,
     #[serde(skip)]
     recent: Vec<usize>,
+    /// The roads still to take to where it is going, where that was, and seconds until it may plan again.
+    #[serde(skip)]
+    plan: Vec<usize>,
+    #[serde(skip)]
+    planned: P,
+    #[serde(skip)]
+    replan_in: f64,
 }
 
 /// Where the cop is chasing: the car's spot, heading and speed.
@@ -48,6 +68,11 @@ pub struct Target {
 /// Off the graph and straight at the car when this close.
 pub const DIRECT: f64 = 55.0;
 pub const SIGHT: f64 = 90.0;
+/// A unit plans its way again when its goal has moved this far, and no more often than this.
+const REPLAN_MOVED: f64 = 150.0;
+const REPLAN_EVERY: f64 = 3.0;
+/// A unit sent to watch a spot stops this close to it.
+pub const WATCH_ARRIVED: f64 = 40.0;
 pub const CONE: f64 = 1.2;
 
 fn heading(dx: f64, dz: f64) -> f64 {
@@ -73,6 +98,9 @@ impl Cop {
             t: 0.0,
             pit_ready: 0.0,
             recent: Vec::new(),
+            plan: Vec::new(),
+            planned: at,
+            replan_in: 0.0,
         };
         cop.snap(map);
         cop
@@ -99,7 +127,7 @@ impl Cop {
         let limit = self.seg.map(|s| map.segs[s].class.limit()).unwrap_or(13.0);
         match self.mode {
             Mode::Patrol => limit * 0.85,
-            Mode::Respond { .. } => (limit * 1.35).min(34.0),
+            Mode::Respond { .. } | Mode::Watch { .. } => (limit * 1.35).min(34.0),
             Mode::Chase => (limit * 1.7).clamp(24.0, 40.0),
             Mode::Block { .. } => 0.0,
         }
@@ -107,7 +135,7 @@ impl Cop {
 
     fn goal(&self, target: Option<Target>) -> Option<P> {
         match self.mode {
-            Mode::Respond { x, z } | Mode::Block { x, z, .. } => Some((x, z)),
+            Mode::Respond { x, z } | Mode::Block { x, z, .. } | Mode::Watch { x, z, .. } => Some((x, z)),
             Mode::Chase => target.map(|t| (t.x, t.z)),
             Mode::Patrol => None,
         }
@@ -122,6 +150,13 @@ impl Cop {
             .collect();
         if options.is_empty() {
             return self.seg;
+        }
+        if let Some(&next) = self.plan.first() {
+            if options.contains(&next) {
+                self.plan.remove(0);
+                return Some(next);
+            }
+            self.plan.clear();
         }
         let pick = match goal {
             Some(g) => {
@@ -193,6 +228,12 @@ impl Cop {
                 return;
             }
         }
+        if let Mode::Watch { x, z, .. } = self.mode
+            && dist((self.x, self.z), (x, z)) < WATCH_ARRIVED
+        {
+            self.speed = 0.0;
+            return;
+        }
         if self.seg.is_none() {
             self.snap(map);
         }
@@ -204,6 +245,16 @@ impl Cop {
         let goal = self
             .goal(target)
             .map(|g| map.nearest_road(g, 250.0).map(|(_, q, _)| q).unwrap_or(g));
+        self.replan_in -= dt;
+        match goal {
+            Some(g) if self.replan_in <= 0.0 && (self.plan.is_empty() || dist(self.planned, g) > REPLAN_MOVED) => {
+                self.plan = map.way(self.toward, g);
+                self.planned = g;
+                self.replan_in = REPLAN_EVERY;
+            }
+            None => self.plan.clear(),
+            _ => {}
+        }
         for _ in 0..8 {
             let s = &map.segs[seg];
             let len = dist(s.a, s.b).max(0.01);
@@ -239,6 +290,11 @@ impl Cop {
         {
             self.mode = Mode::Patrol;
         }
+    }
+
+    /// Whether this cop has reached the spot it was sent to watch.
+    pub fn watching(&self) -> bool {
+        matches!(self.mode, Mode::Watch { x, z, .. } if dist((self.x, self.z), (x, z)) < WATCH_ARRIVED)
     }
 
     /// Whether this cop can see a point: in front, close enough, nothing in the way.
@@ -377,6 +433,39 @@ mod tests {
             cop.step(&map, 0.1, Some(target), &mut rng);
         }
         assert!(dist((cop.x, cop.z), (target.x, target.z)) < 10.0);
+    }
+
+    #[test]
+    fn a_responding_cop_takes_the_way_round_instead_of_every_dead_end_toward_the_call() {
+        let (tx, ty) = (4823, 6160);
+        let frame = Frame::new(lat_lon_of_tile(tx as f64, ty as f64, 14));
+        let minor = || vec![("class", V::S("minor"))];
+        // Two parallel streets joined only at the east end, with dead ends off the south one pointing at the north one.
+        let mut roads = vec![
+            (2, minor(), vec![vec![0, 3000, 4000, 3000]]),
+            (2, minor(), vec![vec![0, 1000, 4000, 1000]]),
+            (2, minor(), vec![vec![4000, 3000, 4000, 1000]]),
+        ];
+        for x in [600, 1200, 1800, 2400, 3000] {
+            roads.push((2, minor(), vec![vec![x, 3000, x, 1200]]));
+        }
+        let mut map = Map::default();
+        map.add_tile(&frame, tx, ty, &decode(&tile(&[("transportation", roads)]), &[]));
+        let at = |x: f64, y: f64| frame.from_tile(tx, ty, 4096.0, x, y);
+        let (start, goal) = (at(100.0, 3000.0), at(300.0, 1000.0));
+        let mut cop = Cop::new("ai-1".into(), &map, start);
+        cop.mode = Mode::Respond { x: goal.0, z: goal.1 };
+        let mut rng = StdRng::seed_from_u64(4);
+        let way = dist(start, at(4000.0, 3000.0))
+            + dist(at(4000.0, 3000.0), at(4000.0, 1000.0))
+            + dist(at(4000.0, 1000.0), goal);
+        let mut secs = 0.0;
+        while cop.mode != Mode::Patrol && secs < 1000.0 {
+            cop.step(&map, 0.1, None, &mut rng);
+            secs += 0.1;
+        }
+        // Every dead end would add more than a third of the way again.
+        assert!(secs < way / 15.12 * 1.15 + 5.0, "{secs} s for {way} m");
     }
 
     #[test]

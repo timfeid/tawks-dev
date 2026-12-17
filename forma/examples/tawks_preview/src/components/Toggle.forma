@@ -1,0 +1,86 @@
+// Toggle.forma — Tawks dark settings toggle with `#39FF14` active pill
+
+props {
+    bind checked: bool,
+    label: String,
+    description: String,
+}
+
+fn flip() {
+    checked = !checked;
+}
+
+view {
+    Row(on_press: flip) .row {
+        Col .meta {
+            Text(label) .label
+            Text(description) .desc
+        }
+        Row .pill [on: checked] {
+            Col .knob [on: checked]
+        }
+    }
+}
+
+style {
+    .row {
+        w: fill
+        pad: (10, 12)
+        gap: 12
+        align: center
+        justify: between
+        bg: @tawks.card
+        radius: 8
+        border: 1 @tawks.border_strong
+        animate: 150ms
+
+        :hover {
+            bg: @tawks.hover
+        }
+    }
+
+    .meta {
+        w: fill
+        gap: 3
+    }
+
+    .label {
+        size: 13
+        weight: 600
+        color: @tawks.fg
+    }
+
+    .desc {
+        size: 11
+        color: @tawks.dim
+    }
+
+    .pill {
+        w: 42
+        h: 22
+        pad: 3
+        radius: 11
+        bg: @tawks.border_strong
+        align: center
+        justify: start
+        animate: 160ms
+
+        :pressed { scale: 0.95 }
+        [on] {
+            bg: @tawks.primary
+            justify: end
+        }
+    }
+
+    .knob {
+        w: 16
+        h: 16
+        radius: 8
+        bg: #ffffff
+        animate: 160ms
+
+        [on] {
+            bg: @tawks.primary_fg
+        }
+    }
+}

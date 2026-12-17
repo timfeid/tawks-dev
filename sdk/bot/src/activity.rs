@@ -19,6 +19,9 @@ pub struct Activity {
     /// Where people can read the game's code; the Play page links to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
+    /// Whether hubs' play channels may offer the game; see [`Activity::plays_in_channels`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plays_in_channels: bool,
 }
 
 impl Activity {
@@ -33,6 +36,7 @@ impl Activity {
             max_players: None,
             client_url: Some(client_url.into()),
             source_url: None,
+            plays_in_channels: false,
         }
     }
 
@@ -47,6 +51,7 @@ impl Activity {
             max_players: None,
             client_url: None,
             source_url: None,
+            plays_in_channels: false,
         }
     }
 
@@ -63,6 +68,15 @@ impl Activity {
 
     pub fn source(mut self, url: impl Into<String>) -> Self {
         self.source_url = Some(url.into());
+        self
+    }
+
+    /// The game also runs in play channels, where everyone who opens the
+    /// channel shares one session and there is no lobby, voice or stream. The
+    /// session id arrives as `lobby_id`; `lobby_speak` and `lobby_set_turn`
+    /// do nothing there, and the session's starter reads as its lobby owner.
+    pub fn plays_in_channels(mut self) -> Self {
+        self.plays_in_channels = true;
         self
     }
 

@@ -105,6 +105,23 @@ pub fn build() -> Playground {
                 .build(),
         },
         PaletteItem {
+            label: "Date",
+            hint: "Opens a month calendar; min and max limit the days. Put it inside a Form so actions receive it",
+            display: WorkflowDisplayBuilder::new()
+                .input(
+                    "played_on",
+                    WorkflowInputBuilder::new()
+                        .r#type(InputTypeBuilder::date(
+                            "Played on",
+                            Some("today-30".into()),
+                            Some("today".into()),
+                            Some("Pick a day".into()),
+                        ))
+                        .build(),
+                )
+                .build(),
+        },
+        PaletteItem {
             label: "Modal",
             hint: "A button that opens its contents over the page, for a short task",
             display: ui::dialog(

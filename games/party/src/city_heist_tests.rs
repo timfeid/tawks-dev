@@ -11,7 +11,7 @@ fn game() -> CityGame {
     g
 }
 #[test]
-fn vault_bot_finishes_active_dial_before_covering_a_missing_post() {
+fn the_vault_post_covers_a_power_post_nobody_is_near() {
     let seats: Vec<_> = (0..5).map(|seat| (seat, true)).collect();
     let mut g = CityGame::seeded(
         &seats,
@@ -26,15 +26,17 @@ fn vault_bot_finishes_active_dial_before_covering_a_missing_post() {
     g.time = 30.;
     g.job = Job::Vault;
     g.power = 1.5;
-    g.cameras = 20.;
     at(&mut g, 1, BANK);
     g.actors[2].jailed = true;
-    at(&mut g, 4, ESCAPE);
-    assert!(g.post_uncovered(hud::Post::Power, POWER));
-    assert!(g.start_check(1, Station::Vault, BANK));
-    assert_eq!(g.ai_goal(1), (BANK, true));
-    g.actors[1].check = None;
+    g.qa_van(0);
+    let van = g.van();
+    at(&mut g, 3, van);
+    at(&mut g, 4, van);
+    assert_eq!(g.crew_post(3), hud::Post::Power, "a spare takes the post");
+    assert!(g.post_uncovered(hud::Post::Power, POWER), "but is far away");
     assert_eq!(g.ai_goal(1), (POWER, true));
+    g.power = 20.;
+    assert_eq!(g.ai_goal(1), (BANK, true));
 }
 #[test]
 fn solo_officer_checks_the_bank_late_in_a_two_robber_night() {
@@ -141,7 +143,8 @@ fn bank_job_requires_power_loot_and_escape_then_resolves_once() {
     hold(&mut g, 1, 0.1);
     assert!(g.carrying(1));
     assert!(g.resolved.is_none());
-    at(&mut g, 1, ESCAPE);
+    let van = g.van();
+    at(&mut g, 1, van);
     hold(&mut g, 1, 4.1);
     assert!(
         g.resolved.is_none(),
@@ -163,7 +166,7 @@ fn police_snapshot_cannot_reveal_crew_objectives_or_hidden_positions() {
     let crew = g.view_for(Some(1));
     let police = g.view_for(Some(0));
     let spectator = g.view_for(None);
-    assert_eq!(crew.escape, Some([ESCAPE.0, ESCAPE.1]));
+    assert_eq!(crew.escape, Some([g.van().0, g.van().1]));
     assert!(!crew.targets.is_empty());
     assert!(
         police.escape.is_none()
@@ -233,7 +236,7 @@ fn all_ai_produces_a_bounded_event_result_with_one_or_two_police() {
             board.use_manual_events();
             // Slow motion stretches the night a little in real ticks.
             for _ in 0..60 * 420 {
-                let world = DT * g.time_scale();
+                let world = DT;
                 board.traffic_tick_city(world, &g.patrol_traffic_obstacles(), &g.patrol_sirens());
                 g.tick_streets(DT, &[], &eligible, &mut board);
                 if g.resolved.is_some() {
@@ -394,7 +397,7 @@ fn scanner_reports_a_coarse_sector_without_exposing_a_hidden_actor() {
 fn ai_demo_survives_jobs_and_taking_control_is_not_undone_by_a_new_job() {
     let mut g = CityGame::new(
         &[(0, false), (1, true), (2, true), (3, true)],
-        CityConfig::default(),
+        CityConfig { keep_sides: true, ..Default::default() },
         true,
     );
     g.next_job(&[]);
@@ -519,9 +522,9 @@ fn jail_has_automatic_bail_and_six_minute_ties_are_draws() {
     assert!(g.resolved.is_none());
     g.time = LIMIT + 2.99;
     g.tick(DT, &[], &[0, 1, 2], |_, _| false);
-    assert!(g.draw);
-    assert_eq!(g.scores, [0, 0]);
-    assert_eq!(g.standings().len(), 1);
+    assert!(g.view_for(Some(0)).tiebreak);
+    assert_eq!(g.resolved, Some(Side::Police), "a vault still shut gives a level night to police");
+    assert_eq!(g.scores, [1, 0], "a night always scores someone");
 }
 
 #[test]
@@ -657,7 +660,7 @@ fn held_game() -> CityGame {
 #[test]
 fn grabbing_starts_a_cuffing_challenge_without_automatic_slow_motion() {
     let mut g = held_game();
-    assert_eq!(g.time_scale(), 1.);
+    assert_eq!(g.focus_scale(), 1.);
     let crew_view = g.view_for(Some(2));
     assert_eq!(crew_view.slow, 1.);
     let police_view = g.view_for(Some(0));
@@ -674,7 +677,7 @@ fn grabbing_starts_a_cuffing_challenge_without_automatic_slow_motion() {
     for _ in 0..60 * 3 {
         g.tick(DT, &[], &[0, 1, 2], |_, _| false);
     }
-    assert_eq!(g.time_scale(), 1., "slow motion is brief");
+    assert_eq!(g.focus_scale(), 1., "slow motion is brief");
 }
 #[test]
 fn an_untraced_cuffing_times_out_and_the_officer_must_wait_to_retry() {
@@ -710,7 +713,7 @@ fn slow_motion_has_a_cooldown_so_back_to_back_grabs_cannot_spam_it() {
     }
     assert_eq!(g.arrests.len(), 1);
     assert_eq!(
-        g.time_scale(),
+        g.focus_scale(),
         1.,
         "a second grab inside the cooldown does not slow the world"
     );
@@ -1048,7 +1051,7 @@ fn bot_driver_passes_grid_waypoints_instead_of_orbiting_them() {
     let mut max_excursion = 0_f32;
     while g.time < 200. && g.resolved.is_none() {
         board.traffic_tick_city(
-            DT * g.time_scale(),
+            DT,
             &g.patrol_traffic_obstacles(),
             &g.patrol_sirens(),
         );

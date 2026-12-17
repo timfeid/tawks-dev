@@ -8,6 +8,7 @@ export { default as Wysiwyg } from './components/displays/wysiwyg.svelte';
 export * from './workflow';
 export * from './utils';
 export * from './media';
+export * from './photo-upload';
 export * from './client';
 export * as look from './look';
 export * from './page-title';

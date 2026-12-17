@@ -1,0 +1,89 @@
+// Modal.forma — Tawks dark portal modal (`bind open`, backdrop dismiss, Escape, `Slot`)
+
+props {
+    bind open: bool,
+    title: String,
+}
+
+fn close() {
+    open = false;
+}
+
+view {
+    if open {
+        Overlay(on_dismiss: close) .backdrop {
+            Col .dialog {
+                Row .header {
+                    Text(title) .title
+                    Button("X", on_press: close) .close_btn
+                }
+                Col .divider
+                Scroll .body_scroll {
+                    Col .body {
+                        Slot
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .backdrop {
+        bg: @backdrop
+        align: center
+        justify: center
+    }
+
+    .dialog {
+        w: 540
+        max_h: 680
+        pad: 20
+        gap: 14
+        bg: @tawks.sidebar
+        radius: 12
+        border: 1 @tawks.border_strong
+    }
+
+    .body_scroll {
+        w: fill
+        max_h: 560
+    }
+
+    .header {
+        w: fill
+        align: center
+        justify: between
+    }
+
+    .title {
+        size: 17
+        weight: 700
+        color: @tawks.fg
+    }
+
+    .close_btn {
+        pad: (4, 10)
+        radius: 6
+        size: 12
+        weight: 700
+        bg: @tawks.hover
+        color: @tawks.muted
+
+        :hover {
+            bg: @tawks.active
+            color: @tawks.fg
+        }
+    }
+
+    .divider {
+        w: fill
+        h: 1
+        bg: @tawks.border_strong
+    }
+
+    .body {
+        w: fill
+        gap: 12
+    }
+}

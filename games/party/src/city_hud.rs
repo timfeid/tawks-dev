@@ -28,6 +28,8 @@ pub enum Step {
     Cameras,
     /// Drawing police away from the job.
     Lure,
+    /// At the wheel of the van.
+    Getaway,
     Wait,
     Resolved,
 }
@@ -84,6 +86,11 @@ pub enum TargetKind {
     Cameras,
     /// Where police heard a fumble.
     Noise,
+    /// A live fix bought with a deal, or a hot bag's flash.
+    Tip,
+    /// The crew's lookout corner, and a patrol car the lookout hears.
+    Lookout,
+    Cruiser,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -118,6 +125,8 @@ pub(super) fn push_stamp(stamps: &mut Vec<Stamp>, seq: &mut u32, key: &'static s
     let audience = match key {
         "power_cut" | "vault_open" => Some(Side::Crew),
         "alarm" => Some(Side::Police),
+        // Police are told a deal was made by the tip itself.
+        "somebody_talked" => None,
         _ => None,
     };
     stamps.push(Stamp {
@@ -144,7 +153,7 @@ impl CityGame {
         self.actors
             .iter()
             .filter(|a| self.carrying(a.seat) || me.side == Side::Police && a.fake_bag > 0.)
-            .filter(|a| self.visible(me.at, a.at, 25.))
+            .filter(|a| self.sees_actor(me, a))
             .min_by(|a, b| distance(me.at, a.at).total_cmp(&distance(me.at, b.at)))
             .map(|a| a.at)
     }
@@ -196,18 +205,22 @@ impl CityGame {
         if self.carrying(me.seat) {
             return Step::CarryToVan;
         }
+        if me.in_car {
+            return Step::Getaway;
+        }
         if !self.loose_bags().is_empty() {
             return Step::GrabBag;
         }
         if self.any_carrier() {
             return Step::CoverCarrier;
         }
-        let jailed = self.actors.iter().any(|a| a.side == Side::Crew && a.jailed);
+        let jailed = self.actors.iter().any(|a| a.side == Side::Crew && a.jailed && !a.locked);
+        let jail = self.jail_spot();
         let rescuer = self
             .actors
             .iter()
             .filter(|a| a.side == Side::Crew && !a.jailed)
-            .min_by(|a, b| distance(a.at, JAIL).total_cmp(&distance(b.at, JAIL)))
+            .min_by(|a, b| distance(a.at, jail).total_cmp(&distance(b.at, jail)))
             .map(|a| a.seat);
         if jailed && rescuer == Some(me.seat) {
             return Step::Rescue;
@@ -225,8 +238,8 @@ impl CityGame {
             (_, Post::Cameras) => Step::Cameras,
             (_, Post::Vault) => {
                 let alone = self.crew_free() <= 1;
-                let power_alone = alone || self.post_uncovered(Post::Power, POWER);
-                let desk_alone = alone || self.post_uncovered(Post::Cameras, CAMERAS);
+                let power_alone = alone || self.post_uncovered(Post::Power, self.power_spot());
+                let desk_alone = alone || self.post_uncovered(Post::Cameras, self.cameras_spot());
                 if power_alone && low(self.power) {
                     Step::CutPower
                 } else if desk_alone && self.tuning.second_post && low(self.cameras) {
@@ -250,31 +263,13 @@ impl CityGame {
         let mut crew: Vec<&Actor> = self
             .actors
             .iter()
-            .filter(|a| a.side == Side::Crew)
+            .filter(|a| a.side == Side::Crew && !a.jailed)
             .collect();
         crew.sort_by_key(|a| (a.automated, a.seat));
         let mut posts = vec![Post::Vault, Post::Power];
         if self.tuning.second_post {
             posts.push(Post::Cameras);
         }
-        // Replacing one jailed post should not make every other bot cross town.
-        if self.config.police == 1
-            && crew.len() == posts.len() + 1
-            && crew.iter().filter(|a| !a.jailed).count() == posts.len()
-        {
-            let original = crew.iter().position(|a| a.seat == seat);
-            if original == Some(posts.len()) {
-                return crew
-                    .iter()
-                    .take(posts.len())
-                    .position(|a| a.jailed)
-                    .map_or(Post::Lure, |i| posts[i]);
-            }
-            if let Some(i) = original {
-                return posts[i];
-            }
-        }
-        crew.retain(|a| !a.jailed);
         crew.iter()
             .position(|a| a.seat == seat)
             .map_or(Post::Lure, |i| posts.get(i).copied().unwrap_or(Post::Lure))
@@ -319,22 +314,24 @@ impl CityGame {
             } else if x.stage == Stage::Cuffing {
                 act(Verb::Trace, "ls", 0., x.progress(), at(me.at))
             } else {
-                let goal = if distance(me.at, me.car_at) <= distance(me.at, JAIL) {
+                let jail = self.jail_spot();
+                let goal = if distance(me.at, me.car_at) <= distance(me.at, jail) {
                     me.car_at
                 } else {
-                    JAIL
+                    jail
                 };
                 act(Verb::Drag, "ls", 0., 0., at(goal))
             });
         }
         if me.in_car {
-            if me.tire > 0. && distance(me.at, items::BAY) < items::BAY_RANGE {
+            let bay = self.bay_spot();
+            if me.side == Side::Police && me.tire > 0. && distance(me.at, bay) < items::BAY_RANGE {
                 return Some(act(
                     Verb::Bay,
                     "ls",
                     items::BAY_SECONDS,
                     me.repair / items::BAY_SECONDS,
-                    at(items::BAY),
+                    at(bay),
                 ));
             }
             return (me.stuck_for >= STUCK_SECONDS)
@@ -360,9 +357,14 @@ impl CityGame {
                 .filter(|r| {
                     r.side == Side::Crew
                         && !r.jailed
+                        && !r.in_car
                         && r.immune <= 0.
                         && r.height <= 0.
-                        && (me.automated || me.dummy == Some(Behavior::Fight) || r.stun > 0.)
+                        && (me.automated
+                            || me.dummy == Some(Behavior::Fight)
+                            || r.stun > 0.
+                            || r.check.is_some()
+                            || behind(r, me.at))
                         && self.role(r.seat).is_none()
                         && self.visible(me.at, r.at, 2.25)
                 })
@@ -385,11 +387,15 @@ impl CityGame {
             return None;
         }
         if me.fake_bag <= 0. && !self.carrying(me.seat) {
-            if let Some(d) = self.items.decoys.iter().find(|d| reach(me.at, d.at, 2.3)) {
+            if let Some(d) = self.items.decoys.iter().find(|d| self.map.reach(me.at, d.at, 2.3)) {
                 return Some(act(Verb::GrabBag, "a", 0., 0., at(d.at)));
             }
         }
-        let (station, spot) = self.station_for(me)?;
+        let Some((station, spot)) = self.station_for(me) else {
+            return self
+                .van_to_board(me)
+                .map(|(van, _)| act(Verb::EnterCar, "x", 0., 0., at(van)));
+        };
         Some(match station {
             Station::Power | Station::Cameras | Station::Vault => {
                 act(Verb::Work, "a", 0., 0., at(spot))
@@ -419,23 +425,29 @@ impl CityGame {
                 })
             };
         if me.side == Side::Crew {
-            if self.actors.iter().any(|a| a.side == Side::Crew && a.jailed) {
+            if self.actors.iter().any(|a| a.side == Side::Crew && a.jailed && !a.locked) {
                 push(
                     TargetKind::Jail,
                     "JAIL",
-                    JAIL,
+                    self.jail_spot(),
                     self.rescue,
                     step == Step::Rescue,
                 );
             }
             for loot in self.loose_bags() {
-                push(TargetKind::Bag, "BAG", loot, 0., step == Step::GrabBag);
+                push(
+                    TargetKind::Bag,
+                    "BAG",
+                    loot,
+                    0.,
+                    matches!(step, Step::GrabBag | Step::Getaway),
+                );
             }
             if self.job != Job::Carry {
                 push(
                     TargetKind::Power,
                     "POWER SWITCH",
-                    POWER,
+                    self.power_spot(),
                     (self.power / self.tuning.power_seconds).min(1.),
                     matches!(step, Step::CutPower | Step::HoldPower),
                 );
@@ -443,7 +455,7 @@ impl CityGame {
                     push(
                         TargetKind::Cameras,
                         "SECURITY DESK",
-                        CAMERAS,
+                        self.cameras_spot(),
                         (self.cameras / self.tuning.power_seconds).min(1.),
                         step == Step::Cameras,
                     );
@@ -451,7 +463,7 @@ impl CityGame {
                 push(
                     TargetKind::Vault,
                     "BANK VAULT",
-                    BANK,
+                    self.bank_spot(),
                     self.vault,
                     step == Step::CrackVault,
                 );
@@ -459,7 +471,7 @@ impl CityGame {
                 push(
                     TargetKind::Van,
                     "ESCAPE VAN",
-                    ESCAPE,
+                    self.van(),
                     self.escape_progress,
                     step == Step::CarryToVan,
                 );
@@ -473,11 +485,33 @@ impl CityGame {
                         "CARRIER",
                         c.at,
                         0.,
-                        step == Step::CoverCarrier,
+                        matches!(step, Step::CoverCarrier | Step::Getaway),
                     );
                 }
             }
+            if self.job != Job::Carry {
+                push(
+                    TargetKind::Lookout,
+                    "LOOKOUT",
+                    self.lookout_spot(),
+                    0.,
+                    step == Step::Lure,
+                );
+                // A van that can be driven off has to be findable all night.
+                if self.getaway() && !me.in_car {
+                    push(TargetKind::Van, "ESCAPE VAN", self.van(), 0., false);
+                }
+            }
+            for car in self.lookout_cars().unwrap_or_default() {
+                push(TargetKind::Cruiser, "PATROL CAR", (car[0], car[1]), 0., false);
+            }
             return out;
+        }
+        for at in self.tip_spots() {
+            push(TargetKind::Tip, "TIP", at, 0., false);
+        }
+        for flash in &self.flashes {
+            push(TargetKind::Tip, "HOT BAG", flash.at, 0., false);
         }
         if let Some(bag) = self
             .bag_views(Some(me))
@@ -507,12 +541,12 @@ impl CityGame {
             push(
                 TargetKind::Alarm,
                 "BANK ALARM",
-                BANK,
+                self.bank_spot(),
                 0.,
                 step == Step::RespondAlarm,
             );
         } else {
-            let post = PATROL[me.patrol];
+            let post = self.map.patrol_points[me.patrol % self.map.patrol_points.len()];
             if me.in_car {
                 push(
                     TargetKind::Patrol,
@@ -547,7 +581,7 @@ impl CityGame {
             push(
                 TargetKind::Bay,
                 "REPAIR BAY",
-                items::BAY,
+                self.bay_spot(),
                 me.repair / items::BAY_SECONDS,
                 true,
             );
@@ -562,10 +596,11 @@ impl CityGame {
             );
         }
         if step == Step::Escort {
-            let goal = if distance(me.at, me.car_at) <= distance(me.at, JAIL) {
+            let jail = self.jail_spot();
+            let goal = if distance(me.at, me.car_at) <= distance(me.at, jail) {
                 (TargetKind::Car, "PATROL CAR", me.car_at)
             } else {
-                (TargetKind::Jail, "JAIL", JAIL)
+                (TargetKind::Jail, "JAIL", jail)
             };
             push(goal.0, goal.1, goal.2, 0., true);
         }

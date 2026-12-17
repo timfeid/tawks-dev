@@ -126,7 +126,7 @@ fn check_period(item: Item) -> f32 {
         Item::Medkit => 0.5,
         Item::Heist => 0.55,
         Item::GoldenDie => 0.7,
-        Item::Compass => 0.75,
+        Item::Compass | Item::CoinMagnet | Item::Whirlwind => 0.75,
         _ => 0.9,
     }
 }
@@ -162,13 +162,20 @@ pub const HANDICAP_SIDES: u8 = 3;
 pub const MINIGAME_COINS: [i32; 4] = [10, 0, 0, 0];
 
 #[derive(Clone,Debug,Serialize)]
-pub struct MinigameReward {pub seat:u8,pub place:usize,pub coins:i32,pub tier_one_chance:f32}
+pub struct MinigameReward {
+    pub seat:u8,
+    pub place:usize,
+    pub coins:i32,
+    pub tier_one_chance:f32,
+    pub item:Option<Item>,
+    pub item_label:Option<&'static str>,
+}
 
 /// First place is guaranteed premium; last place always keeps a 20% shot.
 pub fn tier_one_chance(place:usize,players:usize)->f32 {
     1.0-0.8*(place.min(players.saturating_sub(1)) as f32/players.saturating_sub(1).max(1) as f32)
 }
-pub fn item_tier_one(item:Item)->bool {matches!(item,Item::Bomb|Item::DriveBy|Item::Slapshot|Item::DriveCar|Item::GoldenDie|Item::Swap|Item::Heist)}
+pub fn item_tier_one(item:Item)->bool {matches!(item,Item::Bomb|Item::DriveBy|Item::Slapshot|Item::DriveCar|Item::GoldenDie|Item::Swap|Item::Heist|Item::SuperVac|Item::CoinMagnet)}
 
 
 /// What the tide takes off anyone still standing on a tide space when it comes in.
@@ -325,6 +332,15 @@ pub const PULL_FLOTSAM: u16 = 7;
 pub const PULL_SNOWMAN: u16 = 8;
 pub const PULL_AIR:u16=9;
 pub const PULL_PEDESTRIAN:u16=11;
+pub const PULL_TRAP: u16 = 12;
+pub const PULL_BARRICADE: u16 = 13;
+/// Overcharged vacuum stats granted by `Item::SuperVac`.
+pub const SUPER_VAC_SECONDS: f32 = 12.0;
+pub const SUPER_VAC_CONE: f32 = 1.5;
+pub const SUPER_VAC_POWER: f32 = 1.6;
+/// Reach for magnetic/wind minigame items.
+pub const MAGNET_RANGE: f32 = 18.0;
+pub const WHIRLWIND_RANGE: f32 = 16.0;
 /// Coconuts on each of Palm Island's palms, and what one is worth.
 pub const COCONUTS: u8 = 2;
 pub const COCONUT_COINS: i32 = 3;
@@ -410,7 +426,13 @@ pub struct Vacuum {
     /// chest has been blown off to another spot.
     pub gust: HashMap<u8, f32>,
     pub knocked: HashSet<u8>,
+    /// How long each rival has been sucked toward being yanked a space closer,
+    /// and those already yanked once this vacuum.
+    pub drag: HashMap<u8, f32>,
+    pub dragged: HashSet<u8>,
     pub chest_blown: bool,
+    /// True when launched by `Item::SuperVac` (wider cone & stronger pull/blow).
+    pub supercharged: bool,
     /// Where the turn was when it came out, to go back to once it is put away.
     pub after: Option<Box<TurnStep>>,
 }
@@ -488,6 +510,7 @@ pub struct VacuumView {
     pub slipping: Vec<u8>,
     pub brace_period: f32,
     pub brace_window: f32,
+    pub supercharged: bool,
 }
 /// How far coins knocked loose by a bat fly, in world units.
 pub const BAT_SCATTER: f32 = 18.0;
@@ -541,6 +564,12 @@ pub enum Item {
     Pickpocket,
     /// Takes a prize off whoever has the most of them.
     Heist,
+    /// Instant overcharged vacuum burst with 1.5x cone & 1.6x power, even if already sucked.
+    SuperVac,
+    /// Magnetic pulse pulling nearby loose coins & rival coins straight into your purse.
+    CoinMagnet,
+    /// Mini-tornado knocking nearby rivals back and scattering their coins onto the board.
+    Whirlwind,
     /// A crate picked up by suction, thrown to make a barricade. Never drawn,
     /// never sold, and never in the bag.
     Crate,
@@ -550,7 +579,7 @@ pub enum Item {
 }
 
 impl Item {
-    pub const ALL: [Item; 17] = [
+    pub const ALL: [Item; 20] = [
         Item::Bat,
         Item::Bomb,
         Item::DriveBy,
@@ -568,6 +597,9 @@ impl Item {
         Item::Curse,
         Item::Pickpocket,
         Item::Heist,
+        Item::SuperVac,
+        Item::CoinMagnet,
+        Item::Whirlwind,
     ];
 
     pub fn label(self) -> &'static str {
@@ -589,6 +621,9 @@ impl Item {
             Item::Curse => "Curse",
             Item::Pickpocket => "Pickpocket",
             Item::Heist => "Heist",
+            Item::SuperVac => "Turbo vac",
+            Item::CoinMagnet => "Coin magnet",
+            Item::Whirlwind => "Twister",
             Item::Crate => "Crate",
             Item::Snowball => "Snowball",
         }
@@ -604,7 +639,8 @@ impl Item {
         match self {
             Item::Bat | Item::DoubleDice => 4,
             Item::Bomb | Item::Grapple | Item::Trap | Item::Shield | Item::Medkit | Item::Curse => 3,
-            Item::GoldenDie | Item::Swap | Item::Pickpocket | Item::DriveBy | Item::Slapshot | Item::SlashRush => 2,
+            Item::GoldenDie | Item::Swap | Item::Pickpocket | Item::DriveBy | Item::Slapshot | Item::SlashRush
+            | Item::SuperVac | Item::CoinMagnet | Item::Whirlwind => 2,
             Item::Compass | Item::Heist | Item::DriveCar => 1,
             Item::Crate | Item::Snowball => 0,
         }
@@ -1421,6 +1457,7 @@ impl Board {
                 },
                 brace_period: BRACE_PERIOD,
                 brace_window: BRACE_WINDOW,
+                supercharged: self.vacuum.supercharged,
                 pulling: {
                     let mut rows: Vec<(u16, f32)> = self.vacuum.pulling.iter().map(|(key, pull)| (*key, pull.min(1.0))).collect();
                     rows.sort_by_key(|row| row.0);
@@ -1598,9 +1635,27 @@ impl Board {
                 self.say(json!({ "kind": "item", "item": "throw_ready", "thrown": item, "by": seat }));
                 self.step = TurnStep::Lob { item, wind: (angle.sin() * strength, angle.cos() * strength), fuse: BOMB_FUSE };
             }
-            Item::DoubleDice | Item::GoldenDie | Item::Shield | Item::Medkit | Item::Compass | Item::Heist => {
+            Item::DoubleDice
+            | Item::GoldenDie
+            | Item::Shield
+            | Item::Medkit
+            | Item::Compass
+            | Item::Heist
+            | Item::CoinMagnet
+            | Item::Whirlwind => {
                 self.say(json!({ "kind": "item", "item": "check_ready", "checking": item, "by": seat }));
                 self.step = TurnStep::Check { item, period: check_period(item), fuse: BOMB_FUSE, number };
+            }
+            Item::SuperVac => {
+                self.vacuum = Vacuum {
+                    left: SUPER_VAC_SECONDS,
+                    supercharged: true,
+                    after: Some(Box::new(TurnStep::Items)),
+                    ..Vacuum::default()
+                };
+                self.say(json!({ "kind": "item", "item": "super_vac", "by": seat }));
+                self.say(json!({ "kind": "vacuum_ready", "seat": seat, "supercharged": true }));
+                self.step = TurnStep::Vacuum { seconds: SUPER_VAC_SECONDS };
             }
             Item::DriveCar => self.begin_drive(seat),
             Item::SlashRush => {}
@@ -2216,6 +2271,108 @@ impl Board {
                     _ => self.say(json!({ "kind": "item", "item": "heist", "by": seat, "quality": "alarm" })),
                 }
             }
+            Item::CoinMagnet => {
+                let (mx, mz) = self.spot_of(seat);
+                let pull_each = match grade {
+                    Grade::Perfect => 4,
+                    Grade::Good => 3,
+                    Grade::Weak => 1,
+                    Grade::Fail => 0,
+                };
+                let mut total = 0;
+                if pull_each > 0 {
+                    let loose_near: Vec<u8> = self
+                        .loose
+                        .keys()
+                        .copied()
+                        .filter(|&space| {
+                            let at = space_in(self.layout, space);
+                            (at.x - mx).hypot(at.z - mz) <= MAGNET_RANGE
+                        })
+                        .collect();
+                    for space in loose_near {
+                        if let Some(c) = self.loose.remove(&space) {
+                            total += c;
+                        }
+                    }
+                    let rivals: Vec<u8> = self
+                        .tokens
+                        .iter()
+                        .filter(|t| self.rival(seat, t.seat) && t.coins > 0 && !t.has(Upgrade::Filter))
+                        .filter(|t| {
+                            let at = self.rendered_spot_of(t.seat);
+                            (at.0 - mx).hypot(at.1 - mz) <= MAGNET_RANGE
+                        })
+                        .map(|t| t.seat)
+                        .collect();
+                    for rival in rivals {
+                        if self.blocked(seat, rival, Item::CoinMagnet) {
+                            continue;
+                        }
+                        let take = self
+                            .tokens
+                            .iter()
+                            .find(|t| t.seat == rival)
+                            .map(|t| t.coins.min(pull_each))
+                            .unwrap_or(0);
+                        if take > 0 {
+                            self.coins(rival, -take);
+                            total += take;
+                            self.crossed(rival, seat);
+                        }
+                    }
+                    if total > 0 {
+                        self.coins(seat, total);
+                    }
+                }
+                self.say(json!({ "kind": "item", "item": "coin_magnet", "by": seat, "coins": total, "quality": quality }));
+            }
+            Item::Whirlwind => {
+                let (mx, mz) = self.spot_of(seat);
+                let (knock, spill) = match grade {
+                    Grade::Perfect => (3u8, 2i32),
+                    Grade::Good => (2, 2),
+                    Grade::Weak => (1, 1),
+                    Grade::Fail => (0, 0),
+                };
+                let mut pushed = Vec::new();
+                if knock > 0 {
+                    let rivals: Vec<u8> = self
+                        .tokens
+                        .iter()
+                        .filter(|t| self.rival(seat, t.seat))
+                        .filter(|t| {
+                            let at = self.rendered_spot_of(t.seat);
+                            (at.0 - mx).hypot(at.1 - mz) <= WHIRLWIND_RANGE
+                        })
+                        .map(|t| t.seat)
+                        .collect();
+                    for rival in rivals {
+                        if self.blocked(seat, rival, Item::Whirlwind) {
+                            continue;
+                        }
+                        let from = self.space_of(rival);
+                        let to = self.walk_back(from, knock);
+                        let drop_coins = self
+                            .tokens
+                            .iter()
+                            .find(|t| t.seat == rival)
+                            .map(|t| t.coins.min(spill))
+                            .unwrap_or(0);
+                        if drop_coins > 0 {
+                            self.coins(rival, -drop_coins);
+                            self.scatter(from, drop_coins, 7.0, Some(rival));
+                        }
+                        if let Some(token) = self.token(rival) {
+                            token.previous = None;
+                            token.space = to;
+                        }
+                        self.crossed(rival, seat);
+                        pushed.push(rival);
+                    }
+                }
+                self.say(json!({ "kind": "item", "item": "whirlwind", "by": seat, "pushed": pushed, "quality": quality }));
+            }
             _ => {}
         }
         Ok(())
@@ -2637,7 +2794,16 @@ impl Board {
 
     /// How much wider a seat's cone is, and how much of its strength it keeps.
     pub fn nozzle(&self, seat: u8) -> (f32, f32) {
-        if self.upgraded(seat, Upgrade::WideNozzle) { (WIDE_NOZZLE_CONE, WIDE_NOZZLE_STRENGTH) } else { (1.0, 1.0) }
+        let (mut widen, mut keep) = if self.upgraded(seat, Upgrade::WideNozzle) {
+            (WIDE_NOZZLE_CONE, WIDE_NOZZLE_STRENGTH)
+        } else {
+            (1.0, 1.0)
+        };
+        if self.vacuum.supercharged {
+            widen *= SUPER_VAC_CONE;
+            keep *= SUPER_VAC_POWER;
+        }
+        (widen, keep)
     }
 
     /// Every owned upgrade improves throughput as well as its named benefit.
@@ -2675,6 +2841,7 @@ impl Board {
             self.vacuum.pulling.clear();
             self.vacuum.siphon.clear();
             self.vacuum.gust.clear();
+            self.vacuum.drag.clear();
         }
         Ok(())
     }
@@ -2714,6 +2881,9 @@ impl Board {
         self.vacuum.pulling.clear();
         self.vacuum.siphon.clear();
         self.vacuum.gust.clear();
+        self.vacuum.drag.clear();
+        self.vacuum.dragged.clear();
+        self.vacuum.supercharged = false;
         self.vacuum.braced.clear();
         self.vacuum.grip.clear();
         self.vacuum.slip.clear();
@@ -2778,6 +2948,21 @@ impl Board {
         }
         for &index in self.flotsam.keys() {
             found.push((key(PULL_FLOTSAM, index as usize), self.map.specials().flotsam[index as usize], 1.0));
+        }
+        let origin = self.vacuum.origin.unwrap_or_else(|| self.rendered_spot_of(seat));
+        for (&space, &owner) in &self.traps {
+            let known = owner == seat
+                || self.rumours.get(&space).is_some_and(|list| list.contains(&seat))
+                || {
+                    let p = at(space);
+                    (p.0 - origin.0).hypot(p.1 - origin.1) <= 9.0
+                };
+            if known {
+                found.push((key(PULL_TRAP, space as usize), at(space), 0.75));
+            }
+        }
+        for &space in self.blockades.keys() {
+            found.push((key(PULL_BARRICADE, space as usize), at(space), 1.0));
         }
         found
     }
@@ -2880,6 +3065,53 @@ impl Board {
             }
         }
 
+        // Sustained suction can also yank an unbraced rival one space closer toward you
+        // (immediately faster when supercharged or when they have no coins left to drain).
+        let my_space = self.vacuum_space_of(seat);
+        let drag_rivals: Vec<(u8, f32, i32)> = self
+            .tokens
+            .iter()
+            .filter(|t| {
+                self.rival(seat, t.seat)
+                    && !self.vacuum.dragged.contains(&t.seat)
+                    && !self.vacuum.braced.contains(&t.seat)
+                    && gap_in(self.layout, t.space, my_space) > 1
+            })
+            .filter_map(|t| {
+                strength(self.rendered_spot_of(t.seat), 1.0).map(|pull| (t.seat, pull, t.coins))
+            })
+            .collect();
+        self.vacuum
+            .drag
+            .retain(|rival, _| drag_rivals.iter().any(|(s, _, _)| s == rival));
+        for (rival, pull, rival_coins) in drag_rivals {
+            let need = if self.vacuum.supercharged || rival_coins <= 0 {
+                0.85
+            } else {
+                3.2
+            };
+            let prog = self.vacuum.drag.entry(rival).or_insert(0.0);
+            *prog += dt * power * pull * rate;
+            if *prog < need {
+                continue;
+            }
+            self.vacuum.drag.remove(&rival);
+            self.vacuum.dragged.insert(rival);
+            changed = true;
+            if self.blocked(seat, rival, Item::Bat) {
+                continue;
+            }
+            let from = self.space_of(rival);
+            let to = self.toward(from, my_space);
+            if to != from {
+                if let Some(token) = self.token(rival) {
+                    token.previous = None;
+                    token.space = to;
+                }
+                self.say(json!({ "kind": "pulled_closer", "seat": seat, "target": rival, "from": from, "to": to }));
+            }
+        }
+
         let mut caught = Vec::new();
         // Every target uses the complete cone shown to the player.
         let targets: Vec<(u16, f32, f32)> = self
@@ -2948,7 +3180,8 @@ impl Board {
                 continue;
             }
             let from = self.space_of(rival);
-            let to = self.walk_back(from, 1);
+            let push_spaces = if self.vacuum.supercharged { 2 } else { 1 };
+            let to = self.walk_back(from, push_spaces);
             if let Some(token) = self.token(rival) {
                 token.previous = None;
                 token.space = to;
@@ -2964,6 +3197,18 @@ impl Board {
         let key = |kind: u16, index: u8| (kind << 8) | index as u16;
         for &space in self.loose.keys() {
             found.push((key(PULL_LOOSE, space), at(space), 0.35, 1.0));
+        }
+        for &space in self.crates.keys() {
+            found.push((key(PULL_CRATE, space), self.crate_spot(space), 0.55, 1.0));
+        }
+        for &space in self.blockades.keys() {
+            found.push((key(PULL_BARRICADE, space), at(space), 0.85, 1.0));
+        }
+        for &space in self.traps.keys() {
+            found.push((key(PULL_TRAP, space), at(space), 0.65, 1.0));
+        }
+        for &space in &self.lava_rocks {
+            found.push((key(PULL_LAVA, space), at(space), 0.75, 1.0));
         }
         if let Some(storm) = self.storm {
             found.push((key(PULL_STORM, 0), at(storm), 1.4, 1.0));
@@ -3008,6 +3253,13 @@ impl Board {
         if gap_in(self.layout, ahead, from) >= gap_in(self.layout, behind, from) { ahead } else { behind }
     }
 
+    /// The neighbouring space, ahead or behind, closer to `target`.
+    fn toward(&self, at: u8, target: u8) -> u8 {
+        let ahead = space_in(self.layout, at).next.first().copied().unwrap_or(at);
+        let behind = self.walk_back(at, 1);
+        if gap_in(self.layout, ahead, target) <= gap_in(self.layout, behind, target) { ahead } else { behind }
+    }
+
     fn vacuum_space_of(&self,seat:u8)->u8 {
         self.vacuum.origin.and_then(|origin|self.layout.iter().min_by(|a,b|(a.x-origin.0).hypot(a.z-origin.1).total_cmp(&(b.x-origin.0).hypot(b.z-origin.1))).map(|space|space.id)).unwrap_or_else(||self.space_of(seat))
     }
@@ -3031,6 +3283,47 @@ impl Board {
             PULL_LOOSE => {
                 if let Some(coins) = self.loose.remove(&index) {
                     self.scatter(index, coins, 7.0, Some(seat));
+                }
+            }
+            PULL_CRATE => {
+                if let Some(hidden) = self.crates.remove(&index) {
+                    let to = self.away_from(index, mine);
+                    if to != index && !self.blockades.contains_key(&to) {
+                        self.blockades.insert(to, hidden);
+                    } else {
+                        self.scatter(index, hidden.max(2), 7.0, Some(seat));
+                    }
+                    self.say(json!({ "kind": "crate_blown", "seat": seat, "from": index, "to": to }));
+                }
+            }
+            PULL_BARRICADE => {
+                if let Some(hidden) = self.blockades.remove(&index) {
+                    self.scatter(index, hidden, 7.0, Some(seat));
+                    self.say(json!({ "kind": "barricade_blown", "seat": seat, "space": index }));
+                }
+            }
+            PULL_TRAP => {
+                if let Some(owner) = self.traps.remove(&index) {
+                    let rumours = self.rumours.remove(&index).unwrap_or_default();
+                    let to = self.away_from(index, mine);
+                    self.traps.insert(to, owner);
+                    let entry = self.rumours.entry(to).or_default();
+                    for s in rumours {
+                        if !entry.contains(&s) {
+                            entry.push(s);
+                        }
+                    }
+                    if !entry.contains(&seat) {
+                        entry.push(seat);
+                    }
+                    self.say(json!({ "kind": "trap_blown", "seat": seat, "from": index, "to": to }));
+                }
+            }
+            PULL_LAVA => {
+                if self.lava_rocks.remove(&index) {
+                    let to = self.away_from(index, mine);
+                    self.lava_rocks.insert(to);
+                    self.say(json!({ "kind": "lava_blown", "seat": seat, "from": index, "to": to }));
                 }
             }
             PULL_STORM => {
@@ -3177,6 +3470,25 @@ impl Board {
                         token.snowball = true;
                     }
                     self.say(json!({ "kind": "vacuumed", "seat": seat, "what": "snowball", "snowman": index }));
+                }
+            }
+            PULL_TRAP => {
+                if let Some(owner) = self.traps.remove(&index) {
+                    self.rumours.remove(&index);
+                    self.coins(seat, 2);
+                    self.say(json!({ "kind": "vacuumed", "seat": seat, "what": "trap", "space": index, "owner": owner, "coins": 2 }));
+                }
+            }
+            PULL_BARRICADE => {
+                if let Some(hidden) = self.blockades.remove(&index) {
+                    self.coins(seat, hidden);
+                    let hands_free = self.tokens.iter().any(|t| t.seat == seat && !t.carrying && !t.snowball);
+                    if hands_free {
+                        if let Some(token) = self.token(seat) {
+                            token.carrying = true;
+                        }
+                    }
+                    self.say(json!({ "kind": "vacuumed", "seat": seat, "what": "barricade", "space": index, "coins": hidden }));
                 }
             }
             _ => {}
@@ -3588,24 +3900,49 @@ impl Board {
         for token in &mut self.tokens {token.coins=0;}
     }
 
+    fn preview_ranked_item(&self, seat: u8, place: usize, chance: f32, opening: bool) -> (Item, bool) {
+        let mut h: u64 = 0x9e37_79b9_7f4a_7c15
+            ^ ((self.round as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9))
+            ^ ((seat as u64).wrapping_mul(0x94d0_49bb_1331_11eb))
+            ^ ((place as u64).wrapping_mul(0x2545_f491_4f6c_dd1d))
+            ^ ((self.prize_at as u64) << 17)
+            ^ u64::from(opening);
+        h ^= h >> 30;
+        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        h ^= h >> 27;
+        let roll = ((h >> 11) as f32) / ((1u64 << 53) as f32);
+        let premium = chance >= 0.999 || roll < chance;
+        let choices: Vec<_> = Item::ALL
+            .into_iter()
+            .filter(|item| {
+                item_tier_one(*item) == premium
+                    && (*item != Item::DriveCar || self.map == Map::Frozen)
+            })
+            .collect();
+        let item = choices[(h as usize) % choices.len()];
+        (item, premium)
+    }
+
     pub fn minigame_rewards(&self,placements:&[Vec<u8>],opening:bool)->Vec<MinigameReward> {
         let count=self.tokens.len();let mut seen=HashSet::new();let mut rewards=Vec::new();let mut place=0;
         for group in placements {
             for &seat in group {
                 if !self.order.contains(&seat)||!seen.insert(seat){continue;}
-                rewards.push(MinigameReward{seat,place:place+1,coins:if opening {25-(15*place/count.saturating_sub(1).max(1)) as i32}else if place==0{MINIGAME_COINS[0]}else{0},tier_one_chance:tier_one_chance(place,count)});
+                let chance = tier_one_chance(place, count);
+                let (item, _) = self.preview_ranked_item(seat, place + 1, chance, opening);
+                rewards.push(MinigameReward{seat,place:place+1,coins:if opening {25-(15*place/count.saturating_sub(1).max(1)) as i32}else if place==0{MINIGAME_COINS[0]}else{0},tier_one_chance:chance,item:Some(item),item_label:Some(item.label())});
             }
             place+=group.len();
         }
-        for &seat in &self.order {if seen.insert(seat){rewards.push(MinigameReward{seat,place:count,coins:if opening{10}else{0},tier_one_chance:0.2});}}
+        for &seat in &self.order {if seen.insert(seat){let (item, _) = self.preview_ranked_item(seat, count, 0.2, opening); rewards.push(MinigameReward{seat,place:count,coins:if opening{10}else{0},tier_one_chance:0.2,item:Some(item),item_label:Some(item.label())});}}
         rewards
     }
 
     fn pay_minigame(&mut self,placements:&[Vec<u8>],opening:bool) {
         for reward in self.minigame_rewards(placements,opening) {
             self.coins(reward.seat,reward.coins);
-            self.say(json!({"kind":"minigame","seat":reward.seat,"place":reward.place,"coins":reward.coins,"opening":opening}));
-            self.award_ranked_item(reward.seat,reward.tier_one_chance);
+            self.say(json!({"kind":"minigame","seat":reward.seat,"place":reward.place,"coins":reward.coins,"opening":opening,"item":reward.item}));
+            self.award_ranked_item(reward.seat,reward.tier_one_chance,reward.item);
         }
         if let Some(winners)=placements.first(){for &seat in winners {if let Some(token)=self.token(seat){token.stats.bouts_won+=1;}}}
     }
@@ -4128,10 +4465,15 @@ impl Board {
 
     /// Everyone draws; placement sets the chance of the premium pool. A
     /// full bag replaces its oldest item so nobody loses their earned draw.
-    fn award_ranked_item(&mut self,seat:u8,chance:f32) {
-        let premium=self.rng.random_bool(f64::from(chance));
-        let choices:Vec<_>=Item::ALL.into_iter().filter(|item|item_tier_one(*item)==premium&&(*item!=Item::DriveCar||self.map==Map::Frozen)).collect();
-        let item=choices[self.rng.random_range(0..choices.len())];
+    fn award_ranked_item(&mut self,seat:u8,chance:f32,promised:Option<Item>) {
+        let (item, premium) = match promised {
+            Some(it) => (it, item_tier_one(it)),
+            None => {
+                let premium=self.rng.random_bool(f64::from(chance));
+                let choices:Vec<_>=Item::ALL.into_iter().filter(|item|item_tier_one(*item)==premium&&(*item!=Item::DriveCar||self.map==Map::Frozen)).collect();
+                (choices[self.rng.random_range(0..choices.len())], premium)
+            }
+        };
         let Some(token)=self.token(seat)else{return;};
         let replaced=if token.items.len()>=MAX_ITEMS {Some(token.items.remove(0))}else{None};
         token.items.push(item);
@@ -4467,6 +4809,28 @@ impl Board {
                 }
                 Item::Compass => None,
                 Item::Trap => Some((None, None)),
+                Item::SuperVac if self.bot_wants_vacuum(me.seat) => Some((None, None)),
+                Item::SuperVac => None,
+                Item::CoinMagnet => {
+                    let (mx, mz) = self.spot_of(me.seat);
+                    let worth = self.tokens.iter().any(|t| {
+                        self.rival(me.seat, t.seat) && t.coins > 0 && {
+                            let at = self.rendered_spot_of(t.seat);
+                            (at.0 - mx).hypot(at.1 - mz) <= MAGNET_RANGE
+                        }
+                    });
+                    worth.then_some((None, None))
+                }
+                Item::Whirlwind => {
+                    let (mx, mz) = self.spot_of(me.seat);
+                    let worth = self.tokens.iter().any(|t| {
+                        self.rival(me.seat, t.seat) && {
+                            let at = self.rendered_spot_of(t.seat);
+                            (at.0 - mx).hypot(at.1 - mz) <= WHIRLWIND_RANGE
+                        }
+                    });
+                    worth.then_some((None, None))
+                }
                 Item::DriveCar if self.map==Map::Frozen && self.timed_items => Some((None,None)),
                 Item::DriveCar => None,
                 Item::Crate | Item::Snowball | Item::SlashRush => None,

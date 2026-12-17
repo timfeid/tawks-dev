@@ -1,0 +1,131 @@
+// Counter.forma — zero HTML, zero CSS, Svelte-style Rust reactivity
+
+props {
+    title: String,
+}
+
+state {
+    count: i32 = 0,
+    tags: Vec<String> = vec![
+        "No HTML".into(),
+        "No CSS".into(),
+        "Pure Rust".into(),
+    ],
+}
+
+derived {
+    doubled: i32 = count * 2,
+    is_high: bool = count >= 5,
+}
+
+fn increment() {
+    count += 1;
+}
+
+fn decrement() {
+    if count > 0 {
+        count -= 1;
+    }
+}
+
+view {
+    Col .shell {
+        Col .card {
+            Text(title) .heading
+            Text("Count: {count}   (2x = {doubled})") .counter [high: is_high]
+
+            Row .actions {
+                Button("+1", on_press: increment) .btn
+                Button("-1", on_press: decrement) .btn .ghost
+                Button("Reset", on_press: || count = 0) .btn .ghost
+            }
+
+            if count > 0 {
+                Row .tags {
+                    for tag in tags {
+                        Text(tag) .badge
+                    }
+                }
+            }
+        }
+    }
+}
+
+style {
+    .shell {
+        w: fill
+        h: fill
+        align: center
+        justify: center
+        bg: @surface.0
+    }
+
+    .card {
+        w: 380
+        pad: 24
+        gap: 16
+        bg: @surface.1
+        radius: 14
+        border: 1 @border.subtle
+    }
+
+    .heading {
+        size: 22
+        weight: 700
+        color: @text.primary
+    }
+
+    .counter {
+        size: 16
+        color: @text.muted
+
+        [high] {
+            color: @amber.400
+            weight: 700
+        }
+    }
+
+    .actions {
+        gap: 10
+    }
+
+    .btn {
+        pad: (9, 18)
+        radius: 8
+        size: 14
+        weight: 600
+        bg: @accent.blue
+        color: #ffffff
+
+        :hover {
+            bg: @accent.blue_hover
+        }
+
+        :pressed {
+            bg: @accent.green
+        }
+    }
+
+    .ghost {
+        bg: transparent
+        border: 1 @border.default
+        color: @text.primary
+
+        :hover {
+            bg: @surface.2
+        }
+    }
+
+    .tags {
+        gap: 8
+    }
+
+    .badge {
+        pad: (4, 10)
+        radius: 6
+        size: 12
+        weight: 600
+        bg: @surface.2
+        color: @text.muted
+    }
+}

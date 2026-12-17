@@ -4,13 +4,14 @@
 //! CITY_BALANCE_NIGHTS sets nights per format (default 40); CITY_BALANCE_SEED
 //! starts the seeds elsewhere, for a fresh validation run;
 //! CITY_BALANCE_SKILL sets every bot's skill (default steady, 0.4).
+//! CITY_BALANCE_GETAWAY plays every night with the getaway driver rule on.
 //! CITY_BALANCE_TRACE_SEED prints ten-second snapshots for one engine seed;
 //! the engine seed is (CITY_BALANCE_SEED + night index) * 7 + 1.
 use party::{
     board::{Board, Map},
     bout::TICK_DT,
     city_heist::{
-        CheckKind, CityConfig, CityGame,
+        CheckKind, CityConfig, CityGame, Side,
         formats::FORMATS,
         stats::{JobRecord, Phase},
     },
@@ -28,6 +29,8 @@ const KINDS: [CheckKind; 8] = [
 ];
 
 struct Night {
+    winner: Option<Side>,
+    tiebreak: bool,
     score: [u16; 2],
     jobs: Vec<JobRecord>,
     passes: [u32; 8],
@@ -43,6 +46,7 @@ fn play(police: u8, crew: u8, seed: u64, skill: f32) -> Night {
         police,
         jobs: 1,
         skill: Some(skill),
+        getaway: std::env::var_os("CITY_BALANCE_GETAWAY").is_some(),
         ..Default::default()
     };
     let mut game = CityGame::seeded(&seats, config, true, seed);
@@ -79,7 +83,7 @@ fn play(police: u8, crew: u8, seed: u64, skill: f32) -> Night {
         .is_some_and(|n| n == seed);
     let mut trace_interval = 0;
     while game.resolved.is_none() && game.time < 400. {
-        let world = TICK_DT * game.time_scale();
+        let world = TICK_DT;
         board.traffic_tick_city(
             world,
             &game.patrol_traffic_obstacles(),
@@ -112,6 +116,8 @@ fn play(police: u8, crew: u8, seed: u64, skill: f32) -> Night {
         }
     }
     Night {
+        winner: game.resolved,
+        tiebreak: game.view_for(None).tiebreak,
         score: game.view_for(None).night_score,
         jobs: game.jobs.clone(),
         passes: game.check_passes,
@@ -126,6 +132,8 @@ struct Summary {
     crew: u32,
     police: u32,
     draws: u32,
+    /// Nights level on bags and settled on the final job.
+    tiebreaks: u32,
     score_counts: std::collections::BTreeMap<[u16; 2], u32>,
     zero_zero_phases: [u32; 4],
     lengths: Vec<f32>,
@@ -135,6 +143,8 @@ struct Summary {
     stopped: [u32; 3],
     wipes: u32,
     arrests: u32,
+    bags_delivered: u32,
+    bags_recovered: u32,
     passes: [u32; 8],
     fails: [u32; 8],
     slips: [u32; 2],
@@ -154,11 +164,12 @@ impl Summary {
                 }] += 1;
             }
         }
-        match night.score[1].cmp(&night.score[0]) {
-            std::cmp::Ordering::Greater => self.crew += 1,
-            std::cmp::Ordering::Less => self.police += 1,
-            std::cmp::Ordering::Equal => self.draws += 1,
+        match night.winner {
+            Some(Side::Crew) => self.crew += 1,
+            Some(Side::Police) => self.police += 1,
+            None => self.draws += 1,
         }
+        self.tiebreaks += u32::from(night.tiebreak);
         for job in &night.jobs {
             self.jobs += 1;
             self.arrests += job.arrests;
@@ -168,6 +179,8 @@ impl Summary {
             if job.wiped {
                 self.wipes += 1;
             }
+            self.bags_delivered += job.bags_delivered;
+            self.bags_recovered += job.bags_recovered;
             if job.bags_delivered > 0 {
                 self.delivered += 1;
             } else {
@@ -256,9 +269,9 @@ fn formats_are_balanced() {
     let mut results = sweep(nights, skill);
     println!("{nights} nights per format, bot skill {skill}");
     println!(
-        "| format | crew win | crew/police/draw | median job | jobs | delivered | stopped at power/vault/carry | wipes | arrests/job | cuffs slipped |"
+        "| format | crew win | crew/police/unfinished | tiebreaks | median job | jobs | delivered | stopped at power/vault/carry | wipes | arrests/job | cuffs slipped | per night: bags home/bags taken/wipes |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
     let mut out_of_band = Vec::new();
     for ((police, crew), s) in &mut results {
         let rate = s.crew_rate();
@@ -267,11 +280,12 @@ fn formats_are_balanced() {
         }
         let median = s.median_job();
         println!(
-            "| {police}v{crew} | {:.0}% | {}/{}/{} | {median:.0}s | {} | {} | {}/{}/{} | {} | {:.2} | {}/{} |",
+            "| {police}v{crew} | {:.0}% | {}/{}/{} | {} | {median:.0}s | {} | {} | {}/{}/{} | {} | {:.2} | {}/{} | {:.2}/{:.2}/{:.2} |",
             rate * 100.,
             s.crew,
             s.police,
             s.draws,
+            s.tiebreaks,
             s.jobs,
             pct(s.delivered, s.jobs),
             pct(s.stopped[0], s.jobs),
@@ -281,6 +295,9 @@ fn formats_are_balanced() {
             s.arrests as f32 / s.jobs.max(1) as f32,
             s.slips[1],
             s.slips[0],
+            s.bags_delivered as f32 / s.nights.max(1) as f32,
+            s.bags_recovered as f32 / s.nights.max(1) as f32,
+            s.wipes as f32 / s.nights.max(1) as f32,
         );
         if std::env::var_os("CITY_BALANCE_SCORES").is_some() {
             println!(

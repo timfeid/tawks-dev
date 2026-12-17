@@ -50,6 +50,7 @@ WorkflowVisualBuilder::new("lobby")
 | --- | --- |
 | `.centered()` | Centres the content up and down, for a page that is mostly one thing. |
 | `.backdrop(Backdrop)` | `Default` is the app's own background. `Dark` and `Black` suit a game. |
+| `.accent_from(color)` | The page's own accent, `#rrggbb` or a `{key}` naming one in response data: tabs, labels, links and buttons on the page take it in place of the app's colour. Use it only for a page whose colour differs from its channel's, such as one club's page inside a league channel; otherwise set the [channel's accent](03-bots.md#a-channels-accent). The app lightens or darkens the colour until text in it stays readable, and blocks cannot carry a colour of their own. |
 | `.typeface(Typeface)` | The font that `.themed()` text on the page uses: `Default`, `Condensed` (tall, for sports and lobbies) or `Spooky`. Other text keeps the app's font. |
 
 ### Structure
@@ -57,7 +58,7 @@ WorkflowVisualBuilder::new("lobby")
 | Block | Builder | What it is |
 | --- | --- | --- |
 | `Hero { eyebrow, title, lead, aside, actions }` | `hero(title)` then `.eyebrow`, `.lead`, `.aside`, `.actions`, `.build()` | The top of a page. `aside` sits beside the title, for a share button; `actions` is the row of links or buttons under the lead. |
-| `Section { eyebrow, title, lead, aside, content }` | `section(title)` then `.eyebrow`, `.lead`, `.aside`, `.content`, `.build()` | A part of the page under a rule, with its own heading. `aside` sits across from the heading. |
+| `Section { eyebrow, title, lead, aside, content, open, info }` | `section(title)` then `.eyebrow`, `.lead`, `.aside`, `.content`, `.open()`, `.info(content)`, `.build()` | A part of the page under a rule, with its own heading. `aside` sits across from the heading. `.open()` leaves the rule out, for a page whose parts are set apart by space alone. `.info(content)` keeps an explanation of the section behind a small button beside its title; it opens on hover or keyboard focus, and on a tap on a phone. |
 | `Stack { direction, gap, align, justify, wrap, content }` | `column(gap, content)`, `row(gap, content)` | Children in a column, or in a row that wraps with its children centred on one line. Adjust with `.align`, `.justify`, `.between()`, `.wrap()`, `.nowrap()` and `.gap`. |
 | `Grid { columns, gap, content, fixed }` | `grid(columns, content)` | Equal columns, fewer as the space narrows and one on a phone. `.fixed()` keeps every column on a phone too, for boards and tile grids. |
 | `Items { items_key, as, layout, content }` | `items(items_key, as, layout, content)` | `content` once per item of the array at `items_key`, laid out by `layout` (see [Lists and picks](#lists-and-picks)). |
@@ -155,7 +156,7 @@ Text modifiers, which set fields of `style`:
 | `Notice { tone, icon, title, body, actions }` | `notice(tone, body)` then `.titled`, `.with_icon`, `.actions` | A notice across the page: an error, a hint, a call to sign in. |
 | `Empty { icon, title, body, loading, actions }` | `empty(title)`, `loading(title)` then `.titled` (the body), `.with_icon`, `.actions` | What a page shows with nothing in it yet. `loading(title)` is the pulsing line a page shows while its data loads. |
 | `Stat { value, label, tone }` | `stat(value, label)` then `.tone` | A number over its label. Both are templates. |
-| `Meter { label, value, percent, tone }` | `meter(percent)` then `.labelled`, `.valued`, `.tone` | A thin bar filled to `percent`, a template for a number from 0 to 100, with an optional label and value text above it. |
+| `Meter { label, value, percent, tone, ranked }` | `meter(percent)` then `.labelled`, `.valued`, `.tone`, `.ranked()` | A thin bar filled to `percent`, a template for a number from 0 to 100, with an optional label and value text above it. `.ranked()` is for a standing among others, such as a percentile: a thicker bar with a tick at the halfway mark, and the label, bar and value on one line so a run of them reads down as columns. |
 | `Chart { type, chart_data_key, config, x, y }` | `chart(type, key, x, y, config)` | A line, bar or area chart of a list of rows. See [Chart](#chart). |
 | `Segments { items_key, as, state, label }` | `segments(items_key, as, state)` then `.labelled` | A row of small segments, one per item, each coloured by the `state` template, such as a streak or the rounds of a match. |
 | `Progress { progress_percentage_key, tone }` | `progress(key, tone)` | A bar filled to the number at the key, from 0 to 100. |
@@ -475,6 +476,7 @@ Each modifier applies to the blocks named and leaves any other display unchanged
 | `.meta(s)` | Rows, people, steppers | The line under the title or name. |
 | `.labelled(s)` | Meters, segments | The label. |
 | `.valued(s)` | Meters | The value text. |
+| `.ranked()` | Meters | Draws the meter as a standing among others. |
 | `.across()` | Choices | Lays the content out in a row. |
 | `.size(Size)` | People, media, popovers, carousel items | The size. |
 | `.shape(Shape)`, `.fit(Fit)`, `.badge(content)`, `.caption(content)`, `.caption_below(content)` | Media | See [People and pictures](#people-and-pictures). |
@@ -500,6 +502,7 @@ States say how a row, a choice, a tab or a table row stands relative to the rest
 | `Highlight` | Worth noticing, such as the viewer's own row. |
 | `Muted` | Set aside: used, eliminated, out of play. |
 | `Disabled` | Can't be chosen right now. |
+| `Done` | Finished or ticked off: quieter, and a row's title is struck through. |
 | `Success`, `Danger`, `Warning` | Right, wrong, or at risk. |
 | `Live` | Happening now. |
 | `Pending` | Waiting on something. |
@@ -534,7 +537,7 @@ Visuals are the top-level regions of a node, built with `WorkflowVisualBuilder::
 
 | Variant | Builder | What it does |
 | --- | --- | --- |
-| `Page { width, content, center, backdrop, typeface }` | `.page(width, content)` then `.centered()`, `.backdrop(..)`, `.typeface(..)` | The standard page column, holding [building blocks](#building-blocks). Its HTML id is the visual id. Almost every page is one page visual. See [Pages](#pages). |
+| `Page { width, content, center, backdrop, typeface, accent }` | `.page(width, content)` then `.centered()`, `.backdrop(..)`, `.typeface(..)`, `.accent_from(..)` | The standard page column, holding [building blocks](#building-blocks). Its HTML id is the visual id. Almost every page is one page visual. See [Pages](#pages). |
 | `Block { content }` | `.block(content)` | A plain column holding `content`, such as a card posted into a chat. Use `Page` for a channel page. |
 | `Sticky { position, content }` | `.sticky(position, content)` | `StickyPosition::Top` (the page's tabs) and `Toolbar` (its buttons) go in the page's dock: a bar floating at the bottom center of a wide screen, with the tabs first and the buttons after, that becomes a row of footer buttons on a phone. Tabs in the dock take its look whatever `TabStyle` they were given. `Bottom` pins the content to the bottom of the page, above the dock. |
 | `Modal { content }` | `.modal(content)` | A dialog. Use it in a workflow you start into a modal with `.start_injected_workflow(..)` and `InjectWorkflowPlace::Modal`. `Bottom` sticky visuals in the same node appear as the dialog's footer. |
@@ -650,13 +653,14 @@ Display conditions see responses only. Compute booleans in your bot and test the
 
 #### Table
 
-`Table { items_key, as, headers, row, row_state, row_accent, section_key, section }`, builder `.table(items_key, as, headers, row)`, then `.accent_from(..)` for `row_accent` and `.sections(key, children)` for `section_key` and `section`. Build headers with `table_header(label, key, width, align)`.
+`Table { items_key, as, headers, row, row_state, row_accent, section_key, section, cards }`, builder `.table(items_key, as, headers, row)`, then `.accent_from(..)` for `row_accent` and `.sections(key, children)` for `section_key` and `section`. Build headers with `table_header(label, key, width, align)`.
 
 - Reads: the array at `items_key`.
 - Renders a horizontally scrolling table. Each header shows its `label`, with `width` as its CSS width. A header with `numeric: true` lines its figures up and aligns them right, and one with `wide_only: true` leaves its column out on narrow screens.
 - A header with `image`, a `{key}` template such as `"{t.logo}"`, shows that row's picture small before the cell's content, like a team's logo beside its name. Every row in the column keeps the same space for it, so a row with no picture, or one that fails to load, stays lined up and shows no broken image. It is decorative, so keep the name in the cell as text.
 - Each item becomes a row with one cell per display in `row`, with the item in scope as `as`. `row_state` is a `{key}` template naming each row's [state](#tones-and-states), such as `"{p.state}"` to highlight the viewer's row.
 - `row_accent` washes each row in a colour, such as the team the viewer follows: `#rgb`, `#rrggbb`, or a `{key}` template like `"{p.accent}"` naming one per item. The page draws a faint wash of it with a bar along the row's start, so text stays readable. Anything else is refused when the workflow is registered, and a template that resolves to something other than a hex colour, or to nothing, leaves the row plain.
+- `cards` draws the rows as cards or as a list instead of a table: `{ look, photo, title, subtitle, image, rank, stats }`. `look` is `Cards` (a grid, the picture large over the words) or `List` (one line per row, the picture small beside the words). `title` is required; `photo` is a `{key}` naming each row's picture, `image` a `{key}` naming a small picture shown beside the `subtitle` (a team's logo, say), `rank` a short lead, and `stats` up to three `{ label, value }` pairs. The renderer picks every size and shape, loads pictures over https only, and shows the title's initials for a row whose picture is missing or fails to load. Keep `headers` and `row` filled in: a renderer that does not know `cards` draws the table.
 - `section_key` splits one table into sections so its columns line up across them. It is a `{key}` template per item, like `"{p.section}"`. An item it fills in draws the `section` displays once across every column instead of the row's cells. Items it leaves empty, or that lack the key, are ordinary rows.
 
 ```display
@@ -805,7 +809,7 @@ Display conditions see responses only. Compute booleans in your bot and test the
 
 `Icon { lib, name, aria_label, url, size, tone }`. Builders: `icon(name, size)` from the blocks, `.lucide_icon(name, aria_label)`, or `.icon(lib, name, aria_label, url)` for the other libraries.
 
-- `IconLibrary::Lucide`: `name` is a template naming a [Lucide](https://lucide.dev) icon from this set: `activity`, `arrow-left`, `arrow-right`, `arrow-up`, `audio-lines`, `badge-check`, `bell`, `brain`, `calendar`, `calendar-off`, `chat`, `check`, `check-circle-2`, `chef-hat`, `chevron-left`, `chevron-right`, `clock`, `cloud`, `compass`, `copy`, `cpu`, `crown`, `dices`, `external-link`, `fast-forward`, `file-plus`, `funnel`, `game`, `gauge`, `ghost`, `gift`, `hard-drive`, `hash`, `heart`, `image`, `info`, `key-round`, `layers`, `layout-grid`, `lightbulb`, `link`, `loader`, `lock`, `memory-stick`, `message-circle`, `message-square`, `mic`, `minus`, `monitor`, `moon`, `music`, `newspaper`, `paperclip`, `pencil`, `pin`, `play`, `plus`, `popcorn`, `puzzle`, `receipt-text`, `refresh-cw`, `refrigerator`, `search`, `server`, `share-2`, `shield`, `shopping-cart`, `shuffle`, `sliders-horizontal`, `smartphone`, `smile`, `sparkles`, `star`, `swords`, `terminal`, `thermometer`, `trees`, `trending-up`, `trophy`, `tv`, `type`, `user`, `user-round`, `users`, `waves`, `x`, `x-circle`. Other names draw a small placeholder square.
+- `IconLibrary::Lucide`: `name` is a template naming a [Lucide](https://lucide.dev) icon from this set: `activity`, `alarm-clock`, `angry`, `annoyed`, `arrow-down`, `arrow-left`, `arrow-right`, `arrow-up`, `atom`, `audio-lines`, `award`, `badge-check`, `ban`, `bell`, `book`, `book-open`, `bookmark`, `bot`, `brain`, `brick-wall`, `briefcase`, `bug`, `building-2`, `calendar`, `calendar-check`, `calendar-off`, `calendar-plus`, `camera`, `car`, `cat`, `chart-line`, `chat`, `check`, `check-circle-2`, `chef-hat`, `chevron-down`, `chevron-left`, `chevron-right`, `chevron-up`, `circle`, `circle-alert`, `circle-check`, `circle-help`, `circle-minus`, `circle-plus`, `circle-user`, `circle-x`, `clock`, `clock-alert`, `cloud`, `code`, `coffee`, `compass`, `cooking-pot`, `copy`, `cpu`, `crosshair`, `crown`, `dice-5`, `dices`, `dollar-sign`, `download`, `dumbbell`, `external-link`, `eye`, `eye-off`, `fast-forward`, `file-plus`, `film`, `flag`, `flame`, `footprints`, `funnel`, `game`, `gamepad-2`, `gauge`, `ghost`, `gift`, `globe`, `graduation-cap`, `guitar`, `hand`, `hand-coins`, `hard-drive`, `hash`, `headphones`, `heart`, `house`, `image`, `inbox`, `info`, `key-round`, `laugh`, `layers`, `layout-grid`, `lightbulb`, `link`, `list`, `list-checks`, `list-ordered`, `list-video`, `loader`, `lock`, `log-in`, `log-out`, `mail`, `map-pin`, `medal`, `megaphone`, `memory-stick`, `message-circle`, `message-square`, `message-square-text`, `mic`, `minus`, `monitor`, `monitor-play`, `moon`, `music`, `newspaper`, `package`, `palette`, `paperclip`, `party-popper`, `paw-print`, `pencil`, `phone`, `pin`, `pizza`, `plane`, `play`, `plus`, `popcorn`, `puzzle`, `radio`, `receipt-text`, `refresh-ccw`, `refresh-cw`, `refrigerator`, `rocket`, `rotate-ccw`, `save`, `search`, `send`, `server`, `settings`, `share-2`, `shield`, `shield-check`, `shirt`, `shopping-bag`, `shopping-cart`, `shuffle`, `sliders-horizontal`, `smartphone`, `smile`, `smile-plus`, `snowflake`, `sparkle`, `sparkles`, `square`, `square-check`, `star`, `sword`, `swords`, `target`, `terminal`, `text`, `thermometer`, `thumbs-down`, `thumbs-up`, `ticket`, `ticket-check`, `timer`, `train-front`, `trash-2`, `trees`, `trending-up`, `triangle-alert`, `trophy`, `tv`, `type`, `undo-2`, `user`, `user-check`, `user-minus`, `user-plus`, `user-round`, `users`, `volleyball`, `volume-2`, `vote`, `waves`, `wifi`, `wrench`, `x`, `x-circle`, `zap`. Other names draw a small placeholder square.
 - `IconLibrary::Url`: an image loaded from `url`, for your own icons.
 - `size` is `Inherit` (the size of the text around it, the default), `Small`, `Medium` or `Large`. `tone` colours it.
 
@@ -1039,7 +1043,7 @@ Rows sharing an x and a series add up. With `split_by`, the largest 8 series sho
 
 #### ShareResult
 
-`ShareResult { value, label }`, builder `.share_result(value, label)`. Reads an object `{ path, title, text }` at `value`, which `ShareCard::view()` produces (see [Share cards](03-bots.md#share-cards)). Draws a share button labelled `label`. On phones it opens the system share sheet; elsewhere it copies the text and a short link. Hidden while the value is missing.
+`ShareResult { value, label }`, builder `.share_result(value, label)`. Reads an object `{ path, title, text }` at `value`, which `ShareCard::view()` produces (see [Share cards](03-bots.md#share-cards)). Draws a share button labelled `label`. On phones it opens the system share sheet; elsewhere it copies the text and a short link. Hidden while the value is missing. When the object also has `image`, the path of a picture of the page, the button is a quieter one that opens a menu instead: post the page's link on X, copy the link, and copy or save the picture.
 
 ### Actions and inputs
 
@@ -1114,7 +1118,7 @@ Rows sharing an x and a series add up. With `split_by`, the largest 8 series sho
 `Form { server_action_id, content, submit_when }`, builder `.form(action_id, content, submit_when)`.
 
 - Renders a form around `content`, which usually holds `Input` displays and a button that submits it: `primary_action(label, act(action_id)).submits()`, or the older `.submit(..)`.
-- `SubmitWhen::OnSubmit`: pressing Enter in a text field or pressing the submit button fires the action with every input in the form, keyed by input id. Text fields are cleared afterwards and a dropdown returns to its default. A refused action leaves everything as it was. On a dropdown itself, Enter opens the list and picks the highlighted choice; it doesn't send the form.
+- `SubmitWhen::OnSubmit`: pressing Enter in a text field or pressing the submit button fires the action with every input in the form, keyed by input id. Text fields are cleared afterwards, and a dropdown or a date returns to its default. A refused action leaves everything as it was. On a dropdown itself, Enter opens the list and picks the highlighted choice; it doesn't send the form.
 - `SubmitWhen::OnChange`: each change fires the action 350 ms after the last keystroke, sending only `{ <input id>: value }` for the field that changed. Useful for live search.
 
 ```display
@@ -1194,10 +1198,10 @@ Hub pages may not nest one inside another or inside a form, and what one holds s
 `WorkflowInput` fields:
 
 - `type`: the `InputType`, built with `InputTypeBuilder`.
-- `required`: marks text, number and text area fields as required. A required dropdown refuses to send blank.
+- `required`: marks text, number and text area fields as required. A required dropdown or date refuses to send blank.
 - `readonly`: a condition; when it holds, the input is read-only. Every input is also read-only while a server action is pending.
-- `on_change_action`: `(action_id, map)`. Supported by `Switch`, `Select`, `MultiSelectFromList` and the `Wysiwyg` input. Sends `{ <id>: new value }` plus each map entry, with map values interpolated against the scope. A key containing a dot updates a field inside an existing response object.
-- `default_value`: used by the `Wysiwyg` input, by a dropdown and by text and number fields. For other inputs, seed the value with `.response(id, value)` on the definition or from a server action.
+- `on_change_action`: `(action_id, map)`. Supported by `Switch`, `Select`, `Date`, `MultiSelectFromList` and the `Wysiwyg` input. Sends `{ <id>: new value }` plus each map entry, with map values interpolated against the scope. A key containing a dot updates a field inside an existing response object.
+- `default_value`: used by the `Wysiwyg` input, by a dropdown, by a date and by text and number fields. For other inputs, seed the value with `.response(id, value)` on the definition or from a server action.
 
 Input types:
 
@@ -1209,6 +1213,8 @@ Input types:
 | `Select { label, placeholder, options }` | `InputTypeBuilder::dropdown(label, options, placeholder)` | Through a `Form` or `on_change_action`, as a string. A labelled dropdown of fixed choices, each a `SelectOption { value, label }`. See [Dropdowns](#dropdowns). |
 | `Select { label, placeholder, items_key, as, value, option_label, filter }` | `InputTypeBuilder::dropdown_from(label, items_key, as, value, option_label, placeholder)` | The same, with one choice per row at `items_key`. `value` and `option_label` are templates reading the row, and `filter` hides rows. |
 | `Select { filter, items_key, as, value, content, selected_content, unselected_content }` | `InputTypeBuilder::select(..)` | Through a `Form` or `on_change_action`. A dropdown with no label whose choices are displays: `content` draws each option, `selected_content` the closed state and `unselected_content` the placeholder. `value` is a template giving each item's value. Its values are not checked. |
+| `Date { label, placeholder, min, max }` | `InputTypeBuilder::date(label, min, max, placeholder)` | Through a `Form` or `on_change_action`, as a `YYYY-MM-DD` string. A labelled field that opens a month calendar. See [Dates](#dates). |
+| `Photo { label, read_into }` | `InputTypeBuilder::photo(label)`, `InputTypeBuilder::photo_reading_into(label, read_into)` | Through a `Form`, as the address of a picture the person uploaded, with its description as `<id>_alt`. See [Photos](#photos). |
 | `SelectFromList { items_key, as, value, content, columns }` | `InputTypeBuilder::select_from_list(items_key, as, value, content, columns)` | Through a `Form`. Each item is drawn as a tile holding `content`, and the chosen one shows as `Selected`. `columns` lays the tiles out in that many columns; `0` stacks them. |
 | `MultiSelectFromList { items_key, as, value, content, columns, min, max }` | `InputTypeBuilder::multi_select_from_list(items_key, as, value, content, columns, min, max)` | Through `on_change_action`, as an array. Tiles as in `SelectFromList`, with every chosen one `Selected`. Check the count in your handler. |
 | `Switch` | `InputTypeBuilder::switch()` | Through `on_change_action`, which it needs to do anything. |
@@ -1242,6 +1248,49 @@ In JavaScript the same input is `InputTypeBuilder.dropdown('Stake', [{ value: '5
 - **What is sent.** The chosen option's `value`, as a string, or an empty string when nothing is picked. After a send it returns to its default.
 - **What the server checks.** Before your action runs, Tawks refuses a blank in a required dropdown and any value that isn't one of the choices, and shows the person why. For a list of rows it checks against the rows the instance holds at `items_key`. If it holds none there, such as a list inside another list's row, it can't check, so your handler still treats the value as untrusted input.
 - **Older desktop builds.** A build that bundles a renderer older than 3 can't draw fixed `options`, so it shows a text field with the choices written above it, under the same id, and Tawks holds what is typed to the same choices. A label or a value is understood. A dropdown of rows still draws as a dropdown on those builds. You don't write any of this: Tawks adds it when it serves the page.
+
+##### Dates
+
+Use a date input whenever a form asks for a day. It draws a labelled field that opens a month calendar, and the person picks a day in it.
+
+```rust
+WorkflowDisplayBuilder::new()
+    .input(
+        "log_game.played_on",
+        WorkflowInputBuilder::new()
+            .r#type(InputTypeBuilder::date(
+                "Played on",
+                Some("today-30".into()),
+                Some("today".into()),
+                Some("Pick a day".into()),
+            ))
+            .default_value(json!("today"))
+            .required(true)
+            .build(),
+    )
+    .build()
+```
+
+In JavaScript the same input is `ui.dateInput('log_game.played_on', 'Played on', { min: 'today-30', max: 'today', placeholder: 'Pick a day', default: 'today', required: true })`, or `InputTypeBuilder.date('Played on', 'today-30', 'today', 'Pick a day')` for the type alone.
+
+- **Days.** `min`, `max` and `default_value` are each a day written `YYYY-MM-DD`, or `today`, `today+7` or `today-30`, counted from the viewer's own day. `min` and `max` may also be a template reading the page, such as `{season.opens}`. Days outside `min` and `max` can't be picked.
+- **Keyboard.** Tab reaches the field. Enter or Space opens the calendar with the chosen day focused, or today. Arrow keys move by day and by week, Page Up and Page Down by month, and Enter or Space picks the day and closes the calendar. Esc closes it without picking. Enter on the field doesn't send the form.
+- **What is sent.** The chosen day as a `YYYY-MM-DD` string, or an empty string when nothing is picked. After a send it returns to its default.
+- **What the server checks.** Before your action runs, Tawks refuses a blank in a required date, anything that isn't a real day, and a day outside `min` and `max`, and shows the person why. A bound counted from today is checked against today anywhere on Earth, since the server can't know the viewer's time zone, so it can be a day looser than the calendar was.
+- **Older desktop builds.** A build that bundles a renderer older than 4 can't draw the calendar, so it shows a text field asking for `YYYY-MM-DD` under the same id, and Tawks holds what is typed to the same rules. A default counted from today is left out there. You don't write any of this: Tawks adds it when it serves the page.
+
+##### Photos
+
+A photo input lets a person add a picture from their phone or computer, such as the finished dish on a recipe they save. `InputTypeBuilder::photo("Photo of the dish")` gives `Photo { label }`; put it inside a `Form`.
+
+- **What is sent.** The picture goes up to Tawks as soon as it is picked, and the form sends the address it was stored at, or an empty string when there is none.
+- **Alt text.** Tawks describes each picture in a short sentence for people who can't see it, and the form also sends that as `<id>_alt`, such as `save_recipe.photo_alt`. It is left out when no description came back. Save it beside the photo with `_alt` on the end of the field's name, such as `photo_alt`, and a Table's cards use it as the picture's alt text by themselves. An `Image` takes it as `alt_text`.
+- **Reading the words.** Set `read_into` to the id of a `Text` or `TextArea` input in the same `Form`, and the words in the picture, such as a recipe card or a screenshot, fill that field once the photo is added. The person checks and fixes them before sending. A field they have already typed in is left as it is.
+- **What the server checks.** Before your action runs, Tawks refuses a blank in a required photo and any address it did not hand out for a form photo.
+- **Showing it.** Keep the address and show it with an `Image`, or as the `photo` of a Table's cards.
+- **Older desktop builds.** A build that bundles a renderer older than 5 can't pick a file, so it says to update Tawks in its place.
+
+It picks one day. For a time of day put a dropdown or a text field beside it, and for a range use two date inputs.
 
 ```display
 {

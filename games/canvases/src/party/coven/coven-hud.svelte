@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BookOpen, Cat, Eye, Moon, ScrollText, Skull, Sparkles, Sun, X } from '@lucide/svelte';
-  import type { ClientMsg, CovenAction, CovenCard, CovenView, RoomView } from '../protocol';
+  import type { CharacterDef, ClientMsg, CovenAction, CovenCard, CovenView, RoomView } from '../protocol';
   import {
     CARDS,
     CHARACTERS,
@@ -10,16 +10,21 @@
     needsBlueChoice,
     needsSecond,
   } from './rules';
+  import Countdown from '../table/countdown.svelte';
+  import { fitVisible } from '../table/fit';
   import { handSpacing } from '../table/hand';
+  import SeatPortrait from '../table/seat-portrait.svelte';
 
   let {
     view,
     room,
+    roster,
     hit,
     send,
   }: {
     view: CovenView | null;
     room: RoomView | null;
+    roster: Map<string, CharacterDef>;
     /** A seat or verdict card clicked on the table. */
     hit: { seat: number; index?: number; at: number } | null;
     send: (msg: ClientMsg) => void;
@@ -263,6 +268,8 @@
 </script>
 
 {#if view && room && room.phase.name !== 'lobby'}
+  <!-- Sized to the part of the stage on screen, so the hand is never cut off below it. -->
+  <div class="pointer-events-none absolute inset-x-0 top-0" use:fitVisible>
   {#if night && !gameOver}
     <div
       class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(2,6,23,0.15),rgba(2,6,23,0.75))] transition-opacity"
@@ -277,8 +284,7 @@
           class="size-4 text-amber-300"
         />{:else}<ScrollText class="size-4 text-amber-200" />{/if}
       <span>{banner}</span>
-      {#if !gameOver}<span class="tabular-nums text-white/60">{Math.ceil(view.seconds_left)}s</span
-        >{/if}
+      {#if !gameOver}<Countdown seconds={view.seconds_left} />{/if}
     </div>
     {#if prompt}
       <div
@@ -308,7 +314,7 @@
   </div>
 
   <aside
-    class="pointer-events-auto absolute right-3 top-16 flex w-64 max-w-[45%] flex-col gap-2 max-md:hidden"
+    class="pointer-events-auto absolute right-3 top-16 flex w-72 max-w-[45%] flex-col gap-2 max-md:hidden"
   >
     <div class="{panel} p-2">
       <div
@@ -332,11 +338,14 @@
           disabled={!target}
           onclick={() => choosePlayer(player.seat)}
         >
-          <span
-            class="size-2 shrink-0 rounded-full {seat?.connected
-              ? 'bg-emerald-400'
-              : 'bg-slate-500'}"
-          ></span>
+          <span class="flex shrink-0 text-[9px]"
+            ><SeatPortrait
+              character={roster.get(seat?.character ?? '')}
+              name={seat?.name ?? ''}
+              away={!seat?.connected || !player.alive}
+              ring={phase?.kind === 'turn' && phase.seat === player.seat ? '#fbbf24' : null}
+            /></span
+          >
           <span class="min-w-0 flex-1 truncate font-semibold">{seat?.name}</span>
           <span class="truncate text-white/60">{player.character_title}</span>
           {#if player.witch}<Cat class="size-3 text-fuchsia-300" />{/if}
@@ -634,4 +643,5 @@
       <Eye class="size-3.5" /> Watching the table.
     </div>
   {/if}
+  </div>
 {/if}

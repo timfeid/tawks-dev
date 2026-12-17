@@ -1,0 +1,236 @@
+// LobbyCardHeader.forma — Web-parity Lobby Showcase Card Header
+// Matches `apps/tawks/src/lib/components/lobby/page/lobby-card.svelte` + `showcase-card.svelte`:
+// Banner image with bottom scrim, host/lobby avatar, lobby name, live presence count + host line,
+// optional tagline, and inline voice / leave / join controls.
+
+use crate::lobby_rtc::LobbyStateSnapshot;
+use crate::shell_data::CardLookSpec;
+use crate::{LobbyBannerView, LobbyBannerViewProps};
+
+props {
+    bind rtc: LobbyStateSnapshot,
+}
+
+derived {
+    active_id: String = {
+        let cur = rtc;
+        // Web parity (`lobby-card.svelte`): prioritize the viewed lobby when browsing another lobby.
+        if !cur.viewing_lobby_id.is_empty() {
+            cur.viewing_lobby_id
+        } else if !cur.joined_lobby_id.is_empty() {
+            cur.joined_lobby_id
+        } else {
+            cur.watching_lobby_id
+        }
+    },
+    card_matches: bool = !active_id.is_empty() && rtc.card_lobby_id == active_id,
+    connected: bool = !rtc.joined_lobby_id.is_empty() && rtc.joined_lobby_id == active_id,
+    title_text: String = {
+        let cur = rtc;
+        let aid = active_id;
+        if !cur.card_title.is_empty() && cur.card_lobby_id == aid {
+            cur.card_title
+        } else if cur.joined_lobby_id == aid && !cur.joined_lobby_name.is_empty() {
+            cur.joined_lobby_name
+        } else if cur.viewing_lobby_id == aid && !cur.viewing_lobby_name.is_empty() {
+            cur.viewing_lobby_name
+        } else if let Some(entry) = cur.active_lobbies.iter().find(|l| l.id == aid) {
+            entry.name.clone()
+        } else {
+            "Voice Lobby".into()
+        }
+    },
+    here_count: usize = {
+        let cur = rtc;
+        let aid = active_id;
+        if cur.joined_lobby_id == aid && !cur.participants.is_empty() {
+            cur.participants.len()
+        } else if let Some(entry) = cur.active_lobbies.iter().find(|l| l.id == aid) {
+            entry.roster.len().max(entry.member_count)
+        } else {
+            0
+        }
+    },
+    presence_label: String = {
+        let n = here_count;
+        if n == 1 {
+            "1 here".into()
+        } else {
+            format!("{n} here")
+        }
+    },
+    host_label: String = {
+        let cur = rtc;
+        let aid = active_id;
+        if cur.card_lobby_id == aid && !cur.card_host_name.is_empty() {
+            format!("Hosted by {}", cur.card_host_name)
+        } else if let Some(entry) = cur.active_lobbies.iter().find(|l| l.id == aid) {
+            if !entry.host_name.is_empty() {
+                format!("Hosted by {}", entry.host_name)
+            } else {
+                "Lobby".into()
+            }
+        } else {
+            "Lobby".into()
+        }
+    },
+    avatar_src: String = {
+        let cur = rtc;
+        let aid = active_id;
+        if cur.card_lobby_id == aid && !cur.card_avatar_url.is_empty() {
+            cur.card_avatar_url
+        } else if let Some(entry) = cur.active_lobbies.iter().find(|l| l.id == aid) {
+            entry
+                .roster
+                .iter()
+                .find(|p| p.id == entry.owner_user_id)
+                .or_else(|| entry.roster.first())
+                .map(|p| p.avatar_url.clone())
+                .unwrap_or_default()
+        } else if cur.joined_lobby_id == aid {
+            cur.participants.first().map(|p| p.avatar_url.clone()).unwrap_or_default()
+        } else {
+            String::new()
+        }
+    },
+    banner_src: String = if card_matches { rtc.card_banner_url.clone() } else { String::new() },
+    tagline_text: String = if card_matches { rtc.card_tagline.clone() } else { String::new() },
+    card_look: CardLookSpec = if card_matches { rtc.card_look.clone() } else { CardLookSpec::default() },
+    has_accent: bool = !card_look.accent.is_empty(),
+}
+
+view {
+    Col .card [accented: has_accent] {
+        Col .banner_wrap {
+            LobbyBannerView(
+                lobby_id: active_id.clone(),
+                banner_url: banner_src.clone(),
+                look: card_look.clone(),
+            )
+        }
+
+        Col .body {
+            Row .id_row {
+                if !avatar_src.is_empty() {
+                    Image(avatar_src.clone()) .avatar
+                } else {
+                    Col .avatar_fallback {
+                        Icon("radio") .avatar_ico
+                    }
+                }
+                Col .meta_col {
+                    Text(title_text.clone()) .title
+                    Row .sub_row {
+                        Row .presence_chip {
+                            Col .presence_dot [live: here_count > 0]
+                            Text(presence_label.clone()) .sub_txt
+                        }
+                        Col .sub_sep
+                        Text(host_label.clone()) .sub_txt
+                    }
+                }
+            }
+
+            if !tagline_text.is_empty() {
+                Text(tagline_text.clone()) .tagline
+            }
+
+            Row .actions_row {
+                if connected {
+                    Row(on_press: || {
+                        if !rtc.deafened {
+                            crate::lobby_rtc::toggle_mute();
+                            rtc = crate::lobby_rtc::snapshot();
+                        }
+                    }) .icon_btn [danger: rtc.muted && !rtc.deafened] {
+                        Icon(if rtc.muted || rtc.deafened { "mic-off" } else { "mic" }) .btn_ico [danger: rtc.muted && !rtc.deafened]
+                    }
+                    Row(on_press: || {
+                        crate::lobby_rtc::toggle_deafen();
+                        rtc = crate::lobby_rtc::snapshot();
+                    }) .icon_btn [danger: rtc.deafened] {
+                        Icon(if rtc.deafened { "headphone-off" } else { "headphones" }) .btn_ico [danger: rtc.deafened]
+                    }
+                    if rtc.tv_allowed && (!rtc.tv_on || rtc.tv_has_remote) {
+                        Row(on_press: || {
+                            crate::lobby_rtc::open_tv_picker();
+                            rtc = crate::lobby_rtc::snapshot();
+                        }) .icon_btn [active: rtc.tv_on] {
+                            Icon("tv") .btn_ico [active: rtc.tv_on]
+                        }
+                    }
+                    Row(on_press: || {
+                        crate::lobby_rtc::leave_lobby();
+                        rtc = crate::lobby_rtc::snapshot();
+                    }) .leave_btn {
+                        Icon("log-out") .leave_ico
+                        Text("Leave") .leave_txt
+                    }
+                } else {
+                    Button("Join the lobby", on_press: || {
+                        let lid = active_id.clone();
+                        let name = title_text.clone();
+                        if !lid.is_empty() {
+                            crate::lobby_rtc::join_lobby(&lid, &name);
+                            rtc = crate::lobby_rtc::snapshot();
+                        }
+                    }) .join_btn
+                }
+            }
+        }
+    }
+}
+
+style {
+    .card {
+        w: fill; radius: 14; overflow: clip; pad: 2
+        bg: #09090b; border: 1 #ffffff1f
+        [accented] { border: 1.5 #38bdf8cc }
+    }
+    .banner_wrap { w: fill; h: 124; radius: (12, 12, 0, 0); overflow: clip; bg: #09090b }
+
+    .body { w: fill; pad: (6, 20, 16, 20); gap: 12 }
+    .id_row { w: fill; gap: 12; align: center }
+    .avatar { w: 40; h: 40; radius: 8 }
+    .avatar_fallback {
+        w: 40; h: 40; radius: 8; bg: #27272a; align: center; justify: center
+    }
+    .avatar_ico { w: 18; h: 18; color: #a1a1aa }
+    .meta_col { w: fill; gap: 3; overflow: clip }
+    .title { size: 15; weight: 600; color: #fafafa; overflow: clip }
+    .sub_row { gap: 8; align: center }
+    .presence_chip { gap: 5; align: center }
+    .presence_dot {
+        w: 6; h: 6; radius: 99; bg: #71717a
+        [live] { bg: #22c55e }
+    }
+    .sub_sep { w: 1; h: 12; bg: #ffffff30 }
+    .sub_txt { size: 12; color: #a1a1aa }
+    .tagline { size: 13; color: #d4d4d8; wrap: true }
+
+    .actions_row { gap: 8; align: center }
+    .icon_btn {
+        w: 34; h: 34; radius: 8; align: center; justify: center
+        bg: #27272a; border: 1 #ffffff14
+        :hover { bg: #3f3f46 }
+        [danger] { bg: #dc2626; border: 1 #ef4444 }
+        [active] { bg: #14532d; border: 1 #22c55e55 }
+    }
+    .btn_ico {
+        w: 16; h: 16; color: #e4e4e7
+        [danger] { color: #ffffff }
+        [active] { color: #4ade80 }
+    }
+    .leave_btn {
+        h: 34; pad: (0, 12); gap: 6; radius: 8; align: center; justify: center
+        bg: #27272a; border: 1 #ffffff14
+        :hover { bg: #3f3f46 }
+    }
+    .leave_ico { w: 15; h: 15; color: #e4e4e7 }
+    .leave_txt { size: 13; weight: 500; color: #f4f4f5 }
+    .join_btn {
+        h: 34; pad: (0, 14); radius: 8; bg: @tawks.primary; color: #052e16
+        size: 13; weight: 600; align: center; justify: center
+        :hover { bg: #16a34a }
+    }
+}

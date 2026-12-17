@@ -1,24 +1,13 @@
 /** Keyboard, gamepad and touch merged into one set of car controls and one-shot actions. */
 
+import type { Bindings } from '@tawks/activity-sdk/bindings';
 import type { Controls } from './physics';
 
 export type Press = 'honk' | 'lights' | 'respawn' | 'camera' | 'photo' | 'map' | 'units' | 'interact' | 'torch' | 'siren' | 'spike';
 
-export type TouchState = { left: boolean; right: boolean; gas: boolean; brake: boolean; drift: boolean };
+export type TouchState = { left: boolean; right: boolean; gas: boolean; brake: boolean; drift: boolean; run: boolean; crouch: boolean };
 
-const KEYS: Record<string, Press> = {
-  KeyH: 'honk',
-  KeyL: 'lights',
-  KeyR: 'respawn',
-  KeyC: 'camera',
-  KeyP: 'photo',
-  KeyM: 'map',
-  KeyU: 'units',
-  KeyE: 'interact',
-  KeyF: 'torch',
-  KeyG: 'siren',
-  KeyB: 'spike',
-};
+const PRESSES: ReadonlySet<string> = new Set<Press>(['honk', 'lights', 'respawn', 'camera', 'photo', 'map', 'units', 'interact', 'torch', 'siren', 'spike']);
 
 const PAD_BUTTONS: [number, Press][] = [
   [1, 'honk'],
@@ -29,7 +18,7 @@ const PAD_BUTTONS: [number, Press][] = [
 ];
 
 export class Input {
-  touch: TouchState = { left: false, right: false, gas: false, brake: false, drift: false };
+  touch: TouchState = { left: false, right: false, gas: false, brake: false, drift: false, run: false, crouch: false };
   /** Fills when a key or pad button goes down; drained each frame. */
   presses: Press[] = [];
   enabled = true;
@@ -38,7 +27,10 @@ export class Input {
   private padWas = new Set<number>();
   private steerKeys = 0;
 
-  constructor(private target: Window) {
+  constructor(
+    private target: Window,
+    private bindings: Bindings,
+  ) {
     target.addEventListener('keydown', this.keydown);
     target.addEventListener('keyup', this.keyup);
     target.addEventListener('blur', this.blur);
@@ -51,8 +43,11 @@ export class Input {
 
   private keydown = (event: KeyboardEvent) => {
     if (this.typing(event) || !this.enabled) return;
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ControlLeft'].includes(event.code)) event.preventDefault();
-    if (!event.repeat && KEYS[event.code]) this.presses.push(KEYS[event.code]);
+    const action = this.bindings.action(event.code);
+    // Letters pressed with Ctrl or the system key stay the browser's own shortcuts.
+    const shortcut = (event.ctrlKey || event.metaKey) && event.code.startsWith('Key');
+    if (action && !shortcut) event.preventDefault();
+    if (!event.repeat && action && PRESSES.has(action) && this.counts(event.code)) this.presses.push(action as Press);
     this.down.add(event.code);
   };
 
@@ -62,24 +57,28 @@ export class Input {
 
   private blur = () => this.down.clear();
 
-  /** Whether any of these keys is down now. */
-  held(...codes: string[]) {
-    return this.enabled && codes.some((c) => this.down.has(c));
+  /** Whether a key of this action is down now. */
+  held(action: string) {
+    return this.enabled && this.has(action);
   }
 
   /** Space belongs to a minigame while one is up. */
   spaceTaken = false;
 
-  private has(...codes: string[]) {
-    return codes.some((c) => this.down.has(c));
+  private counts(code: string) {
+    return !(this.spaceTaken && code === 'Space');
+  }
+
+  private has(action: string) {
+    return this.bindings.keys(action).some((code) => this.down.has(code) && this.counts(code));
   }
 
   /** Reads everything for this frame. Keyboard steering eases in so taps stay small. */
   read(dt: number): Controls {
-    let throttle = this.has('KeyW', 'ArrowUp') || this.touch.gas ? 1 : 0;
-    let brake = this.has('KeyS', 'ArrowDown') || this.touch.brake ? 1 : 0;
-    let handbrake = (!this.spaceTaken && this.has('Space')) || this.touch.drift;
-    const keySteer = (this.has('KeyD', 'ArrowRight') || this.touch.right ? 1 : 0) - (this.has('KeyA', 'ArrowLeft') || this.touch.left ? 1 : 0);
+    let throttle = this.has('gas') || this.touch.gas ? 1 : 0;
+    let brake = this.has('brake') || this.touch.brake ? 1 : 0;
+    let handbrake = this.has('drift') || this.touch.drift;
+    const keySteer = (this.has('right') || this.touch.right ? 1 : 0) - (this.has('left') || this.touch.left ? 1 : 0);
     this.steerKeys = keySteer === 0 ? 0 : Math.max(-1, Math.min(1, this.steerKeys + keySteer * dt * 6));
     if (keySteer !== 0 && Math.sign(this.steerKeys) !== keySteer) this.steerKeys = keySteer * 0.3;
     let steer = this.steerKeys;

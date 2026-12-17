@@ -19,6 +19,7 @@ use super::map::{Map, P, RoadClass, dist};
 use super::pursuit::{Phase as Chase, Pursuit};
 use super::rules::{self, Class, Colour, Contract, GATE, GATE_RADIUS, PORT, PRECINCTS, Settings, TOWNS, Tier};
 use super::take::{self, Entry, Odds, Outcome, Take};
+use super::tuning;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +72,8 @@ pub struct Player {
     pub online: bool,
     #[serde(skip)]
     spikes_left: u8,
+    #[serde(skip)]
+    respawn_at: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -117,6 +120,15 @@ pub struct Vehicle {
     flagged: bool,
     #[serde(skip)]
     horn: bool,
+    #[serde(skip)]
+    taken_at: f64,
+    /// The limit of the road it is on, and what last built its heat and until when that is worth saying.
+    #[serde(skip)]
+    limit: f64,
+    #[serde(skip)]
+    heat_why: Option<(&'static str, f64)>,
+    #[serde(skip)]
+    told_finished: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,9 +191,21 @@ pub struct Stats {
     pub peak_heat: f64,
 }
 
+/// What ended the run, for telling both sides how it went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    Delivered,
+    BoxedIn,
+    Disabled,
+    CaughtOnFoot,
+    Timeout,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Results {
     pub outcome: Outcome2,
+    pub ending: Ending,
     pub payout: i64,
     pub condition: f64,
     pub seconds: f64,
@@ -270,6 +294,9 @@ pub enum What {
     },
     Correction {
         vehicle: Option<usize>,
+        /// Whose person a correction on foot is for; everyone else ignores it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
         x: f64,
         z: f64,
         h: f64,
@@ -343,6 +370,8 @@ pub enum Msg {
         on: bool,
     },
     Spike,
+    /// Puts the sender's stopped car back on the nearest road.
+    Respawn,
     Ping {
         kind: PingKind,
         x: f64,
@@ -353,6 +382,14 @@ pub enum Msg {
     Dev {
         cmd: Dev,
     },
+}
+
+/// A player asking for the way from where they are to their target. Answered
+/// to that player alone, outside the refereed messages.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct RouteAsk {
+    pub from: P,
+    pub to: P,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -367,14 +404,28 @@ pub enum Dev {
 const MAX_JUMP: f64 = 20.0;
 const PING_FOR: f64 = 75.0;
 const SPIKES_PER_COP: u8 = 2;
+/// Meters between cruisers lined up at a precinct.
+const CRUISER_GAP: f64 = 12.0;
 const COP_SIGHT: f64 = 90.0;
 const SPOTLIGHT_SIGHT: f64 = 160.0;
 const SPOTLIGHT_CONE: f64 = 0.28;
 const REPORT_AFTER: f64 = 120.0;
 const LOOKOUT_WARN: f64 = 160.0;
 const READER_RANGE: f64 = 30.0;
-/// Road refs plate readers watch: Routes 1 and 9, the Turnpike, Route 22, the Parkway and McCarter Highway.
-const WATCHED: &[&str] = &["US 1", "US 9", "NJTP", "I 95", "US 22", "GSP", "NJ 21"];
+/// Seconds the crew is told what last built their heat.
+const HEAT_WHY_FOR: f64 = 2.5;
+/// Routes plate readers watch, as the tiles name them by network and number: Routes 1, 9 and 22, the Turnpike,
+/// Interstates 78 and 280, the Parkway and McCarter Highway.
+const WATCHED: &[&str] = &[
+    "us-highway 1",
+    "us-highway 9",
+    "us-highway 22",
+    "us-interstate 95",
+    "us-interstate 78",
+    "us-interstate 280",
+    "us-state 21",
+    "road GSP",
+];
 
 pub struct Heist {
     pub settings: Settings,
@@ -408,10 +459,47 @@ pub struct Heist {
     block_at: f64,
     stolen_from: Option<P>,
     witness_seen: bool,
+    delivered: Option<usize>,
+    /// The towns dispatch tells police to expect a crew in, once it has said so.
+    tip: Vec<usize>,
+    tip_told: bool,
+    reckless_for: f64,
+    reckless_at: f64,
+    reckless_live: bool,
+    spin_at: f64,
 }
 
 fn heading(dx: f64, dz: f64) -> f64 {
     dx.atan2(-dz)
+}
+
+fn compass(h: f64) -> &'static str {
+    const POINTS: [&str; 8] = [
+        "north",
+        "northeast",
+        "east",
+        "southeast",
+        "south",
+        "southwest",
+        "west",
+        "northwest",
+    ];
+    POINTS[((h.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU * 8.0).round() as usize) % 8]
+}
+
+/// The point a distance back from the end of a line, along it.
+fn back_along(line: &[P], back: f64) -> P {
+    let mut left = back;
+    for pair in line.windows(2).rev() {
+        let (a, b) = (pair[0], pair[1]);
+        let len = dist(a, b);
+        if left <= len && len > 0.0 {
+            let t = left / len;
+            return (b.0 + (a.0 - b.0) * t, b.1 + (a.1 - b.1) * t);
+        }
+        left -= len;
+    }
+    line.first().copied().unwrap_or((0.0, 0.0))
 }
 
 impl Heist {
@@ -447,6 +535,13 @@ impl Heist {
             block_at: -100.0,
             stolen_from: None,
             witness_seen: false,
+            delivered: None,
+            tip: Vec::new(),
+            tip_told: false,
+            reckless_for: 0.0,
+            reckless_at: -tuning::RECKLESS_EVERY,
+            reckless_live: false,
+            spin_at: -tuning::SPIN_EVERY,
         }
     }
 
@@ -478,6 +573,7 @@ impl Heist {
             foot_at: 0.0,
             online: true,
             spikes_left: SPIKES_PER_COP,
+            respawn_at: 0.0,
         });
         p.online = true;
         p.name = name.to_string();
@@ -590,25 +686,20 @@ impl Heist {
             Msg::Exit => self.exit(user),
             Msg::TakeStart { vehicle } => self.take_start(user, vehicle),
             Msg::TakeChoose { entry } => self.take_choose(user, entry, now),
+            // A press or a release that lands just after the car started, or the take ended, is not an error.
             Msg::TakePress { t } => {
-                let take = self
-                    .take
-                    .as_mut()
-                    .filter(|t| t.thief == user)
-                    .ok_or("You are not taking a car")?;
-                let out = take.press(t, now, &mut self.rng);
-                self.after_take(out, now);
+                if let Some(take) = self.take.as_mut().filter(|t| t.thief == user) {
+                    let out = take.press(t, now, &mut self.rng);
+                    self.after_take(out, now);
+                }
                 Ok(())
             }
             Msg::TakeHold { t, hold } => {
                 let assist = self.assist();
-                let take = self
-                    .take
-                    .as_mut()
-                    .filter(|t| t.thief == user)
-                    .ok_or("You are not taking a car")?;
-                let out = take.hold(t, hold, now, assist);
-                self.after_take(out, now);
+                if let Some(take) = self.take.as_mut().filter(|t| t.thief == user) {
+                    let out = take.hold(t, hold, now, assist);
+                    self.after_take(out, now);
+                }
                 Ok(())
             }
             Msg::TakeAbandon => {
@@ -625,6 +716,7 @@ impl Heist {
                 v.damage.hit(x, z, speed.clamp(0.0, 60.0));
                 if speed > 4.0 {
                     v.heat.add(speed * 1.2);
+                    v.heat_why = Some(("crash", now + HEAT_WHY_FOR));
                 }
                 Ok(())
             }
@@ -645,6 +737,7 @@ impl Heist {
                 Ok(())
             }
             Msg::Spike => self.deploy_spike(user, now),
+            Msg::Respawn => self.respawn(user, now),
             Msg::Ping { kind, x, z, text } => self.ping_from(user, kind, x, z, text, now),
             Msg::Dev { cmd } => {
                 if !self.dev {
@@ -661,6 +754,7 @@ impl Heist {
                                 Audience::All,
                                 What::Correction {
                                     vehicle: Some(id),
+                                    user: None,
                                     x,
                                     z,
                                     h,
@@ -677,6 +771,7 @@ impl Heist {
                             Audience::All,
                             What::Correction {
                                 vehicle: None,
+                                user: Some(user.to_string()),
                                 x,
                                 z,
                                 h: 0.0,
@@ -706,7 +801,7 @@ impl Heist {
     }
 
     fn begin(&mut self, now: f64) {
-        self.contract = Some(Contract::pick(&mut self.rng));
+        self.contract = Some(Contract::pick(&mut self.rng, self.settings.length()));
         let loader = Loader::new(self.frame);
         let c = self.contract.clone().unwrap();
         for &t in &c.towns {
@@ -714,6 +809,10 @@ impl Heist {
             loader.want_circle(x, z, TOWNS[t].radius + 200.0);
         }
         loader.want_around(GATE.0, GATE.1, 1);
+        // Every town's roads, not only this order's: police patrol and are tipped off to others.
+        let mut places = vec![GATE];
+        places.extend(TOWNS.iter().map(|t| self.frame.to_world(t.centre.into())));
+        loader.want_roads_between(&places, tuning::ROADS_PAD);
         for p in PRECINCTS {
             let (x, z) = self.frame.to_world((*p).into());
             loader.want_around(x, z, 0);
@@ -750,6 +849,10 @@ impl Heist {
             stopped_for: 0.0,
             flagged: false,
             horn: false,
+            taken_at: 0.0,
+            limit: RoadClass::Minor.limit(),
+            heat_why: None,
+            told_finished: false,
         });
         id
     }
@@ -839,7 +942,9 @@ impl Heist {
         }
         for (i, c) in self.cop_players().iter().enumerate() {
             let (at, h) = precincts[i % precincts.len()];
-            let at = (at.0 + (i / precincts.len()) as f64 * 9.0, at.1);
+            // Back along the street from the precinct's spot, where an AI cruiser pulls out.
+            let back = CRUISER_GAP * (1 + i / precincts.len()) as f64;
+            let at = (at.0 - h.sin() * back, at.1 + h.cos() * back);
             let id = self.vehicle(Kind::Cruiser, Class::Cruiser, Colour::White, Tier(1), at, h);
             self.vehicles[id].owner = Some(c.clone());
             self.vehicles[id].driver = Some(c.clone());
@@ -864,7 +969,19 @@ impl Heist {
             self.cops.push(Cop::new(format!("ai-{}", i + 1), &map, at));
         }
         drop(map);
-        let minutes = self.settings.minutes as f64;
+        let mut decoys: Vec<usize> = (0..TOWNS.len()).filter(|t| !contract.towns.contains(t)).collect();
+        decoys.sort_by(|a, b| {
+            let off = |t: usize| (TOWNS[t].road_km - TOWNS[contract.towns[0]].road_km).abs();
+            off(*a).total_cmp(&off(*b))
+        });
+        decoys.truncate(3);
+        self.tip = contract.towns.clone();
+        for _ in 0..tuning::TIP_DECOYS.min(decoys.len()) {
+            self.tip
+                .push(decoys.swap_remove(self.rng.random_range(0..decoys.len())));
+        }
+        self.tip.sort_unstable();
+        let minutes = contract.minutes() as f64;
         self.phase = Phase::Running {
             started: now,
             ends: now + minutes * 60.0,
@@ -891,6 +1008,7 @@ impl Heist {
                 Audience::All,
                 What::Correction {
                     vehicle: Some(id),
+                    user: None,
                     x,
                     z,
                     h,
@@ -898,7 +1016,6 @@ impl Heist {
             );
             return Ok(());
         }
-        v.prev = (v.x, v.z);
         v.x = pose.x;
         v.z = pose.z;
         v.h = pose.h;
@@ -931,7 +1048,17 @@ impl Heist {
         let moved = dist((p.foot.x, p.foot.z), (foot.x, foot.z));
         if ![foot.x, foot.z, foot.h, foot.s].iter().all(|n| n.is_finite()) || moved > 8.0 * dt + 3.0 {
             let (x, z, h) = (p.foot.x, p.foot.z, p.foot.h);
-            self.say(Audience::All, What::Correction { vehicle: None, x, z, h });
+            let user = Some(user.to_string());
+            self.say(
+                Audience::All,
+                What::Correction {
+                    vehicle: None,
+                    user,
+                    x,
+                    z,
+                    h,
+                },
+            );
             return Ok(());
         }
         p.foot = Foot {
@@ -1002,7 +1129,17 @@ impl Heist {
             ..Foot::default()
         };
         p.foot_at = 0.0;
-        self.say(Audience::All, What::Correction { vehicle: None, x, z, h });
+        let user = Some(user.to_string());
+        self.say(
+            Audience::All,
+            What::Correction {
+                vehicle: None,
+                user,
+                x,
+                z,
+                h,
+            },
+        );
         Ok(())
     }
 
@@ -1082,11 +1219,20 @@ impl Heist {
 
     fn car_taken(&mut self, take: &Take, now: f64) {
         let car = take.car;
+        // A report names the car it was made about; once that one is a wreck, the next starts unreported.
+        if self
+            .stolen()
+            .is_some_and(|earlier| self.vehicles[earlier].damage.disabled())
+        {
+            self.reported = false;
+            self.report_at = None;
+        }
         let v = &mut self.vehicles[car];
         v.kind = Kind::Stolen;
         v.lights = true;
         v.driver = Some(take.thief.clone());
         v.pose_at = 0.0;
+        v.taken_at = now;
         let at = (v.x, v.z);
         self.stolen_from = Some(at);
         if let Some(p) = self.players.get_mut(&take.thief) {
@@ -1125,6 +1271,210 @@ impl Heist {
             })
             .count();
         take::assist(lookouts)
+    }
+
+    /// Dispatch names the towns to expect a crew in, so police have somewhere to be from the start.
+    fn tip_off(&mut self, now: f64, started: f64) {
+        if self.tip_told || now - started < tuning::TIP_AFTER {
+            return;
+        }
+        self.tip_told = true;
+        let names: Vec<&str> = self.tip.iter().map(|&t| TOWNS[t].name).collect();
+        let (last, rest) = names.split_last().unwrap_or((&"town", &[]));
+        let towns = if rest.is_empty() {
+            last.to_string()
+        } else {
+            format!("{} or {}", rest.join(", "), last)
+        };
+        self.notice(
+            Audience::Cops,
+            format!("Dispatch: word is a crew is after a car in {towns} tonight"),
+        );
+    }
+
+    /// A crew car driven hot for long enough gets called in, with roughly where and which way.
+    fn reckless(&mut self, now: f64, dt: f64) {
+        let Some(t) = self.target() else { return };
+        let v = &self.vehicles[t];
+        let hot = v.driver.is_some() && v.heat.value >= tuning::RECKLESS_HEAT && v.s.abs() > 5.0;
+        if !hot {
+            self.reckless_for = 0.0;
+            self.reckless_live = false;
+            return;
+        }
+        self.reckless_for += dt;
+        if self.pursuit.active() {
+            return;
+        }
+        let first = !self.reckless_live;
+        let wait = if first {
+            tuning::RECKLESS_EVERY
+        } else {
+            tuning::RECKLESS_UPDATE
+        };
+        if (first && self.reckless_for < tuning::RECKLESS_HOLD) || now - self.reckless_at < wait {
+            return;
+        }
+        self.reckless_live = true;
+        self.reckless_at = now;
+        let (x, z, h, s) = (v.x, v.z, v.h, v.s.abs());
+        let fuzz = tuning::RECKLESS_FUZZ;
+        let (x, z) = (
+            x + self.rng.random_range(-fuzz..fuzz),
+            z + self.rng.random_range(-fuzz..fuzz),
+        );
+        let text = format!("Reckless driver reported, heading {}", compass(h));
+        // While the driving stays hot the calls keep coming, and the one call on the map moves with them.
+        self.pings.retain(|p| !p.text.starts_with("Reckless driver"));
+        self.ping(PingKind::Witness, x, z, &text, now, None);
+        let lead = s * tuning::RECKLESS_LEAD;
+        self.dispatch(x + h.sin() * lead, z - h.cos() * lead, tuning::RECKLESS_UNITS);
+        if first {
+            self.notice(Audience::Cops, text);
+            self.notice(
+                Audience::Thieves,
+                "Someone called in your driving. Ease off or police will keep hearing where you are",
+            );
+        }
+    }
+
+    /// Sends free AI units to sit on the road back to the port, so a reported car has to get past someone.
+    fn watch_approaches(&mut self, from: P, units: usize, now: f64) {
+        let spots: Vec<P> = {
+            let Some(map) = self.map() else { return };
+            // A route that stops short of the gate would put the watchers in the wrong place; the straight line does better.
+            let line = map
+                .route(from, GATE)
+                .filter(|(_, complete)| *complete)
+                .map(|(line, _)| line)
+                .unwrap_or_else(|| vec![from, GATE]);
+            tuning::APPROACH_AT
+                .iter()
+                .take(units)
+                .map(|&back| {
+                    let p = back_along(&line, back);
+                    map.nearest_road(p, 200.0).map(|(_, q, _)| q).unwrap_or(p)
+                })
+                .collect()
+        };
+        for (x, z) in spots {
+            let free = (0..self.cops.len())
+                .filter(|&i| matches!(self.cops[i].mode, Mode::Patrol))
+                .min_by(|a, b| {
+                    dist((self.cops[*a].x, self.cops[*a].z), (x, z))
+                        .total_cmp(&dist((self.cops[*b].x, self.cops[*b].z), (x, z)))
+                });
+            if let Some(i) = free {
+                self.cops[i].mode = Mode::Watch {
+                    x,
+                    z,
+                    until: now + tuning::APPROACH_WATCH,
+                };
+            }
+        }
+        if units > 0 {
+            self.notice(
+                Audience::Cops,
+                "Dispatch: units are moving to watch the roads into the port",
+            );
+        }
+    }
+
+    /// Why this player cannot put their car back on the road right now, if they cannot.
+    pub fn respawn_refusal(&self, user: &str, now: f64) -> Option<&'static str> {
+        let p = self.players.get(user)?;
+        let Place::Seat { vehicle, driver: true } = p.place else {
+            return Some("Only the driver can put the car back on the road");
+        };
+        let v = &self.vehicles[vehicle];
+        if v.damage.disabled() {
+            return Some("This car is finished");
+        }
+        if now < p.respawn_at {
+            return Some("The car was just put back. Give it a moment");
+        }
+        if v.s.abs() > tuning::RESPAWN_STOPPED {
+            return Some("Stop the car first");
+        }
+        if p.role == Some(Role::Thief) {
+            if self.pursuit.active() {
+                return Some("Not while police are after you");
+            }
+            if self
+                .police()
+                .iter()
+                .any(|c| dist(c.0, (v.x, v.z)) < tuning::RESPAWN_CLEAR)
+            {
+                return Some("Police are too close");
+            }
+        }
+        None
+    }
+
+    /// Puts a stopped car on the nearest road, facing the way its driver is headed. A crew pays in clock and heat.
+    fn respawn(&mut self, user: &str, now: f64) -> Result<(), &'static str> {
+        if let Some(why) = self.respawn_refusal(user, now) {
+            return Err(why);
+        }
+        let p = self.players.get(user).ok_or("Join first")?;
+        let Place::Seat { vehicle, .. } = p.place else {
+            return Err("Only the driver can put the car back on the road");
+        };
+        let thief = p.role == Some(Role::Thief);
+        let v = &self.vehicles[vehicle];
+        let at = (v.x, v.z);
+        let goal = if !thief {
+            (at.0 + v.h.sin() * 100.0, at.1 - v.h.cos() * 100.0)
+        } else if self.stolen().is_some() {
+            GATE
+        } else {
+            let towns = self.contract.iter().flat_map(|c| c.towns.iter());
+            towns
+                .map(|&t| self.frame.to_world(TOWNS[t].centre.into()))
+                .min_by(|a, b| dist(*a, at).total_cmp(&dist(*b, at)))
+                .unwrap_or(GATE)
+        };
+        let (spot, h) = {
+            let map = self.map().ok_or("The map is still loading")?;
+            let (seg, q, _) = map
+                .nearest_road(at, tuning::RESPAWN_REACH)
+                .ok_or("There is no road near enough")?;
+            let s = &map.segs[seg];
+            // The way the route leaves this spot, else whichever way along the road points at the goal.
+            let ahead = map
+                .route(q, goal)
+                .and_then(|(line, _)| line.get(1).copied())
+                .filter(|next| dist(*next, q) > 1.0)
+                .unwrap_or(goal);
+            let (mut dx, mut dz) = (s.b.0 - s.a.0, s.b.1 - s.a.1);
+            if dx * (ahead.0 - q.0) + dz * (ahead.1 - q.1) < 0.0 {
+                (dx, dz) = (-dx, -dz);
+            }
+            let len = dx.hypot(dz).max(0.01);
+            let lane = s.half * 0.45;
+            ((q.0 - dz / len * lane, q.1 + dx / len * lane), heading(dx, dz))
+        };
+        let v = &mut self.vehicles[vehicle];
+        (v.x, v.z, v.h, v.s) = (spot.0, spot.1, h, 0.0);
+        v.prev = spot;
+        if thief {
+            v.heat.add(tuning::RESPAWN_HEAT);
+            if let Phase::Running { ends, .. } = &mut self.phase {
+                *ends -= tuning::RESPAWN_CLOCK;
+            }
+        }
+        self.players.get_mut(user).unwrap().respawn_at = now + tuning::RESPAWN_EVERY;
+        self.say(
+            Audience::All,
+            What::Correction {
+                vehicle: Some(vehicle),
+                user: None,
+                x: spot.0,
+                z: spot.1,
+                h,
+            },
+        );
+        Ok(())
     }
 
     fn deploy_spike(&mut self, user: &str, now: f64) -> Result<(), &'static str> {
@@ -1196,7 +1546,7 @@ impl Heist {
     /// Sends the nearest AI cops to look at a spot.
     fn dispatch(&mut self, x: f64, z: f64, how_many: usize) {
         let mut order: Vec<usize> = (0..self.cops.len())
-            .filter(|&i| !matches!(self.cops[i].mode, Mode::Chase | Mode::Block { .. }))
+            .filter(|&i| !matches!(self.cops[i].mode, Mode::Chase | Mode::Block { .. } | Mode::Watch { .. }))
             .collect();
         order.sort_by(|a, b| {
             dist((self.cops[*a].x, self.cops[*a].z), (x, z))
@@ -1240,9 +1590,23 @@ impl Heist {
         }
     }
 
+    /// The stolen car that counts: the one the crew is in, else the latest that still drives, else the latest.
+    fn stolen(&self) -> Option<usize> {
+        let latest = |keep: &dyn Fn(&Vehicle) -> bool| {
+            self.vehicles
+                .iter()
+                .filter(|v| v.kind == Kind::Stolen && keep(v))
+                .max_by(|a, b| a.taken_at.total_cmp(&b.taken_at))
+                .map(|v| v.id)
+        };
+        latest(&|v| v.driver.is_some() || !v.riders.is_empty())
+            .or_else(|| latest(&|v| !v.damage.disabled()))
+            .or_else(|| latest(&|_| true))
+    }
+
     /// The car cops are after: the stolen one once it moves with the crew, else whatever the crew drives.
     fn target(&self) -> Option<usize> {
-        let stolen = self.vehicles.iter().position(|v| v.kind == Kind::Stolen);
+        let stolen = self.stolen();
         let driven = self
             .vehicles
             .iter()
@@ -1273,15 +1637,20 @@ impl Heist {
     pub fn tick(&mut self, now: f64, dt: f64) {
         match self.phase {
             Phase::Loading { since } => {
-                let ready = self.loader.as_ref().is_some_and(|l| l.settled());
+                let ready = self.loader.as_ref().is_some_and(|l| l.settled() && l.roads_settled());
                 if ready || now - since > 25.0 {
                     self.spawn(now);
+                    if let (Some(l), Some(c)) = (&self.loader, &self.contract) {
+                        for &t in &c.towns {
+                            l.want_line(GATE, self.frame.to_world(TOWNS[t].centre.into()));
+                        }
+                    }
                 }
             }
             Phase::Running { started, ends } => {
                 self.run(now, dt, started);
                 if now >= ends && self.running() {
-                    self.end(Outcome2::Timeout, now, started);
+                    self.end(Outcome2::Timeout, Ending::Timeout, now, started);
                 }
             }
             _ => {}
@@ -1312,6 +1681,8 @@ impl Heist {
         }
 
         self.drive_heat(now, dt);
+        self.tip_off(now, started);
+        self.reckless(now, dt);
         self.take_tick(now);
         self.witnesses(dt, now);
         if let Some(at) = self.report_at
@@ -1323,13 +1694,14 @@ impl Heist {
         self.readers_check(now);
         self.police_tick(now, dt);
         self.spikes_check();
+        self.breakdowns();
         self.contacts();
         self.flag_check(now, dt);
         self.arrests(now, dt, started);
         self.delivery(now, started);
     }
 
-    fn drive_heat(&mut self, _now: f64, dt: f64) {
+    fn drive_heat(&mut self, now: f64, dt: f64) {
         let map = self.loader.clone();
         let map = map.as_ref().map(|l| l.map.lock().unwrap());
         for v in self.vehicles.iter_mut() {
@@ -1354,7 +1726,7 @@ impl Heist {
             let ran = match junction {
                 Some(n) if v.junction != Some(n) => {
                     v.junction = Some(n);
-                    v.s > 14.0
+                    heat::runs_junction(v.s, limit)
                 }
                 Some(_) => false,
                 None => {
@@ -1362,18 +1734,20 @@ impl Heist {
                     false
                 }
             };
-            v.heat.step(
-                heat::Sample {
-                    speed: v.s.abs(),
-                    limit,
-                    lights: v.lights,
-                    ran_junction: ran,
-                    impact: 0.0,
-                    horn: std::mem::take(&mut v.horn),
-                    alarm: false,
-                },
-                dt,
-            );
+            let sample = heat::Sample {
+                speed: v.s.abs(),
+                limit,
+                lights: v.lights,
+                ran_junction: ran,
+                impact: 0.0,
+                horn: std::mem::take(&mut v.horn),
+                alarm: false,
+            };
+            v.limit = limit;
+            if let Some(why) = heat::cause(&sample) {
+                v.heat_why = Some((why, now + HEAT_WHY_FOR));
+            }
+            v.heat.step(sample, dt);
             self.stats.peak_heat = self.stats.peak_heat.max(v.heat.value);
         }
     }
@@ -1475,13 +1849,16 @@ impl Heist {
     }
 
     pub fn description(&self) -> Option<String> {
-        let v = self.vehicles.iter().find(|v| v.kind == Kind::Stolen)?;
+        self.stolen().map(|id| self.describe(&self.vehicles[id]))
+    }
+
+    fn describe(&self, v: &Vehicle) -> String {
         let damaged = if v.damage.visibly_damaged() {
             ", visibly damaged"
         } else {
             ""
         };
-        Some(format!("{} {}{}", v.colour.group().label(), v.class.label(), damaged))
+        format!("{} {}{}", v.colour.group().label(), v.class.label(), damaged)
     }
 
     fn report(&mut self, now: f64) {
@@ -1493,16 +1870,24 @@ impl Heist {
         );
         let text = format!("Stolen: {}", self.description().unwrap_or_default());
         self.ping(PingKind::Report, x + ox, z + oz, &text, now, None);
-        self.dispatch(x + ox, z + oz, 3);
+        let watchers = tuning::APPROACH_AT.len().min(self.cops.len() / 2);
+        self.dispatch(x + ox, z + oz, self.cops.len().saturating_sub(watchers).min(3));
+        self.watch_approaches((x, z), watchers, now);
         self.notice(Audience::Cops, text);
-        self.notice(Audience::Thieves, "The owner called it in. Cops have a description");
+        self.notice(
+            Audience::Thieves,
+            "The owner called it in. Police have a description and will watch the roads into the port",
+        );
     }
 
     fn find_readers(&mut self) {
         let Some(loader) = self.loader.clone() else { return };
         let map = loader.map.lock().unwrap();
         for n in &map.named[self.readers_from..] {
-            let watched = WATCHED.iter().any(|w| n.refs.split(';').any(|r| r.trim() == *w));
+            let watched = n
+                .refs
+                .split(';')
+                .any(|r| WATCHED.contains(&format!("{} {}", n.network, r.trim()).as_str()));
             if !watched {
                 continue;
             }
@@ -1530,18 +1915,7 @@ impl Heist {
             .any(|p| p.kind == PingKind::Reader && now - p.at < 20.0);
         if hit && !recently {
             self.stats.plate_hits += 1;
-            let compass = [
-                "north",
-                "northeast",
-                "east",
-                "southeast",
-                "south",
-                "southwest",
-                "west",
-                "northwest",
-            ];
-            let dir =
-                compass[((h.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU * 8.0).round() as usize) % 8];
+            let dir = compass(h);
             self.ping(
                 PingKind::Reader,
                 x,
@@ -1576,7 +1950,8 @@ impl Heist {
         let mut seen: Option<P> = None;
         if let Some(t) = tpose {
             for c in &self.cops {
-                if c.sees(&map, (t.x, t.z), ai::SIGHT, ai::CONE) {
+                let watching = c.watching() && c.sees(&map, (t.x, t.z), tuning::WATCH_SIGHT, std::f64::consts::PI);
+                if watching || c.sees(&map, (t.x, t.z), ai::SIGHT, ai::CONE) {
                     seen = Some((t.x, t.z));
                 }
             }
@@ -1636,6 +2011,9 @@ impl Heist {
         }
         let chasing = self.pursuit.chasing();
         for c in &mut self.cops {
+            if matches!(c.mode, Mode::Watch { until, .. } if now >= until) {
+                c.mode = Mode::Patrol;
+            }
             let t = if c.mode == Mode::Chase { tpose } else { None };
             c.step(&map, dt, t, &mut self.rng);
         }
@@ -1687,9 +2065,11 @@ impl Heist {
                 for c in &mut self.cops {
                     if c.mode == Mode::Chase
                         && now >= c.pit_ready
+                        && now >= self.spin_at + tuning::SPIN_EVERY
                         && let Some(side) = c.pit_position(t)
                     {
-                        c.pit_ready = now + 12.0;
+                        c.pit_ready = now + tuning::SPIN_EVERY_UNIT;
+                        self.spin_at = now;
                         self.stats.spin_outs += 1;
                         self.vehicles[target].damage.hit(side, -0.3, 11.0);
                         events.push(What::Spin { vehicle: target, side });
@@ -1718,15 +2098,53 @@ impl Heist {
             }
             for s in &self.spikes {
                 if ai::crossed(v.prev, (v.x, v.z), (s.a, s.b)) {
-                    v.damage.spike(true, v.s.abs() > 8.0);
-                    hits.push(v.id);
+                    let all = v.s.abs() > 8.0;
+                    v.damage.spike(true, all);
+                    hits.push((v.id, all));
                 }
             }
             v.prev = (v.x, v.z);
         }
-        for id in hits {
+        for (id, all) in hits {
             self.stats.spikes_hit += 1;
             self.say(Audience::All, What::Spiked { vehicle: id });
+            self.notice(
+                Audience::Thieves,
+                if all {
+                    format!(
+                        "Spikes. Every tyre is flat. The fronts last about {} seconds of driving and the car about {}",
+                        tuning::FRONT_RIM_AFTER as u32,
+                        tuning::REAR_RIM_AFTER as u32
+                    )
+                } else {
+                    "Spikes. The front tyres are flat. It will limp, but slower".to_string()
+                },
+            );
+            self.notice(Audience::Cops, "A car ran over the spikes");
+        }
+    }
+
+    /// Tells both sides once when a crew or stolen car can no longer drive.
+    fn breakdowns(&mut self) {
+        let finished: Vec<Kind> = self
+            .vehicles
+            .iter_mut()
+            .filter(|v| matches!(v.kind, Kind::Crew | Kind::Stolen) && v.damage.disabled() && !v.told_finished)
+            .map(|v| {
+                v.told_finished = true;
+                v.kind
+            })
+            .collect();
+        for kind in finished {
+            if kind == Kind::Stolen {
+                self.notice(
+                    Audience::Thieves,
+                    "This car is finished. Get out before they reach it and take another",
+                );
+                self.notice(Audience::Cops, "The stolen car is disabled. Move in before they run");
+            } else {
+                self.notice(Audience::Thieves, "The crew car is finished. Go on foot");
+            }
         }
     }
 
@@ -1790,17 +2208,18 @@ impl Heist {
             let close: Vec<f64> = police.iter().map(|c| dist(c.0, (v.x, v.z))).collect();
             let wanted = self.pursuit.active() || (self.reported && v.kind == Kind::Stolen);
             let boxed = wanted && v.driver.is_some() && arrest::boxed(v.s.abs(), &close);
-            let disabled = arrest::disabled_with_cop(v.damage.disabled(), &close);
-            if self.box_hold.step(boxed, dt, arrest::BOXED_FOR)
-                || self.disabled_hold.step(disabled, dt, arrest::DISABLED_FOR)
-            {
+            let occupied = v.driver.is_some() || !v.riders.is_empty();
+            let disabled = occupied && arrest::disabled_with_cop(v.damage.disabled(), &close);
+            let boxed_in = self.box_hold.step(boxed, dt, arrest::BOXED_FOR);
+            if boxed_in || self.disabled_hold.step(disabled, dt, arrest::DISABLED_FOR) {
                 let inside: Vec<String> = v.driver.iter().cloned().chain(v.riders.iter().cloned()).collect();
                 for id in inside {
                     if let Some(p) = self.players.get_mut(&id) {
                         p.arrested = true;
                     }
                 }
-                self.end(Outcome2::Arrested, now, started);
+                let ending = if boxed_in { Ending::BoxedIn } else { Ending::Disabled };
+                self.end(Outcome2::Arrested, ending, now, started);
                 return;
             }
         }
@@ -1831,7 +2250,7 @@ impl Heist {
             .filter(|p| p.role == Some(Role::Thief) && !p.arrested)
             .count();
         if free == 0 && self.count(Role::Thief) > 0 {
-            self.end(Outcome2::Arrested, now, started);
+            self.end(Outcome2::Arrested, Ending::CaughtOnFoot, now, started);
         }
     }
 
@@ -1845,10 +2264,11 @@ impl Heist {
                     && dist((v.x, v.z), GATE) <= GATE_RADIUS
                     && (v.driver.is_some() || !v.riders.is_empty())
             })
-            .map(|v| (v.class, v.colour));
-        if let (Some((class, colour)), Some(c)) = (at_gate, contract) {
+            .map(|v| (v.id, v.class, v.colour));
+        if let (Some((id, class, colour)), Some(c)) = (at_gate, contract) {
             if c.matches(class, colour) {
-                self.end(Outcome2::Delivered, now, started);
+                self.delivered = Some(id);
+                self.end(Outcome2::Delivered, Ending::Delivered, now, started);
             } else if !self
                 .events
                 .iter()
@@ -1859,10 +2279,10 @@ impl Heist {
         }
     }
 
-    fn end(&mut self, outcome: Outcome2, now: f64, started: f64) {
-        let car = self.vehicles.iter().find(|v| v.kind == Kind::Stolen);
+    fn end(&mut self, outcome: Outcome2, ending: Ending, now: f64, started: f64) {
+        let car = self.delivered.or_else(|| self.stolen()).map(|id| &self.vehicles[id]);
         let condition = car.map(|v| v.damage.condition()).unwrap_or(0.0);
-        let total = self.settings.minutes as f64 * 60.0;
+        let total = self.contract.as_ref().map_or(self.settings.minutes, Contract::minutes) as f64 * 60.0;
         let seconds = now - started;
         let payout = match (outcome, car) {
             (Outcome2::Delivered, Some(v)) => damage::payout(
@@ -1875,13 +2295,14 @@ impl Heist {
         };
         let results = Results {
             outcome,
+            ending,
             payout,
             condition,
             seconds,
             stats: self.stats.clone(),
             thieves: self.thieves(),
             cops: self.cop_players(),
-            car: self.description(),
+            car: car.map(|v| self.describe(v)),
         };
         self.phase = Phase::Ended { results };
         self.take = None;
@@ -1893,6 +2314,26 @@ impl Heist {
         self.target().map(|t| self.vehicles[t].heat.value).unwrap_or(0.0)
     }
 
+    /// The speed limit where that car is, and what is building its heat right now.
+    pub fn crew_driving(&self, now: f64) -> (f64, Option<&'static str>) {
+        match self.target().map(|t| &self.vehicles[t]) {
+            Some(v) => (
+                v.limit,
+                v.heat_why.filter(|(_, until)| now < *until).map(|(why, _)| why),
+            ),
+            None => (RoadClass::Minor.limit(), None),
+        }
+    }
+
+    /// The towns police were told to expect a crew in, once dispatch has said so.
+    pub fn tip(&self) -> Option<&[usize]> {
+        self.tip_told.then_some(&self.tip[..])
+    }
+
+    pub fn spikes_left(&self, user: &str) -> u8 {
+        self.players.get(user).map_or(0, |p| p.spikes_left)
+    }
+
     pub fn handling(&self, vehicle: usize) -> Option<Handling> {
         self.vehicles.get(vehicle).map(|v| v.damage.handling())
     }
@@ -1902,6 +2343,23 @@ impl Heist {
             Phase::Running { ends, .. } => (ends - now).max(0.0),
             _ => 0.0,
         }
+    }
+
+    /// The suggested way between two points, when the host left routes on,
+    /// and whether it reaches by road. A way that does not yet loads the
+    /// tiles between, so asking again later finds it.
+    pub fn route(&self, from: P, to: P) -> Option<(Vec<P>, bool)> {
+        let finite = |p: P| p.0.is_finite() && p.1.is_finite();
+        if !self.settings.route || !self.running() || !finite(from) || !finite(to) {
+            return None;
+        }
+        let found = self.map()?.route(from, to);
+        if found.as_ref().is_none_or(|(_, complete)| !complete)
+            && let Some(l) = &self.loader
+        {
+            l.want_line(from, to);
+        }
+        found
     }
 
     pub fn loader_frame(&self) -> Frame {
@@ -2058,11 +2516,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h.players["ben"].foot.x, start.0 + 1.0);
+        let named = h.events.iter().rev().find_map(|e| match &e.what {
+            What::Correction {
+                vehicle: None, user, ..
+            } => Some(user.clone()),
+            _ => None,
+        });
+        assert_eq!(named, Some(Some("ben".to_string())), "only ben snaps back");
     }
 
     fn outcome(h: &Heist) -> Option<Outcome2> {
         match &h.phase {
             Phase::Ended { results } => Some(results.outcome),
+            _ => None,
+        }
+    }
+
+    fn ending(h: &Heist) -> Option<Ending> {
+        match &h.phase {
+            Phase::Ended { results } => Some(results.ending),
             _ => None,
         }
     }
@@ -2076,6 +2548,24 @@ mod tests {
         let cruiser = h.vehicles.iter().find(|v| v.kind == Kind::Cruiser).unwrap();
         assert_eq!(cruiser.owner.as_deref(), Some("cop"));
         assert!(h.running());
+    }
+
+    #[test]
+    fn a_player_cruiser_starts_clear_of_the_ai_cruiser_at_its_precinct() {
+        let mut h = Heist::new(true, 7);
+        let base = heist();
+        h.loader = base.loader.clone();
+        h.contract = base.contract.clone();
+        h.join("cop", "cop");
+        h.join("ana", "ana");
+        h.players.get_mut("cop").unwrap().role = Some(Role::Cop);
+        h.players.get_mut("ana").unwrap().role = Some(Role::Thief);
+        h.spawn(0.0);
+        let cruiser = h.vehicles.iter().find(|v| v.kind == Kind::Cruiser).unwrap();
+        for c in &h.cops {
+            let gap = dist((c.x, c.z), (cruiser.x, cruiser.z));
+            assert!(gap > 8.0, "{gap} m");
+        }
     }
 
     #[test]
@@ -2206,6 +2696,7 @@ mod tests {
         assert_eq!(outcome(&h), None, "not yet");
         step(&mut h, t, 2.5);
         assert_eq!(outcome(&h), Some(Outcome2::Arrested));
+        assert_eq!(ending(&h), Some(Ending::BoxedIn));
         assert!(h.players["ana"].arrested);
     }
 
@@ -2226,6 +2717,7 @@ mod tests {
         walk(&mut h, "cop", (899.0, 900.0), now + 40.0);
         step(&mut h, now + 40.0, 3.2);
         assert_eq!(outcome(&h), Some(Outcome2::Arrested));
+        assert_eq!(ending(&h), Some(Ending::CaughtOnFoot));
     }
 
     #[test]
@@ -2237,6 +2729,294 @@ mod tests {
         };
         step(&mut h, ends - 0.5, 1.0);
         assert_eq!(outcome(&h), Some(Outcome2::Timeout));
+        assert_eq!(ending(&h), Some(Ending::Timeout));
+    }
+
+    #[test]
+    fn a_strip_crossed_between_two_poses_in_one_tick_still_bites() {
+        let mut h = heist();
+        let van = h.vehicles.iter().position(|v| v.kind == Kind::Crew).unwrap();
+        let (x, z) = (h.vehicles[van].x, h.vehicles[van].z);
+        h.spikes.push(Spike {
+            id: 99,
+            a: (x + 2.0, z - 5.0),
+            b: (x + 2.0, z + 5.0),
+            until: 100.0,
+        });
+        for (dx, at) in [(4.0, 1.0), (8.0, 1.05)] {
+            let pose = VehiclePose {
+                x: x + dx,
+                z,
+                s: 20.0,
+                ..VehiclePose::default()
+            };
+            h.handle("ana", false, Msg::Vehicle { id: van, pose }, at).unwrap();
+        }
+        h.tick(1.1, 0.1);
+        assert_eq!(h.vehicles[van].damage.tyres, [damage::Tyre::Flat; 4]);
+        assert_eq!(h.stats.spikes_hit, 1);
+    }
+
+    fn noticed(h: &Heist, to: Audience, start: &str) -> bool {
+        h.events
+            .iter()
+            .any(|e| e.to == to && matches!(&e.what, What::Notice { text } if text.starts_with(start)))
+    }
+
+    #[test]
+    fn a_car_on_four_rims_is_finished_and_only_an_arrest_while_someone_is_in_it() {
+        let mut h = heist();
+        let car = parked(&mut h, (300.0, 300.0), Class::Suv, Colour::Black);
+        h.vehicles[car].kind = Kind::Stolen;
+        h.vehicles[car].damage.tyres = [damage::Tyre::Rim; 4];
+        let cruiser = h.vehicles.iter().position(|v| v.kind == Kind::Cruiser).unwrap();
+        h.vehicles[cruiser].x = 310.0;
+        h.vehicles[cruiser].z = 300.0;
+        let t = step(&mut h, 1.0, 5.0);
+        assert!(noticed(&h, Audience::Thieves, "This car is finished"));
+        assert_eq!(outcome(&h), None, "an empty wreck arrests nobody");
+        h.vehicles[car].driver = Some("ben".into());
+        step(&mut h, t, 3.5);
+        assert_eq!(outcome(&h), Some(Outcome2::Arrested));
+        assert_eq!(ending(&h), Some(Ending::Disabled));
+    }
+
+    #[test]
+    fn a_second_car_replaces_a_finished_one_for_the_police_and_the_buyer() {
+        let mut h = heist();
+        let first = parked(&mut h, (300.0, 300.0), Class::Suv, Colour::Black);
+        h.vehicles[first].kind = Kind::Stolen;
+        h.vehicles[first].taken_at = 1.0;
+        h.vehicles[first].damage.tyres = [damage::Tyre::Rim; 4];
+        h.vehicles[first].damage.break_window();
+        h.reported = true;
+        let second = parked(&mut h, GATE, Class::Suv, Colour::Navy);
+        let take = Take::new(second, "ben", Tier(1));
+        h.players.get_mut("ben").unwrap().place = Place::Foot;
+        h.car_taken(&take, 50.0);
+        assert_eq!(h.target(), Some(second));
+        assert!(!h.reported, "nobody has called the second car in yet");
+        assert_eq!(h.description().as_deref(), Some("dark SUV"));
+        step(&mut h, 50.0, 0.5);
+        assert_eq!(outcome(&h), Some(Outcome2::Delivered));
+        let Phase::Ended { results } = &h.phase else { panic!() };
+        assert_eq!(results.car.as_deref(), Some("dark SUV"));
+        assert!(results.condition > 0.9, "paid for the car that arrived");
+    }
+
+    fn drive(h: &mut Heist, who: &str, id: usize, dx: f64, s: f64, now: f64) {
+        let pose = VehiclePose {
+            x: h.vehicles[id].x + dx,
+            z: h.vehicles[id].z,
+            s,
+            lights: true,
+            ..VehiclePose::default()
+        };
+        h.handle(who, false, Msg::Vehicle { id, pose }, now).unwrap();
+    }
+
+    #[test]
+    fn dispatch_tips_police_off_to_the_contract_towns_and_a_decoy_early_on() {
+        let mut h = heist();
+        assert_eq!(h.tip(), None);
+        step(&mut h, 0.0, tuning::TIP_AFTER + 0.5);
+        let tip = h.tip().unwrap();
+        assert_eq!(tip.len(), 2 + tuning::TIP_DECOYS);
+        assert!(h.contract.as_ref().unwrap().towns.iter().all(|t| tip.contains(t)));
+        assert!(noticed(&h, Audience::Cops, "Dispatch: word is a crew"));
+        assert!(!noticed(&h, Audience::Thieves, "Dispatch"));
+    }
+
+    #[test]
+    fn a_crew_car_driven_hot_is_called_in_once_and_not_again_for_a_while() {
+        let mut h = heist();
+        let van = h.vehicles.iter().position(|v| v.kind == Kind::Crew).unwrap();
+        let mut now = 1.0;
+        let calls = |h: &Heist| h.pings.iter().filter(|p| p.text.starts_with("Reckless driver")).count();
+        for _ in 0..((tuning::RECKLESS_HOLD + 12.0) * 10.0) as usize {
+            now += 0.1;
+            drive(&mut h, "ana", van, 2.5, 25.0, now);
+            h.tick(now, 0.1);
+        }
+        assert_eq!(calls(&h), 1, "heat {}", h.crew_heat());
+        assert!(noticed(&h, Audience::Thieves, "Someone called in your driving"));
+        let first = h.pings[0].x;
+        for _ in 0..((tuning::RECKLESS_UPDATE + 5.0) * 10.0) as usize {
+            now += 0.1;
+            drive(&mut h, "ana", van, 2.5, 25.0, now);
+            h.tick(now, 0.1);
+        }
+        assert_eq!(calls(&h), 1, "the one call on the map");
+        assert!(h.pings[0].x > first + 200.0, "it follows the car while the driving stays hot");
+        let told = |h: &Heist| {
+            let reckless = |e: &&Event| matches!(&e.what, What::Notice { text } if text.starts_with("Reckless"));
+            h.events.iter().filter(reckless).count()
+        };
+        assert_eq!(told(&h), 1, "police are told once");
+        // Driving at the limit lets the heat fade, and the calls stop.
+        for _ in 0..300 {
+            now += 0.1;
+            drive(&mut h, "ana", van, 1.1, 11.0, now);
+            h.tick(now, 0.1);
+        }
+        let last = h.pings.first().map(|p| p.at);
+        for _ in 0..200 {
+            now += 0.1;
+            drive(&mut h, "ana", van, 1.1, 11.0, now);
+            h.tick(now, 0.1);
+        }
+        assert_eq!(h.pings.first().map(|p| p.at), last, "no fresh sightings of a calm car");
+    }
+
+    #[test]
+    fn a_crew_driving_at_the_limit_is_never_called_in() {
+        let mut h = heist();
+        let van = h.vehicles.iter().position(|v| v.kind == Kind::Crew).unwrap();
+        let mut now = 1.0;
+        for _ in 0..600 {
+            now += 0.1;
+            drive(&mut h, "ana", van, 1.1, 11.0, now);
+            h.tick(now, 0.1);
+        }
+        assert!(h.pings.is_empty() && h.crew_heat() < 1.0);
+    }
+
+    #[test]
+    fn a_report_sends_ai_units_to_watch_the_road_back_to_the_port() {
+        let mut h = heist();
+        let map = h.loader.as_ref().unwrap().map.clone();
+        for i in 0..4 {
+            let cop = Cop::new(
+                format!("ai-{i}"),
+                &map.lock().unwrap(),
+                (900.0 + i as f64 * 60.0, 900.0),
+            );
+            h.cops.push(cop);
+        }
+        h.stolen_from = Some((2000.0, 2000.0));
+        h.report(10.0);
+        let watching: Vec<P> = h
+            .cops
+            .iter()
+            .filter_map(|c| match c.mode {
+                Mode::Watch { x, z, .. } => Some((x, z)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(watching.len(), 2, "half of four units watch");
+        for (spot, back) in watching.iter().zip(tuning::APPROACH_AT) {
+            let d = dist(*spot, GATE);
+            assert!(d > back * 0.5 && d < back * 1.1, "{d} for {back}");
+        }
+        assert_eq!(
+            h.cops.iter().filter(|c| matches!(c.mode, Mode::Respond { .. })).count(),
+            2
+        );
+        assert!(noticed(&h, Audience::Cops, "Dispatch: units are moving to watch"));
+    }
+
+    #[test]
+    fn a_stuck_crew_car_goes_back_on_the_road_for_clock_and_heat_but_not_near_police() {
+        let mut h = heist();
+        let van = h.vehicles.iter().position(|v| v.kind == Kind::Crew).unwrap();
+        let ends = |h: &Heist| match h.phase {
+            Phase::Running { ends, .. } => ends,
+            _ => panic!(),
+        };
+        let before = ends(&h);
+        h.vehicles[van].x = 300.0;
+        h.vehicles[van].z = 190.0;
+        h.vehicles[van].s = 9.0;
+        assert_eq!(h.handle("ana", false, Msg::Respawn, 5.0), Err("Stop the car first"));
+        assert_eq!(
+            h.handle("ben", false, Msg::Respawn, 5.0),
+            Err("Only the driver can put the car back on the road")
+        );
+        h.vehicles[van].s = 0.0;
+        let cruiser = h.vehicles.iter().position(|v| v.kind == Kind::Cruiser).unwrap();
+        (h.vehicles[cruiser].x, h.vehicles[cruiser].z) = (300.0 + tuning::RESPAWN_CLEAR - 10.0, 190.0);
+        assert_eq!(h.handle("ana", false, Msg::Respawn, 5.0), Err("Police are too close"));
+        h.vehicles[cruiser].x += 500.0;
+        h.handle("ana", false, Msg::Respawn, 5.0).unwrap();
+        let v = &h.vehicles[van];
+        let on_road = h
+            .map()
+            .unwrap()
+            .nearest_road((v.x, v.z), 50.0)
+            .map(|(_, _, d)| d)
+            .unwrap();
+        assert!(on_road < 4.0, "{on_road} m from a road");
+        assert!(
+            dist((v.x, v.z), (300.0, 190.0)) < 80.0,
+            "the nearest road, not somewhere better"
+        );
+        assert_eq!(ends(&h), before - tuning::RESPAWN_CLOCK);
+        assert_eq!(h.crew_heat(), tuning::RESPAWN_HEAT);
+        assert_eq!(
+            h.handle("ana", false, Msg::Respawn, 6.0),
+            Err("The car was just put back. Give it a moment")
+        );
+        h.pursuit.update(40.0, Some((0.0, 0.0)), true);
+        assert_eq!(
+            h.handle("ana", false, Msg::Respawn, 40.0),
+            Err("Not while police are after you")
+        );
+        // A cop gets back on the road freely: there is nobody for them to escape.
+        h.handle("cop", false, Msg::Respawn, 41.0).unwrap();
+        assert_eq!(ends(&h), before - tuning::RESPAWN_CLOCK);
+    }
+
+    #[test]
+    fn plate_readers_stand_on_the_numbered_routes_as_the_tiles_name_them() {
+        let mut h = heist();
+        let road = |z: f64, network: &str, refs: &str| super::super::map::Named {
+            a: (0.0, z),
+            b: (400.0, z),
+            name: String::new(),
+            refs: refs.into(),
+            network: network.into(),
+        };
+        h.map().unwrap().named.extend([
+            road(5000.0, "us-highway", "1;9"),
+            road(9000.0, "us-state", "440"),
+            road(13000.0, "road", "CR 508"),
+        ]);
+        h.find_readers();
+        assert_eq!(h.readers, vec![(200.0, 5000.0)]);
+    }
+
+    #[test]
+    fn two_units_beside_a_chased_car_spin_it_once_and_then_have_to_wait() {
+        let mut h = heist();
+        let car = parked(&mut h, (600.0, 600.0), Class::Suv, Colour::Black);
+        h.vehicles[car].kind = Kind::Stolen;
+        h.vehicles[car].driver = Some("ana".into());
+        h.vehicles[car].s = 20.0;
+        h.reported = true;
+        let map = h.loader.as_ref().unwrap().map.clone();
+        for side in [-2.2, 2.2] {
+            let mut cop = Cop::new("ai".into(), &map.lock().unwrap(), (600.0 + side, 602.5));
+            (cop.x, cop.z, cop.h, cop.speed) = (600.0 + side, 602.5, 0.0, 20.0);
+            h.cops.push(cop);
+        }
+        let mut now = 1.0;
+        for _ in 0..3 {
+            now += 0.1;
+            for (c, side) in h.cops.iter_mut().zip([-2.2, 2.2]) {
+                (c.x, c.z, c.h, c.speed) = (600.0 + side, 602.5, 0.0, 20.0);
+            }
+            h.vehicles[car].pose_at = now;
+            h.police_tick(now, 0.1);
+        }
+        assert_eq!(h.stats.spin_outs, 1, "one spin, not one from each side");
+        for _ in 0..((tuning::SPIN_EVERY + 0.5) * 10.0) as usize {
+            now += 0.1;
+            for (c, side) in h.cops.iter_mut().zip([-2.2, 2.2]) {
+                (c.x, c.z, c.h, c.speed) = (600.0 + side, 602.5, 0.0, 20.0);
+            }
+            h.police_tick(now, 0.1);
+        }
+        assert_eq!(h.stats.spin_outs, 2, "the other unit takes its turn once the car has had time to recover");
     }
 
     #[test]

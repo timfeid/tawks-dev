@@ -1,0 +1,1015 @@
+// BotTicker.forma — Production-parity 32px top ticker bar backed by live `rspc/ticker_list`
+// Shows team logos, clean upcoming game start times (NO fake `0 - 0` scores), pulsing LIVE dot, and click-to-navigate.
+
+use crate::lobby_rtc::LobbyStateSnapshot;
+use crate::shell_data::TickerEntry;
+
+props {
+    bind active: bool,
+    bind active_hub: String,
+    bind active_channel: String,
+    bind session_rev: u64,
+    bind settings_open: bool,
+    bind settings_tab: String,
+}
+
+state {
+    items: Vec<TickerEntry> = if cfg!(test) {
+        crate::shell_data::load_bot_ticker_items()
+    } else {
+        Vec::new()
+    },
+    rtc: LobbyStateSnapshot = crate::lobby_rtc::snapshot(),
+    hist: Vec<(String, String)> = Vec::new(),
+    hist_idx: usize = 0,
+    navigating_hist: bool = false,
+}
+
+effect {
+    let gen = crate::lobby_rtc::start_ui_poll(move |snap| {
+        rtc = snap;
+    });
+    forma_core::on_cleanup(move || {
+        crate::lobby_rtc::stop_ui_poll(gen);
+    });
+}
+
+effect {
+    let h = active_hub;
+    let c = active_channel;
+    if navigating_hist.get_untracked() {
+        return;
+    }
+    let cur = (h, c);
+    // Defer via post_ui_task so simultaneous (active_hub, active_channel) updates settle into ONE history entry
+    forma_core::post_ui_task(move || {
+        if navigating_hist.get_untracked() {
+            return;
+        }
+        let settled = (active_hub.get_untracked(), active_channel.get_untracked());
+        if settled != cur {
+            return;
+        }
+        let mut cur_list = hist.get_untracked();
+        let cur_idx = hist_idx.get_untracked();
+        if cur_list.get(cur_idx) != Some(&settled) {
+            if cur_idx + 1 < cur_list.len() {
+                cur_list.truncate(cur_idx + 1);
+            }
+            cur_list.push(settled);
+            if cur_list.len() > 32 {
+                cur_list.remove(0);
+            }
+            let next_idx = cur_list.len().saturating_sub(1);
+            hist = cur_list;
+            hist_idx = next_idx;
+        }
+    });
+}
+
+effect {
+    let rev = session_rev;
+    let h = active_hub;
+    let nid = crate::niche_uuid_for_hub(&h).or_else(|| {
+        if !h.is_empty() && h != "voice" && h != "dm" {
+            Some(h.clone())
+        } else {
+            None
+        }
+    });
+    if !cfg!(test) && (rev > 0 || !h.is_empty()) {
+        let nid_bg = nid.clone();
+        forma_core::spawn_bg(move || {
+            let fresh = crate::shell_data::load_bot_ticker_items_for_niche(nid_bg.as_deref());
+            forma_core::post_ui_task(move || {
+                items = fresh;
+            });
+        });
+    }
+}
+
+effect {
+    if !cfg!(test) && std::env::var_os("FORMA_SCREENSHOT").is_none() {
+        let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let alive_bg = alive.clone();
+        let hub_shared = std::sync::Arc::new(std::sync::Mutex::new(active_hub.get_untracked()));
+        let hub_sync = hub_shared.clone();
+        forma_core::create_effect(move || {
+            let h = active_hub.get();
+            if let Ok(mut g) = hub_sync.lock() {
+                *g = h;
+            }
+        });
+        forma_core::on_cleanup(move || {
+            alive.store(false, std::sync::atomic::Ordering::Relaxed);
+        });
+        forma_core::spawn_bg(move || {
+            let mut last_gen = crate::settings::ticker_refresh_gen();
+            let mut last_poll = std::time::Instant::now();
+            while alive_bg.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if !alive_bg.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let cur_gen = crate::settings::ticker_refresh_gen();
+                let due = cur_gen != last_gen
+                    || last_poll.elapsed() >= std::time::Duration::from_secs(30);
+                if !due {
+                    continue;
+                }
+                last_gen = cur_gen;
+                last_poll = std::time::Instant::now();
+                let hub_now = hub_shared.lock().map(|g| g.clone()).unwrap_or_default();
+                let nid = crate::niche_uuid_for_hub(&hub_now).or_else(|| {
+                    if !hub_now.is_empty() && hub_now != "voice" && hub_now != "dm" {
+                        Some(hub_now)
+                    } else {
+                        None
+                    }
+                });
+                let fresh = crate::shell_data::load_bot_ticker_items_for_niche(nid.as_deref());
+                forma_core::post_ui_task(move || {
+                    items = fresh;
+                });
+            }
+        });
+    }
+}
+
+effect {
+    if !cfg!(test)
+        && std::env::var_os("FORMA_SCREENSHOT").is_none()
+        && std::env::var_os("FORMA_PARITY_PORT").is_none()
+    {
+        let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let alive_bg = alive.clone();
+        let in_flight = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sleep_ms = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(250));
+        let sleep_ms_bg = sleep_ms.clone();
+        forma_core::on_cleanup(move || {
+            alive.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+        let anim = std::sync::Arc::new(std::sync::Mutex::new((
+            0.0f32,
+            0usize,
+            1.0f32,
+            0.0f32,
+            0.0f32,
+            String::new(),
+            Vec::<(forma_core::NodeId, String, bool, usize)>::new(),
+            Vec::<String>::new(),
+        )));
+        let cached_ids: std::sync::Arc<
+            std::sync::Mutex<(Option<forma_core::NodeId>, Option<forma_core::NodeId>)>,
+        > = std::sync::Arc::new(std::sync::Mutex::new((None, None)));
+        let start = std::time::Instant::now();
+        forma_core::spawn_bg(move || {
+            while alive_bg.load(std::sync::atomic::Ordering::Relaxed) {
+                let focused = forma_core::is_window_focused();
+                let wait_ms = if focused {
+                    sleep_ms_bg.load(std::sync::atomic::Ordering::Relaxed).clamp(16, 2000)
+                } else {
+                    1500
+                };
+                std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+                if !alive_bg.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                if !forma_core::is_window_focused() {
+                    continue;
+                }
+                if in_flight.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    continue;
+                }
+                let now_s = start.elapsed().as_secs_f32();
+                let alive_ui = alive_bg.clone();
+                let flag_ui = in_flight.clone();
+                let sleep_ui = sleep_ms_bg.clone();
+                let anim_ui = anim.clone();
+                let ids_ui = cached_ids.clone();
+                forma_core::post_ui_task(move || {
+                    if alive_ui.load(std::sync::atomic::Ordering::Relaxed) {
+                        let prefs = crate::settings::live_ticker_prefs();
+                        forma_core::with_ui(|ui| {
+                            let (mut main_id, mut strip_id) =
+                                ids_ui.lock().map(|g| *g).unwrap_or((None, None));
+                            if !main_id.is_some_and(|id| {
+                                ui.nodes.get(id).is_some_and(|n| {
+                                    n.classes.iter().any(|c| *c == "BotTicker::ticker_main")
+                                })
+                            }) {
+                                main_id = ui
+                                    .nodes
+                                    .iter()
+                                    .find(|(_, n)| {
+                                        n.classes.iter().any(|c| *c == "BotTicker::ticker_main")
+                                    })
+                                    .map(|(id, _)| id);
+                            }
+                            if !strip_id.is_some_and(|id| {
+                                ui.nodes.get(id).is_some_and(|n| {
+                                    n.classes.iter().any(|c| *c == "BotTicker::strip")
+                                })
+                            }) {
+                                strip_id = ui
+                                    .nodes
+                                    .iter()
+                                    .find(|(_, n)| {
+                                        n.classes.iter().any(|c| *c == "BotTicker::strip")
+                                    })
+                                    .map(|(id, _)| id);
+                            }
+                            if let Ok(mut g) = ids_ui.lock() {
+                                *g = (main_id, strip_id);
+                            }
+                            let (Some(mid), Some(sid)) = (main_id, strip_id) else {
+                                sleep_ui.store(500, std::sync::atomic::Ordering::Relaxed);
+                                return;
+                            };
+                            let hovered = ui.nodes[mid].hovered || ui.nodes[sid].hovered;
+                            let paused = prefs.pause_on_hover && hovered;
+                            let view_w = ui.nodes[mid].rect.w.max(120.0);
+                            // `for game in items` mounts a `NodeKind::Slot` inside `BotTicker::strip`;
+                            // flatten slots so we measure the real `.item` nodes instead of the 0px slot.
+                            fn collect_strip_items(
+                                ui: &forma_core::UiTree,
+                                parent: forma_core::NodeId,
+                                out: &mut Vec<forma_core::NodeId>,
+                            ) {
+                                let Some(node) = ui.nodes.get(parent) else { return };
+                                for &cid in &node.children {
+                                    if let Some(child) = ui.nodes.get(cid) {
+                                        if matches!(child.kind, forma_core::NodeKind::Slot) {
+                                            collect_strip_items(ui, cid, out);
+                                        } else {
+                                            out.push(cid);
+                                        }
+                                    }
+                                }
+                            }
+                            let mut strip_items = Vec::new();
+                            collect_strip_items(ui, sid, &mut strip_items);
+                            let summed_w: f32 = strip_items
+                                .iter()
+                                .map(|&cid| ui.nodes[cid].rect.w.max(ui.nodes[cid].intrinsic_w))
+                                .sum::<f32>()
+                                + 14.0 * strip_items.len().saturating_sub(1) as f32;
+                            let content_w = summed_w.max(ui.nodes[sid].rect.w);
+
+                            let Ok(mut st) = anim_ui.lock() else { return };
+                            // Helper to cleanly restore any in-place split-flap nodes to exact original text/logo
+                            let restore_flaps = |ui: &mut forma_core::UiTree,
+                                                 snap: &mut Vec<(forma_core::NodeId, String, bool, usize)>| {
+                                for (nid, orig, _, _) in snap.drain(..) {
+                                    if ui.nodes.contains_key(nid) {
+                                        ui.set_text(nid, orig);
+                                        ui.set_translate_y(nid, 0.0);
+                                        ui.set_scale_y(nid, 1.0);
+                                        ui.set_flap_hinge(nid, false);
+                                    }
+                                }
+                            };
+
+                            let allow_single_rotate = prefs.mode == "single" && strip_items.len() > 1;
+                            if strip_items.is_empty()
+                                || (!allow_single_rotate && content_w <= view_w + 12.0)
+                            {
+                                restore_flaps(ui, &mut st.6);
+                                st.1 = 0;
+                                st.3 = 0.0;
+                                st.4 = 0.0;
+                                ui.set_translate_x(sid, 0.0);
+                                ui.set_opacity(sid, None);
+                                sleep_ui.store(1500, std::sync::atomic::Ordering::Relaxed);
+                                return;
+                            }
+
+                            // st = (prev_wall_s, page_idx, trans_elapsed, crawl_px, page_acc_s, last_trans, flap_snap, logo_wheel)
+                            let raw_dt = if st.0 <= 0.0 {
+                                0.016
+                            } else {
+                                (now_s - st.0).clamp(0.0, 2.0)
+                            };
+                            let dt = raw_dt.min(0.1);
+                            st.0 = now_s;
+                            let max_shift = (content_w - view_w + 24.0).max(1.0);
+                            if prefs.mode == "scroll" {
+                                restore_flaps(ui, &mut st.6);
+                                st.5 = prefs.transition.clone();
+                                for &cid in &strip_items {
+                                    ui.set_variant(cid, "flap", false);
+                                    ui.set_translate_y(cid, 0.0);
+                                    ui.set_opacity(cid, None);
+                                }
+                                let speed = (52.0 * (8.0 / prefs.secs.max(3.0)).clamp(0.55, 2.0)).clamp(30.0, 115.0);
+                                let lap = content_w + view_w;
+                                if !paused {
+                                    st.3 = (st.3 + dt * speed) % lap;
+                                    sleep_ui.store(33, std::sync::atomic::Ordering::Relaxed);
+                                } else {
+                                    sleep_ui.store(250, std::sync::atomic::Ordering::Relaxed);
+                                }
+                                let dx = if st.3 <= content_w {
+                                    -st.3
+                                } else {
+                                    // Smoothly re-enter from right edge once the last item clears the left edge
+                                    view_w - (st.3 - content_w)
+                                };
+                                ui.set_translate_x(sid, dx);
+                                ui.set_opacity(sid, None);
+                            } else {
+                                if !paused {
+                                    st.4 += raw_dt;
+                                    st.2 = (st.2 + raw_dt).min(2.0);
+                                }
+                                let step_w = if prefs.mode == "single" {
+                                    (view_w * 0.45).max(180.0)
+                                } else {
+                                    (view_w * 0.85).max(240.0)
+                                };
+                                let num_pages = ((max_shift / step_w).ceil() as usize + 1).max(2);
+                                let next_page = ((st.4 / prefs.secs.max(3.0)).floor() as usize) % num_pages;
+                                let trans_switched_to_flap =
+                                    prefs.transition == "Split-flap" && st.5 != "Split-flap";
+                                st.5 = prefs.transition.clone();
+                                let page_changed = next_page != st.1;
+                                if page_changed || trans_switched_to_flap {
+                                    st.1 = next_page;
+                                    st.2 = 0.0;
+                                    restore_flaps(ui, &mut st.6);
+                                    if prefs.transition == "Split-flap" {
+                                        let strip_x0 = ui.nodes[sid].rect.x;
+                                        let target_x_snap = -(next_page as f32 * step_w).min(max_shift);
+                                        let vis_lo = -target_x_snap - 32.0;
+                                        let vis_hi = -target_x_snap + view_w + 32.0;
+                                        let mut wheel: Vec<String> = Vec::new();
+                                        let mut snap: Vec<(forma_core::NodeId, String, bool, usize)> = Vec::new();
+                                        let mut slot = 0usize;
+                                        for &item_id in &strip_items {
+                                            let rel_x = ui.nodes[item_id].rect.x - strip_x0;
+                                            let item_w = ui.nodes[item_id].rect.w.max(ui.nodes[item_id].intrinsic_w);
+                                            let visible = rel_x + item_w >= vis_lo && rel_x <= vis_hi;
+                                            let mut stack = vec![item_id];
+                                            while let Some(nid) = stack.pop() {
+                                                let Some(node) = ui.nodes.get(nid) else { continue };
+                                                let is_logo = node.classes.iter().any(|c| *c == "BotTicker::logo");
+                                                let is_txt = node.classes.iter().any(|c| {
+                                                    *c == "BotTicker::score"
+                                                        || *c == "BotTicker::team"
+                                                        || *c == "BotTicker::status"
+                                                });
+                                                if is_logo {
+                                                    if let forma_core::NodeKind::Image(ref u) = node.kind {
+                                                        if !u.is_empty() && !wheel.iter().any(|x| x == u) {
+                                                            wheel.push(u.clone());
+                                                        }
+                                                        if visible && !u.is_empty() {
+                                                            snap.push((nid, u.clone(), true, slot));
+                                                            slot += 1;
+                                                        }
+                                                    }
+                                                } else if visible && is_txt {
+                                                    if let forma_core::NodeKind::Text(ref t) = node.kind {
+                                                        if !t.is_empty() {
+                                                            let len = t.chars().count().min(12);
+                                                            snap.push((nid, t.clone(), false, slot));
+                                                            slot += len;
+                                                        }
+                                                    }
+                                                }
+                                                // Push children in reverse so DFS visits left-to-right!
+                                                for &ch in node.children.iter().rev() {
+                                                    stack.push(ch);
+                                                }
+                                            }
+                                        }
+                                        st.6 = snap;
+                                        st.7 = wheel;
+                                    }
+                                }
+                                let target_x = -(next_page as f32 * step_w).min(max_shift);
+                                let mut dx = target_x;
+                                let mut op = None;
+                                if prefs.transition != "Split-flap" && !st.6.is_empty() {
+                                    restore_flaps(ui, &mut st.6);
+                                }
+                                if prefs.transition == "Slide" && st.2 < 0.32 {
+                                    let p = (st.2 / 0.32).clamp(0.0, 1.0);
+                                    let ease = 1.0 - (1.0 - p).powi(3);
+                                    dx = target_x + (1.0 - ease) * 36.0;
+                                    op = Some(ease);
+                                } else if prefs.transition == "Fade" && st.2 < 0.35 {
+                                    let p = (st.2 / 0.35).clamp(0.0, 1.0);
+                                    op = Some(1.0 - (1.0 - p).powi(2));
+                                } else if prefs.transition == "Split-flap" {
+                                    const UPPER_W: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+                                    const DIGIT_W: &[u8] = b"0123456789";
+                                    let step_ch = |ch: char, remain: usize| -> char {
+                                        let up = ch.to_ascii_uppercase();
+                                        if up.is_ascii_digit() {
+                                            DIGIT_W[((up as u8 - b'0') as usize + 10 - (remain % 10)) % 10] as char
+                                        } else if up.is_ascii_uppercase() {
+                                            UPPER_W[((up as u8 - b'A') as usize + 26 - (remain % 26)) % 26] as char
+                                        } else {
+                                            up
+                                        }
+                                    };
+                                    if st.2 < 1.00 && !st.6.is_empty() {
+                                        let wheel_len = st.7.len();
+                                        let flap_t = st.2;
+                                        for (nid, orig, is_logo, slot_base) in st.6.iter() {
+                                            if !ui.nodes.contains_key(*nid) {
+                                                continue;
+                                            }
+                                            if *is_logo {
+                                                let local = flap_t - (*slot_base as f32 * 0.009).min(0.55);
+                                                if local >= 0.0 && local < 0.28 {
+                                                    let step = (local / 0.055).floor() as usize;
+                                                    let phase = (local / 0.055).fract();
+                                                    let remain = 5usize.saturating_sub(step);
+                                                    let next_u = if wheel_len > 1 {
+                                                        let base = st.7.iter().position(|u| u == orig).unwrap_or(0);
+                                                        st.7[(base + wheel_len - (remain % wheel_len)) % wheel_len].clone()
+                                                    } else {
+                                                        orig.clone()
+                                                    };
+                                                    let fold_sy = (phase * std::f32::consts::PI).cos().abs().max(0.08);
+                                                    ui.set_text(*nid, next_u);
+                                                    ui.set_translate_y(*nid, 0.0);
+                                                    ui.set_scale_y(*nid, fold_sy);
+                                                    ui.set_flap_hinge(*nid, true);
+                                                } else if local < 0.0 && wheel_len > 1 {
+                                                    let base = st.7.iter().position(|u| u == orig).unwrap_or(0);
+                                                    let pre = st.7[(base + wheel_len - (5 % wheel_len)) % wheel_len].clone();
+                                                    ui.set_text(*nid, pre);
+                                                    ui.set_translate_y(*nid, 0.0);
+                                                    ui.set_scale_y(*nid, 1.0);
+                                                    ui.set_flap_hinge(*nid, true);
+                                                } else {
+                                                    ui.set_text(*nid, orig.clone());
+                                                    ui.set_translate_y(*nid, 0.0);
+                                                    ui.set_scale_y(*nid, 1.0);
+                                                    ui.set_flap_hinge(*nid, false);
+                                                }
+                                            } else {
+                                                let mut out = String::with_capacity(orig.len());
+                                                let mut any_flip = false;
+                                                let mut fold_sy = 1.0f32;
+                                                for (ci, ch) in orig.chars().enumerate() {
+                                                    let local = flap_t - ((*slot_base + ci) as f32 * 0.009).min(0.58);
+                                                    if local >= 0.0 && local < 0.24 {
+                                                        let step = (local / 0.048).floor() as usize;
+                                                        let phase = (local / 0.048).fract();
+                                                        let remain = 5usize.saturating_sub(step);
+                                                        let shown = if phase < 0.5 {
+                                                            step_ch(ch, remain.saturating_add(1))
+                                                        } else {
+                                                            step_ch(ch, remain)
+                                                        };
+                                                        out.push(shown);
+                                                        any_flip = true;
+                                                        fold_sy = fold_sy.min((phase * std::f32::consts::PI).cos().abs().max(0.08));
+                                                    } else if local < 0.0 {
+                                                        out.push(step_ch(ch, 5));
+                                                    } else {
+                                                        out.push(ch.to_ascii_uppercase());
+                                                    }
+                                                }
+                                                ui.set_text(*nid, out);
+                                                ui.set_translate_y(*nid, 0.0);
+                                                ui.set_scale_y(*nid, if any_flip { fold_sy } else { 1.0 });
+                                                ui.set_flap_hinge(*nid, any_flip);
+                                            }
+                                        }
+                                    } else if !st.6.is_empty() {
+                                        restore_flaps(ui, &mut st.6);
+                                    }
+                                }
+                                let is_flap_animating = prefs.transition == "Split-flap" && st.2 < 0.90;
+                                let is_any_animating = !paused
+                                    && ((prefs.transition == "Slide" && st.2 < 0.35)
+                                        || (prefs.transition == "Fade" && st.2 < 0.38)
+                                        || (prefs.transition == "Split-flap" && st.2 < 1.05));
+                                let next_sleep = if is_any_animating {
+                                    16
+                                } else if paused {
+                                    500
+                                } else {
+                                    let period = prefs.secs.max(3.0);
+                                    let rem_s = period - (st.4 % period);
+                                    ((rem_s * 1000.0) as u64).clamp(250, 1000)
+                                };
+                                sleep_ui.store(next_sleep, std::sync::atomic::Ordering::Relaxed);
+                                for &cid in &strip_items {
+                                    ui.set_variant(cid, "flap", is_flap_animating);
+                                }
+                                ui.set_translate_x(sid, dx);
+                                ui.set_opacity(sid, op);
+                            }
+                        });
+                    }
+                    flag_ui.store(false, std::sync::atomic::Ordering::Release);
+                });
+            }
+        });
+    }
+}
+
+derived {
+    can_back: bool = hist_idx > 0,
+    can_fwd: bool = hist_idx + 1 < hist.len(),
+}
+
+view {
+    Row .bar {
+        // On macOS, reserve 76px (`left-19`) on the left for native traffic lights just like Tauri `(app)/+layout.svelte`
+        if cfg!(target_os = "macos") && !cfg!(test) {
+            Col .mac_traffic_spacer
+        }
+        // Exact `history-buttons.svelte`: desktop Back / Forward (`w-9 h-8`)
+        Row .hist_controls {
+            Row(on_press: || {
+                let idx = hist_idx;
+                if idx > 0 {
+                    let next = idx - 1;
+                    let list = hist;
+                    if let Some((h, c)) = list.get(next).cloned() {
+                        navigating_hist = true;
+                        hist_idx = next;
+                        active_hub = h;
+                        active_channel = c;
+                        navigating_hist = false;
+                    }
+                }
+            }) .hist_btn [disabled: !can_back] {
+                Icon("arrow-left") .win_ico
+            }
+            Row(on_press: || {
+                let idx = hist_idx;
+                let list = hist;
+                if idx + 1 < list.len() {
+                    let next = idx + 1;
+                    if let Some((h, c)) = list.get(next).cloned() {
+                        navigating_hist = true;
+                        hist_idx = next;
+                        active_hub = h;
+                        active_channel = c;
+                        navigating_hist = false;
+                    }
+                }
+            }) .hist_btn [disabled: !can_fwd] {
+                Icon("arrow-right") .win_ico
+            }
+        }
+
+        // Exact `lobbies.svelte.ts` + `bot-ticker.svelte`: pinned joined-lobby tab & sharp 16px VIEW / MIC / LEAVE face blocks
+        if !rtc.joined_lobby_id.is_empty() && std::env::var_os("FORMA_PARITY_PORT").is_none() {
+            Row .lobby_strip {
+                Row(on_press: || {
+                    let cur = crate::lobby_rtc::snapshot();
+                    crate::lobby_rtc::set_viewing_lobby(&cur.joined_lobby_id, &cur.joined_lobby_name);
+                    settings_open = false;
+                    active_hub = "voice".into();
+                    active_channel = "Voice".into();
+                }) .lobby_info_btn {
+                    Col .lobby_ping_dot [fair: rtc.latency_ms >= 50 && rtc.latency_ms < 150] [bad: rtc.latency_ms >= 150]
+                    Text({
+                        let playing = !rtc.active_game_label.is_empty();
+                        let raw_name = if playing {
+                            rtc.active_game_label.clone()
+                        } else if !rtc.card_title.is_empty()
+                            && rtc.card_lobby_id == rtc.joined_lobby_id
+                            && crate::lobby_rtc::is_generic_lobby_name(&rtc.joined_lobby_name)
+                        {
+                            rtc.card_title.clone()
+                        } else if rtc.joined_lobby_name.is_empty() {
+                            "Lobby".to_string()
+                        } else {
+                            rtc.joined_lobby_name.clone()
+                        };
+                        let clipped = if raw_name.chars().count() > 24 {
+                            format!("{}...", raw_name.chars().take(24).collect::<String>().trim_end())
+                        } else {
+                            raw_name
+                        };
+                        let verb = if playing { "PLAYING" } else { "IN VOICE" };
+                        format!("{} - {} {}", clipped.to_uppercase(), rtc.participants.len().max(1), verb)
+                    }) .lobby_name_txt
+                }
+                Row(on_press: || {
+                    let cur = crate::lobby_rtc::snapshot();
+                    crate::lobby_rtc::set_viewing_lobby(&cur.joined_lobby_id, &cur.joined_lobby_name);
+                    settings_open = false;
+                    active_hub = "voice".into();
+                    active_channel = "Voice".into();
+                }) .lobby_act_btn {
+                    Row .lobby_face_view {
+                        Text("VIEW") .lobby_act_txt
+                    }
+                }
+                Row(on_press: || {
+                    crate::lobby_rtc::toggle_mute();
+                    rtc = crate::lobby_rtc::snapshot();
+                }) .lobby_act_btn {
+                    if rtc.muted {
+                        Row .lobby_face_off {
+                            Text("MIC") .lobby_act_txt [off: true]
+                        }
+                    } else {
+                        Row .lobby_face_on {
+                            Text("MIC") .lobby_act_txt [on: true]
+                        }
+                    }
+                }
+                Row(on_press: || {
+                    crate::lobby_rtc::leave_lobby();
+                    rtc = crate::lobby_rtc::snapshot();
+                }) .lobby_act_btn_last {
+                    Row .lobby_face_danger {
+                        Text("LEAVE") .lobby_act_txt [danger: true]
+                    }
+                }
+            }
+        }
+
+        Row(on_context_menu: || {
+            settings_tab = "ticker".into();
+            settings_open = true;
+        }) .ticker_main {
+            if active && std::env::var_os("FORMA_PARITY_PORT").is_none() {
+                Row .strip {
+                    // Lobby media lane (TV / Music playing in active lobby — isolated from Watch Party!)
+                    if !rtc.joined_lobby_id.is_empty() && (rtc.lobby_tv_on || rtc.music_on) {
+                        Row(on_press: || {
+                            let cur = crate::lobby_rtc::snapshot();
+                            crate::lobby_rtc::set_viewing_lobby(&cur.joined_lobby_id, &cur.joined_lobby_name);
+                            settings_open = false;
+                            active_hub = "voice".into();
+                            active_channel = "Voice".into();
+                        }) .item {
+                            Row .status_box {
+                                Col .live_dot
+                                Text(if rtc.lobby_tv_on {
+                                    if rtc.lobby_tv_label.is_empty() { "LIVE TV".to_string() } else { format!("TV · {}", rtc.lobby_tv_label.to_uppercase()) }
+                                } else if let Some(ref np) = rtc.music_now {
+                                    if np.artist.is_empty() { format!("♫ {}", np.title.to_uppercase()) } else { format!("♫ {} · {}", np.title.to_uppercase(), np.artist.to_uppercase()) }
+                                } else {
+                                    "♫ LOBBY MUSIC".to_string()
+                                }) .status
+                            }
+                        }
+                    }
+                    // Other live joinable lobbies lane (matching web `lobbiesLane`)
+                    for other_lby in rtc.active_lobbies.iter().filter(|l| l.member_count > 0 && l.id != rtc.joined_lobby_id).take(3).cloned() {
+                        Row(on_press: || {
+                            crate::lobby_rtc::set_viewing_lobby(&other_lby.id, &other_lby.name);
+                            settings_open = false;
+                            active_hub = "voice".into();
+                            active_channel = "Voice".into();
+                        }) .item {
+                            Row .status_box {
+                                Col .live_dot
+                                Text(format!("{} - {} IN VOICE", other_lby.name.to_uppercase(), other_lby.member_count)) .status
+                            }
+                        }
+                    }
+                    for game in items {
+                        Row(on_press: || {
+                            if let Some((hub, ch)) = crate::resolve_href_to_channel(&game.href) {
+                                active_hub = hub;
+                                active_channel = ch;
+                            } else {
+                                active_hub = "hockey".into();
+                                active_channel = "Scoreboard".into();
+                            }
+                        }) .item {
+                            Row .side {
+                                if !game.away_logo.is_empty() {
+                                    Image(game.away_logo.clone()) .logo
+                                }
+                                if game.has_scores {
+                                    Text(game.away_score.to_uppercase()) .score
+                                }
+                                Text(game.away.to_uppercase()) .team
+                                if !game.away_color.is_empty() {
+                                    Image(game.away_color.clone()) .team_bar
+                                }
+                            }
+                            if !game.status.is_empty() || game.is_live {
+                                Row .status_box {
+                                    if game.is_live {
+                                        Col .live_dot
+                                    }
+                                    Text(game.status.to_uppercase()) .status
+                                }
+                            }
+                            if !game.home.is_empty() {
+                                Row .side {
+                                    if !game.home_color.is_empty() {
+                                        Image(game.home_color.clone()) .team_bar
+                                    }
+                                    if !game.home_logo.is_empty() {
+                                        Image(game.home_logo.clone()) .logo
+                                    }
+                                    Text(game.home.to_uppercase()) .team
+                                    if game.has_scores {
+                                        Text(game.home_score.to_uppercase()) .score
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Exact `bot-ticker.svelte` Ticker Settings (`sliders-horizontal`) + `window-controls.svelte` (Windows/Linux only)
+        Row .win_controls {
+            if (active && std::env::var_os("FORMA_PARITY_PORT").is_none()) || cfg!(test) {
+                Row(on_press: || {
+                    settings_tab = "ticker".into();
+                    settings_open = true;
+                }) .ticker_set_btn {
+                    Icon("sliders-horizontal") .win_ico
+                }
+            }
+            if !cfg!(target_os = "macos") || cfg!(test) {
+                Row(on_press: || forma_core::request_window_command(forma_core::WindowCommand::Minimize)) .win_btn {
+                    Icon("minus") .win_ico
+                }
+                Row(on_press: || forma_core::request_window_command(forma_core::WindowCommand::ToggleMaximize)) .win_btn {
+                    Icon("square") .win_ico_sm
+                }
+                Row(on_press: || forma_core::request_window_command(forma_core::WindowCommand::Close)) .win_close_btn {
+                    Icon("x") .win_ico
+                }
+            }
+        }
+    }
+}
+
+style {
+    .bar {
+        w: fill
+        h: 32
+        pad: (0, 0, 0, 0)
+        gap: 6
+        bg: @tawks.black
+        align: center
+        justify: between
+        overflow: clip
+    }
+
+    .mac_traffic_spacer {
+        w: 76
+        h: 32
+    }
+
+    .hist_controls {
+        h: 32
+        align: center
+    }
+    .hist_btn {
+        w: 36
+        h: 32
+        align: center
+        justify: center
+        bg: transparent
+        color: #a3a3a3
+        animate: 100ms
+
+        :hover { bg: #ffffff1a; color: #ffffff }
+        [disabled] { opacity: 0.30 }
+    }
+
+    .ticker_main {
+        w: fill
+        h: 32
+        pad: (0, 4)
+        gap: 14
+        align: center
+        overflow: clip
+    }
+
+    .lobby_strip {
+        h: 32
+        gap: 0
+        align: center
+        bg: #000000
+        animate: 100ms
+        :hover { bg: #18181b }
+    }
+    .lobby_info_btn {
+        h: 32
+        pad: (0, 10)
+        gap: 8
+        align: center
+        bg: transparent
+    }
+    .lobby_ping_dot {
+        w: 8
+        h: 8
+        radius: 4
+        bg: #22c55e
+        [fair] { bg: #eab308 }
+        [bad] { bg: #ef4444 }
+    }
+    .lobby_name_txt {
+        size: 13
+        weight: 400
+        font: mono
+        color: #d4d4d8
+    }
+    .lobby_act_btn {
+        h: 32
+        pad: (0, 2)
+        align: center
+        justify: center
+        bg: transparent
+    }
+    .lobby_act_btn_last {
+        h: 32
+        pad: (0, 10, 0, 2)
+        align: center
+        justify: center
+        bg: transparent
+    }
+    .lobby_face_view {
+        h: 16
+        pad: (0, 6)
+        radius: 0
+        bg: #ffffff
+        align: center
+        justify: center
+        :hover { bg: #e4e4e7 }
+    }
+    .lobby_face_on {
+        h: 16
+        pad: (0, 6)
+        radius: 0
+        bg: #4ade80
+        align: center
+        justify: center
+        :hover { bg: #22c55e }
+    }
+    .lobby_face_off {
+        h: 16
+        pad: (0, 6)
+        radius: 0
+        bg: #dc2626
+        align: center
+        justify: center
+        :hover { bg: #b91c1c }
+    }
+    .lobby_face_danger {
+        h: 16
+        pad: (0, 6)
+        radius: 0
+        bg: #dc2626
+        align: center
+        justify: center
+        :hover { bg: #b91c1c }
+    }
+    .lobby_act_txt {
+        size: 13
+        weight: 800
+        font: mono
+        color: #000000
+        [on] { color: #000000 }
+        [off] { color: #ffffff; strikethrough: true }
+        [danger] { color: #ffffff }
+    }
+
+    .win_controls {
+        h: 32
+        align: center
+    }
+    .ticker_set_btn {
+        w: 28
+        h: 24
+        radius: 5
+        align: center
+        justify: center
+        bg: transparent
+        color: #71717a
+        animate: 100ms
+
+        :hover { bg: #ffffff1a; color: #ffffff }
+    }
+    .win_btn {
+        w: 44
+        h: 32
+        align: center
+        justify: center
+        bg: transparent
+        color: #a3a3a3
+        animate: 100ms
+
+        :hover { bg: #ffffff1a; color: #ffffff }
+    }
+    .win_close_btn {
+        w: 44
+        h: 32
+        align: center
+        justify: center
+        bg: transparent
+        color: #a3a3a3
+        animate: 100ms
+
+        :hover { bg: #dc2626; color: #ffffff }
+    }
+    .win_ico { w: 14; h: 14 }
+    .win_ico_sm { w: 12; h: 12 }
+
+    .league_tag {
+        pad: (2, 6)
+        radius: 4
+        bg: #ffffff0a
+        align: center
+    }
+    .league_text {
+        size: 10
+        weight: 700
+        font: mono
+        tracking: 0.8
+        color: @tawks.primary
+    }
+
+    .strip {
+        h: 32
+        gap: 14
+        align: center
+    }
+
+    .item {
+        h: 32
+        gap: 6
+        pad: (0, 9)
+        bg: #000000
+        align: center
+        animate: 130ms
+
+        :hover { bg: #18181b }
+        [flap] {
+            h: 32
+            radius: 4
+            bg: #15171e
+            border: 1 #ffffff22
+            pad: (0, 9)
+        }
+    }
+
+    .side {
+        h: 32
+        gap: 5
+        pad: (0, 2)
+        align: center
+    }
+
+    .status_box {
+        h: 32
+        gap: 6
+        pad: (0, 5)
+        align: center
+    }
+
+    .team_bar {
+        w: 3
+        h: 9
+        radius: 0
+    }
+
+    .live_dot {
+        w: 6
+        h: 6
+        radius: 3
+        bg: #ef4444
+        loop: pulse
+    }
+
+    .logo {
+        w: 14
+        h: 14
+    }
+
+    .team {
+        size: 13
+        weight: 400
+        font: mono
+        color: #ffffff
+    }
+
+    .score {
+        size: 13
+        weight: 700
+        font: mono
+        color: #ffffff
+    }
+
+    .status {
+        size: 13
+        weight: 400
+        font: mono
+        color: #ffffff
+    }
+}

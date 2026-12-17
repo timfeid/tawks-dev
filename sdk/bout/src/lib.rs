@@ -59,6 +59,10 @@ pub struct Input {
     pub press: Option<Press>,
     #[serde(default)]
     pub arena_target: Option<ArenaTarget>,
+    /// How far away the aim point is, when the player aims at a spot; zero
+    /// when only the direction is known.
+    #[serde(default)]
+    pub reach: f32,
 }
 
 /// A stable target order for arena bouts; never trust a client-supplied position.
@@ -67,6 +71,108 @@ pub struct Input {
 pub enum ArenaTarget {
     Champion { seat: u8 },
     Minion { id: u32 },
+    Tower { index: u8 },
+    Crown,
+    Beacon { id: u32 },
+    /// An enemy deployable cannon/turret (e.g. Tinkertusk's Clockwork Turret).
+    Turret { id: u32 },
+    /// The sparring bot of a draft preview, on the asker's own side.
+    Spar,
+}
+
+/// A standing order for a champion in an arena bout. The bout paths, steers
+/// and decides when it is done.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArenaOrder {
+    Move { x: f32, z: f32 },
+    Attack { target: ArenaTarget },
+    AttackMove { x: f32, z: f32 },
+    Stop,
+    Hold,
+}
+
+/// One ability cast at a point. The bout takes aim and reach from where the
+/// champion stands when the cast happens. A `target` in sight is aimed at in
+/// place of the point. Slots 0 to 3 are the abilities; slot 4 is the trinket.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ArenaCast {
+    pub slot: u8,
+    pub x: f32,
+    pub z: f32,
+    #[serde(default)]
+    pub target: Option<ArenaTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_x: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_z: Option<f32>,
+}
+
+/// A one-shot command. Each message is carried out once.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArenaCommand {
+    RankUp { slot: u8 },
+    /// Items count from 1, as in the snapshot's `items`.
+    Buy { item: u8 },
+    /// Sells what is in an inventory slot, counted from 0.
+    Sell { slot: u8 },
+    /// Takes back the last purchase or sale.
+    Undo,
+    SwapSlots { from: u8, to: u8 },
+    UseItem,
+    UseFlask,
+    UseManaVial,
+    /// Uses whatever consumable or active item sits in inventory slot `slot` (0..INVENTORY_SLOTS).
+    UseSlot {
+        slot: u8,
+        #[serde(default)]
+        yaw: f32,
+        #[serde(default)]
+        reach: f32,
+    },
+    Recall,
+    Interact,
+    Concede,
+    DraftPreview { champion: u8 },
+    DraftConfirm { champion: u8 },
+    DraftUnconfirm,
+    /// Ranked Ban Phase: hover a champion to ban.
+    DraftBanPreview { champion: u8 },
+    /// Ranked Ban Phase: lock a champion ban on your team's alternating turn.
+    DraftBanConfirm { champion: u8 },
+    DraftSpells { spells: [u8; 2] },
+    DraftSkin { skin: u8 },
+    CastSpell { slot: u8, yaw: f32, reach: f32 },
+    /// Trade places with the bot at `seat` (team * 4 + slot). Naming your
+    /// own seat accepts the one the room suggested.
+    TradeSeat { seat: u8 },
+    /// Ask the person at `seat` (team * 4 + slot) to trade places; a bot's
+    /// seat is simply taken.
+    SwapAsk { seat: u8 },
+    /// Answer the swap request put to you.
+    SwapAnswer { yes: bool },
+    /// Take back the swap request you made.
+    SwapCancel,
+    /// A marker for the sender's team. `ping` is 0 look here, 1 on my way,
+    /// 2 help, 3 fall back, 4 enemy missing; `x` and `z` are tenths of a unit.
+    Ping { ping: u8, x: i16, z: i16 },
+    /// Pauses the match, or resumes a paused one.
+    Pause,
+    /// Resets ability/spell cooldowns and restores health/mana during draft practice.
+    PracticeReset,
+    /// Picks a Level 6 / 11 / 16 Kit Augment (`tier` 0..3, `choice` 0..2).
+    PickAugment { tier: u8, choice: u8 },
+    /// Activates the held Field Gadget from the Dedicated Field Slot at world `(x, z)`.
+    UseFieldGadget { x: f32, z: f32 },
+}
+
+/// What a seat can ask of an arena bout outside its per-tick [`Input`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ArenaAction {
+    Order { seq: u32, order: ArenaOrder },
+    Cast { seq: u32, cast: ArenaCast },
+    Command(ArenaCommand),
 }
 
 /// Which hand a tap came from. Both is a single button, such as the action key.
@@ -251,6 +357,11 @@ pub trait Bout: Send {
     }
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>);
     fn bot_input(&mut self, seat: u8, dt: f32) -> Input;
+    /// The input for a person's seat while their connection is down, for a
+    /// bout that plays on without them.
+    fn absent_input(&mut self, seat: u8, dt: f32) -> Input {
+        self.bot_input(seat, dt)
+    }
     /// An object with `game` (the bout's key), and `time` and `limit` in
     /// seconds for the clock, plus whatever the renderer draws.
     fn snapshot(&self) -> Value;
@@ -260,6 +371,16 @@ pub trait Bout: Send {
     fn snapshot_for(&self, _seat: Option<u8>) -> Option<Value> {
         None
     }
+    /// Same as [`Bout::snapshot_for`], reusing a pre-built base [`Bout::snapshot`]
+    /// for the current tick so multi-seat broadcasts avoid rebuilding shared state.
+    fn snapshot_for_with_base(&self, seat: Option<u8>, _base: &Value) -> Option<Value> {
+        self.snapshot_for(seat)
+    }
+    /// Events visible to one seat. Games with hidden information can remove
+    /// location-bearing events before they are sent over the network.
+    fn events_for(&self, _seat: Option<u8>, events: &[Value]) -> Vec<Value> {
+        events.to_vec()
+    }
     /// The seat playing the bout's lone role, one against everyone, so a
     /// party can pass the role around.
     fn lead(&self) -> Option<u8> {
@@ -268,6 +389,29 @@ pub trait Bout: Send {
     /// Seats that led this bout earlier in the party, oldest first, handed
     /// over right after it is made.
     fn rotate_lead(&mut self, _earlier: &[u8]) {}
+    /// A person arrived mid-bout. A bout that fills seats with bots may hand
+    /// one over: `free_seat` is a seat the room has spare, or `None` when the
+    /// person must replace a bot the room already seats. Returns their seat.
+    fn seat_person(&mut self, _free_seat: Option<u8>) -> Option<u8> {
+        None
+    }
+    /// A person gives their seat up for good. A bout that can carry on hands
+    /// it to a bot of its own, as it stands, under a seat number no room
+    /// member holds, and returns that number.
+    fn release_seat(&mut self, _seat: u8) -> Option<u8> {
+        None
+    }
+    /// The bout as its own type, for a room that runs one kind of bout in
+    /// more detail than this trait carries.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
+    /// Lobby switches for a bout that has any, handed over right after it
+    /// is made.
+    fn configure(&mut self, _options: &Value) {}
+    /// An order, cast or command from the person in `seat`, for bouts that
+    /// take them.
+    fn arena_action(&mut self, _seat: u8, _action: ArenaAction) {}
     fn placements(&self) -> Option<Vec<Vec<u8>>>;
 }
 

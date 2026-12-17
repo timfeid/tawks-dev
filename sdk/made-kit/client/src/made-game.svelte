@@ -4,7 +4,7 @@
   import type { EndReason, Hud, LogLine, Meta, Placements, Seat, Welcome } from './contract';
   import type { MadeSource, SourceStatus } from './connection';
   import { MadeRenderer } from './renderer';
-  import { MadeControls, sameInput, type FullInput } from './controls';
+  import { MadeControls, sameInput, type FullInput, type LookMode } from './controls';
   import { SceneBuffer } from './scene-buffer';
   import { SnapshotClock } from './party/snapshot-clock';
   import MadeHud from './made-hud.svelte';
@@ -41,11 +41,17 @@
   let muted = $state(false);
   let fullscreen = $state(false);
   let hasFrame = $state(false);
+  let eyes = $state(false);
+  let lookMode = $state<LookMode>('click');
+  let highlight = $state(0);
+  let myPick = $state<{ id: number; option: number } | null>(null);
+  let controlsRef: MadeControls | null = null;
 
   const BRIEF_SECONDS = 5;
   const ERROR_SECONDS = 5;
   const KEEPALIVE_MS = 250;
   const HUD_EVERY_MS = 100;
+  const LOOK_EVERY_MS = 30;
 
   onMount(() => {
     const mobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 760;
@@ -57,7 +63,10 @@
     const controls = new MadeControls(root, {
       ground: (x, y) => view.groundPoint(x, y),
       me: () => (mySeat === null ? null : view.seatPosition(mySeat)),
+      myYaw: () => view.myYaw(),
     });
+    controlsRef = controls;
+    view.lookSource = () => controls.look;
     let lastT = -1;
     let lastSent: FullInput | null = null;
     let lastSentAt = 0;
@@ -74,6 +83,7 @@
           view.mySeat = welcome.seat;
           view.setRoster(welcome.roster);
           controls.enabled = welcome.seat !== null;
+          controls.setMode(welcome.meta.controls);
           briefUntil = seconds + BRIEF_SECONDS;
           error = null;
           onwelcome?.(welcome);
@@ -116,6 +126,7 @@
       }
     });
     function startOver(seconds: number) {
+      controls.restart();
       clock.reset();
       buffer.reset();
       lastT = -1;
@@ -147,13 +158,21 @@
       const sample = renderTime === null ? null : buffer.sample(renderTime);
       if (renderTime !== null) view.play(buffer.takeEffects(renderTime));
       view.draw(sample, seconds, dt);
+      if (sample) controls.setChoices(sample.state.hud.choices ?? null);
       if (sample && time - lastHudAt > HUD_EVERY_MS) {
         hud = sample.state.hud;
         now = seconds;
         lastHudAt = time;
+        eyes = view.eyes;
+        lookMode = controls.lookMode;
       }
+      highlight = controls.highlight;
+      myPick = controls.myPick;
       const input = controls.read();
-      if (controls.enabled && !placements && (!sameInput(lastSent, input) || time - lastSentAt > KEEPALIVE_MS)) {
+      // A first person view turns all the time; every other frame is plenty to send.
+      const lookOnly = !!lastSent && sameInput(lastSent, { ...input, look: lastSent.look });
+      const due = !lookOnly || time - lastSentAt > LOOK_EVERY_MS;
+      if (controls.enabled && !placements && due && (!sameInput(lastSent, input) || time - lastSentAt > KEEPALIVE_MS)) {
         if (source.send({ type: 'input', input })) {
           controls.sent();
           lastSent = input;
@@ -218,6 +237,16 @@
     ended={!!placements}
     {muted}
     {fullscreen}
+    {eyes}
+    {lookMode}
+    {highlight}
+    {myPick}
+    choosing={meta?.controls === 'choose' && mySeat !== null}
+    onchoose={(option) => controlsRef?.choose(option)}
+    onfreelook={() => {
+      controlsRef?.freeLook();
+      lookMode = 'free';
+    }}
     ontogglemute={toggleMute}
     ontogglefullscreen={toggleFullscreen}
   />

@@ -44,8 +44,8 @@
     "kind": {
       "kind": "cash"
     },
-    "value": 1,
-    "title": "$1"
+    "value": 2,
+    "title": "$2"
   },
   {
     "id": 6,
@@ -92,8 +92,8 @@
     "kind": {
       "kind": "cash"
     },
-    "value": 3,
-    "title": "$3"
+    "value": 2,
+    "title": "$2"
   },
   {
     "id": 12,
@@ -116,24 +116,24 @@
     "kind": {
       "kind": "cash"
     },
-    "value": 4,
-    "title": "$4"
+    "value": 3,
+    "title": "$3"
   },
   {
     "id": 15,
     "kind": {
       "kind": "cash"
     },
-    "value": 4,
-    "title": "$4"
+    "value": 3,
+    "title": "$3"
   },
   {
     "id": 16,
     "kind": {
       "kind": "cash"
     },
-    "value": 4,
-    "title": "$4"
+    "value": 3,
+    "title": "$3"
   },
   {
     "id": 17,
@@ -156,17 +156,16 @@
     "kind": {
       "kind": "cash"
     },
-    "value": 10,
-    "title": "$10"
+    "value": 5,
+    "title": "$5"
   },
   {
     "id": 20,
     "kind": {
-      "kind": "property",
-      "group": "docks"
+      "kind": "cash"
     },
-    "value": 1,
-    "title": "Pier Nine"
+    "value": 5,
+    "title": "$5"
   },
   {
     "id": 21,
@@ -175,16 +174,16 @@
       "group": "docks"
     },
     "value": 1,
-    "title": "Salt Wharf"
+    "title": "Pier Nine"
   },
   {
     "id": 22,
     "kind": {
       "kind": "property",
-      "group": "cannery"
+      "group": "docks"
     },
     "value": 1,
-    "title": "Cannery Row"
+    "title": "Salt Wharf"
   },
   {
     "id": 23,
@@ -193,7 +192,7 @@
       "group": "cannery"
     },
     "value": 1,
-    "title": "Net Loft"
+    "title": "Cannery Row"
   },
   {
     "id": 24,
@@ -202,16 +201,16 @@
       "group": "cannery"
     },
     "value": 1,
-    "title": "Tide Street"
+    "title": "Net Loft"
   },
   {
     "id": 25,
     "kind": {
       "kind": "property",
-      "group": "old_town"
+      "group": "cannery"
     },
-    "value": 2,
-    "title": "Chapel Lane"
+    "value": 1,
+    "title": "Tide Street"
   },
   {
     "id": 26,
@@ -220,7 +219,7 @@
       "group": "old_town"
     },
     "value": 2,
-    "title": "Cobbler's Court"
+    "title": "Chapel Lane"
   },
   {
     "id": 27,
@@ -229,16 +228,16 @@
       "group": "old_town"
     },
     "value": 2,
-    "title": "Ferry Gate"
+    "title": "Cobbler's Court"
   },
   {
     "id": 28,
     "kind": {
       "kind": "property",
-      "group": "market"
+      "group": "old_town"
     },
     "value": 2,
-    "title": "Market Square"
+    "title": "Ferry Gate"
   },
   {
     "id": 29,
@@ -247,7 +246,7 @@
       "group": "market"
     },
     "value": 2,
-    "title": "Grain Exchange"
+    "title": "Market Square"
   },
   {
     "id": 30,
@@ -256,25 +255,25 @@
       "group": "market"
     },
     "value": 2,
-    "title": "Butcher's Row"
+    "title": "Grain Exchange"
   },
   {
     "id": 31,
     "kind": {
       "kind": "property",
-      "group": "foundry"
+      "group": "market"
     },
-    "value": 3,
-    "title": "Foundry Gate"
+    "value": 2,
+    "title": "Butcher's Row"
   },
   {
     "id": 32,
     "kind": {
       "kind": "property",
-      "group": "foundry"
+      "group": "market"
     },
-    "value": 3,
-    "title": "Ironworks Lane"
+    "value": 2,
+    "title": "Spice Arcade"
   },
   {
     "id": 33,
@@ -283,25 +282,25 @@
       "group": "foundry"
     },
     "value": 3,
-    "title": "Furnace Street"
+    "title": "Foundry Gate"
   },
   {
     "id": 34,
     "kind": {
       "kind": "property",
-      "group": "strip"
+      "group": "foundry"
     },
     "value": 3,
-    "title": "Sunset Strip"
+    "title": "Ironworks Lane"
   },
   {
     "id": 35,
     "kind": {
       "kind": "property",
-      "group": "strip"
+      "group": "foundry"
     },
     "value": 3,
-    "title": "Neon Alley"
+    "title": "Furnace Street"
   },
   {
     "id": 36,
@@ -310,25 +309,25 @@
       "group": "strip"
     },
     "value": 3,
-    "title": "Marquee Row"
+    "title": "Sunset Strip"
   },
   {
     "id": 37,
     "kind": {
       "kind": "property",
-      "group": "parkside"
+      "group": "strip"
     },
-    "value": 4,
-    "title": "Parkside Terrace"
+    "value": 3,
+    "title": "Neon Alley"
   },
   {
     "id": 38,
     "kind": {
       "kind": "property",
-      "group": "parkside"
+      "group": "strip"
     },
-    "value": 4,
-    "title": "Elm Avenue"
+    "value": 3,
+    "title": "Marquee Row"
   },
   {
     "id": 39,
@@ -337,10 +336,28 @@
       "group": "parkside"
     },
     "value": 4,
-    "title": "Orchard Walk"
+    "title": "Parkside Terrace"
   },
   {
     "id": 40,
+    "kind": {
+      "kind": "property",
+      "group": "parkside"
+    },
+    "value": 4,
+    "title": "Elm Avenue"
+  },
+  {
+    "id": 41,
+    "kind": {
+      "kind": "property",
+      "group": "parkside"
+    },
+    "value": 4,
+    "title": "Orchard Walk"
+  },
+  {
+    "id": 42,
     "kind": {
       "kind": "property",
       "group": "hilltop"
@@ -349,7 +366,7 @@
     "title": "Hilltop Manor"
   },
   {
-    "id": 41,
+    "id": 43,
     "kind": {
       "kind": "property",
       "group": "hilltop"
@@ -358,7 +375,7 @@
     "title": "Crown Heights"
   },
   {
-    "id": 42,
+    "id": 44,
     "kind": {
       "kind": "property",
       "group": "rails"
@@ -367,7 +384,7 @@
     "title": "North Line"
   },
   {
-    "id": 43,
+    "id": 45,
     "kind": {
       "kind": "property",
       "group": "rails"
@@ -376,7 +393,7 @@
     "title": "Harbor Line"
   },
   {
-    "id": 44,
+    "id": 46,
     "kind": {
       "kind": "property",
       "group": "rails"
@@ -385,7 +402,7 @@
     "title": "Valley Line"
   },
   {
-    "id": 45,
+    "id": 47,
     "kind": {
       "kind": "property",
       "group": "rails"
@@ -394,34 +411,16 @@
     "title": "Express Line"
   },
   {
-    "id": 46,
-    "kind": {
-      "kind": "property",
-      "group": "works"
-    },
-    "value": 2,
-    "title": "Water Works"
-  },
-  {
-    "id": 47,
-    "kind": {
-      "kind": "property",
-      "group": "works"
-    },
-    "value": 2,
-    "title": "Power Station"
-  },
-  {
     "id": 48,
     "kind": {
       "kind": "wild",
       "groups": [
         "docks",
-        "cannery"
+        "old_town"
       ]
     },
     "value": 1,
-    "title": "Deed: The Docks or Cannery Row"
+    "title": "Deed: The Docks or Old Town"
   },
   {
     "id": 49,
@@ -440,84 +439,72 @@
     "kind": {
       "kind": "wild",
       "groups": [
-        "old_town",
-        "market"
+        "foundry",
+        "rails"
       ]
     },
     "value": 2,
-    "title": "Deed: Old Town or Market Square"
+    "title": "Deed: Foundry District or Rail Lines"
   },
   {
     "id": 51,
     "kind": {
       "kind": "wild",
       "groups": [
-        "foundry",
-        "strip"
+        "strip",
+        "parkside"
       ]
     },
     "value": 3,
-    "title": "Deed: Foundry District or Sunset Strip"
+    "title": "Deed: Sunset Strip or Parkside"
   },
   {
     "id": 52,
     "kind": {
       "kind": "wild",
       "groups": [
-        "foundry",
-        "strip"
+        "strip",
+        "hilltop"
       ]
     },
-    "value": 3,
-    "title": "Deed: Foundry District or Sunset Strip"
+    "value": 4,
+    "title": "Deed: Sunset Strip or Hilltop"
   },
   {
     "id": 53,
     "kind": {
       "kind": "wild",
-      "groups": [
-        "parkside",
-        "hilltop"
-      ]
+      "groups": []
     },
-    "value": 4,
-    "title": "Deed: Parkside or Hilltop"
+    "value": 0,
+    "title": "Blank Deed"
   },
   {
     "id": 54,
     "kind": {
       "kind": "wild",
-      "groups": [
-        "rails",
-        "parkside"
-      ]
+      "groups": []
     },
-    "value": 4,
-    "title": "Deed: Rail Lines or Parkside"
+    "value": 0,
+    "title": "Blank Deed"
   },
   {
     "id": 55,
     "kind": {
       "kind": "wild",
-      "groups": [
-        "rails",
-        "cannery"
-      ]
+      "groups": []
     },
-    "value": 4,
-    "title": "Deed: Rail Lines or Cannery Row"
+    "value": 0,
+    "title": "Blank Deed"
   },
   {
     "id": 56,
     "kind": {
       "kind": "wild",
-      "groups": [
-        "rails",
-        "works"
-      ]
+      "groups": []
     },
-    "value": 2,
-    "title": "Deed: Rail Lines or The Works"
+    "value": 0,
+    "title": "Blank Deed"
   },
   {
     "id": 57,
@@ -531,235 +518,234 @@
   {
     "id": 58,
     "kind": {
-      "kind": "wild",
-      "groups": []
+      "kind": "rent_day"
     },
-    "value": 0,
-    "title": "Blank Deed"
+    "value": 1,
+    "title": "Rent Day"
   },
   {
     "id": 59,
     "kind": {
-      "kind": "takeover"
+      "kind": "rent_day"
     },
-    "value": 5,
-    "title": "Hostile Takeover"
+    "value": 1,
+    "title": "Rent Day"
   },
   {
     "id": 60,
     "kind": {
+      "kind": "rent_day"
+    },
+    "value": 1,
+    "title": "Rent Day"
+  },
+  {
+    "id": 61,
+    "kind": {
+      "kind": "rent_day"
+    },
+    "value": 1,
+    "title": "Rent Day"
+  },
+  {
+    "id": 62,
+    "kind": {
+      "kind": "rent_day"
+    },
+    "value": 1,
+    "title": "Rent Day"
+  },
+  {
+    "id": 63,
+    "kind": {
+      "kind": "rent_notice"
+    },
+    "value": 2,
+    "title": "Rent Notice"
+  },
+  {
+    "id": 64,
+    "kind": {
+      "kind": "rent_notice"
+    },
+    "value": 2,
+    "title": "Rent Notice"
+  },
+  {
+    "id": 65,
+    "kind": {
+      "kind": "rent_notice"
+    },
+    "value": 2,
+    "title": "Rent Notice"
+  },
+  {
+    "id": 66,
+    "kind": {
       "kind": "takeover"
     },
     "value": 5,
     "title": "Hostile Takeover"
   },
   {
-    "id": 61,
-    "kind": {
-      "kind": "lawyer_up"
-    },
-    "value": 4,
-    "title": "Lawyer Up"
-  },
-  {
-    "id": 62,
-    "kind": {
-      "kind": "lawyer_up"
-    },
-    "value": 4,
-    "title": "Lawyer Up"
-  },
-  {
-    "id": 63,
-    "kind": {
-      "kind": "lawyer_up"
-    },
-    "value": 4,
-    "title": "Lawyer Up"
-  },
-  {
-    "id": 64,
-    "kind": {
-      "kind": "backroom_deal"
-    },
-    "value": 3,
-    "title": "Backroom Deal"
-  },
-  {
-    "id": 65,
-    "kind": {
-      "kind": "backroom_deal"
-    },
-    "value": 3,
-    "title": "Backroom Deal"
-  },
-  {
-    "id": 66,
-    "kind": {
-      "kind": "backroom_deal"
-    },
-    "value": 3,
-    "title": "Backroom Deal"
-  },
-  {
     "id": 67,
     "kind": {
-      "kind": "trade_up"
+      "kind": "takeover"
     },
-    "value": 3,
-    "title": "Trade Up"
+    "value": 5,
+    "title": "Hostile Takeover"
   },
   {
     "id": 68,
     "kind": {
-      "kind": "trade_up"
+      "kind": "lawyer_up"
     },
     "value": 3,
-    "title": "Trade Up"
+    "title": "Lawyer Up"
   },
   {
     "id": 69,
     "kind": {
-      "kind": "trade_up"
+      "kind": "lawyer_up"
     },
     "value": 3,
-    "title": "Trade Up"
+    "title": "Lawyer Up"
   },
   {
     "id": 70,
     "kind": {
-      "kind": "repo_man"
+      "kind": "lawyer_up"
     },
     "value": 3,
-    "title": "Repo Man"
+    "title": "Lawyer Up"
   },
   {
     "id": 71,
     "kind": {
-      "kind": "repo_man"
+      "kind": "lawyer_up"
     },
     "value": 3,
-    "title": "Repo Man"
+    "title": "Lawyer Up"
   },
   {
     "id": 72,
     "kind": {
+      "kind": "backroom_deal"
+    },
+    "value": 3,
+    "title": "Backroom Deal"
+  },
+  {
+    "id": 73,
+    "kind": {
+      "kind": "backroom_deal"
+    },
+    "value": 3,
+    "title": "Backroom Deal"
+  },
+  {
+    "id": 74,
+    "kind": {
+      "kind": "backroom_deal"
+    },
+    "value": 3,
+    "title": "Backroom Deal"
+  },
+  {
+    "id": 75,
+    "kind": {
+      "kind": "trade_up"
+    },
+    "value": 2,
+    "title": "Trade Up"
+  },
+  {
+    "id": 76,
+    "kind": {
+      "kind": "trade_up"
+    },
+    "value": 2,
+    "title": "Trade Up"
+  },
+  {
+    "id": 77,
+    "kind": {
       "kind": "repo_man"
     },
     "value": 3,
     "title": "Repo Man"
   },
   {
-    "id": 73,
-    "kind": {
-      "kind": "fundraiser"
-    },
-    "value": 2,
-    "title": "Fundraiser"
-  },
-  {
-    "id": 74,
-    "kind": {
-      "kind": "fundraiser"
-    },
-    "value": 2,
-    "title": "Fundraiser"
-  },
-  {
-    "id": 75,
-    "kind": {
-      "kind": "fundraiser"
-    },
-    "value": 2,
-    "title": "Fundraiser"
-  },
-  {
-    "id": 76,
-    "kind": {
-      "kind": "rent_hike"
-    },
-    "value": 1,
-    "title": "Rent Hike"
-  },
-  {
-    "id": 77,
-    "kind": {
-      "kind": "rent_hike"
-    },
-    "value": 1,
-    "title": "Rent Hike"
-  },
-  {
     "id": 78,
     "kind": {
-      "kind": "renovation"
+      "kind": "repo_man"
     },
     "value": 3,
-    "title": "Renovation"
+    "title": "Repo Man"
   },
   {
     "id": 79,
     "kind": {
-      "kind": "renovation"
+      "kind": "repo_man"
     },
     "value": 3,
-    "title": "Renovation"
+    "title": "Repo Man"
   },
   {
     "id": 80,
     "kind": {
-      "kind": "renovation"
+      "kind": "fundraiser"
     },
-    "value": 3,
-    "title": "Renovation"
+    "value": 2,
+    "title": "Fundraiser"
   },
   {
     "id": 81,
     "kind": {
-      "kind": "tower"
+      "kind": "fundraiser"
     },
-    "value": 4,
-    "title": "Tower"
+    "value": 2,
+    "title": "Fundraiser"
   },
   {
     "id": 82,
     "kind": {
-      "kind": "tower"
+      "kind": "fundraiser"
     },
-    "value": 4,
-    "title": "Tower"
+    "value": 2,
+    "title": "Fundraiser"
   },
   {
     "id": 83,
     "kind": {
-      "kind": "payday"
+      "kind": "renovation"
     },
-    "value": 1,
-    "title": "Payday"
+    "value": 2,
+    "title": "Renovation"
   },
   {
     "id": 84,
     "kind": {
-      "kind": "payday"
+      "kind": "renovation"
     },
-    "value": 1,
-    "title": "Payday"
+    "value": 2,
+    "title": "Renovation"
   },
   {
     "id": 85,
     "kind": {
-      "kind": "payday"
+      "kind": "renovation"
     },
-    "value": 1,
-    "title": "Payday"
+    "value": 2,
+    "title": "Renovation"
   },
   {
     "id": 86,
     "kind": {
-      "kind": "payday"
+      "kind": "renovation"
     },
-    "value": 1,
-    "title": "Payday"
+    "value": 2,
+    "title": "Renovation"
   },
   {
     "id": 87,
@@ -812,148 +798,9 @@
   {
     "id": 93,
     "kind": {
-      "kind": "rent",
-      "groups": [
-        "docks",
-        "cannery"
-      ]
+      "kind": "payday"
     },
     "value": 1,
-    "title": "Rent: The Docks & Cannery Row"
-  },
-  {
-    "id": 94,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "docks",
-        "cannery"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: The Docks & Cannery Row"
-  },
-  {
-    "id": 95,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "old_town",
-        "market"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Old Town & Market Square"
-  },
-  {
-    "id": 96,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "old_town",
-        "market"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Old Town & Market Square"
-  },
-  {
-    "id": 97,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "foundry",
-        "strip"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Foundry District & Sunset Strip"
-  },
-  {
-    "id": 98,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "foundry",
-        "strip"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Foundry District & Sunset Strip"
-  },
-  {
-    "id": 99,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "parkside",
-        "hilltop"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Parkside & Hilltop"
-  },
-  {
-    "id": 100,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "parkside",
-        "hilltop"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Parkside & Hilltop"
-  },
-  {
-    "id": 101,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "rails",
-        "works"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Rail Lines & The Works"
-  },
-  {
-    "id": 102,
-    "kind": {
-      "kind": "rent",
-      "groups": [
-        "rails",
-        "works"
-      ]
-    },
-    "value": 1,
-    "title": "Rent: Rail Lines & The Works"
-  },
-  {
-    "id": 103,
-    "kind": {
-      "kind": "rent",
-      "groups": []
-    },
-    "value": 3,
-    "title": "Rent Notice"
-  },
-  {
-    "id": 104,
-    "kind": {
-      "kind": "rent",
-      "groups": []
-    },
-    "value": 3,
-    "title": "Rent Notice"
-  },
-  {
-    "id": 105,
-    "kind": {
-      "kind": "rent",
-      "groups": []
-    },
-    "value": 3,
-    "title": "Rent Notice"
+    "title": "Payday"
   }
 ]

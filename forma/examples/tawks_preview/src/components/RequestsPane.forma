@@ -1,0 +1,417 @@
+// RequestsPane.forma — 1:1 Web `/requests` view backed by `rspc/requests_list`
+
+use crate::shell_data::RequestItem;
+
+props {
+    bind show_userlist: bool,
+}
+
+state {
+    items: Vec<RequestItem> = crate::shell_data::load_request_items(),
+    draft: String = String::new(),
+    kind: String = "feature".to_string(),
+    show_finished: bool = false,
+    thread_id: String = String::new(),
+    thread_replies: Vec<String> = Vec::new(),
+    reply_draft: String = String::new(),
+    submitting: bool = false,
+    is_guest: bool = crate::stack::is_guest_session(),
+}
+
+derived {
+    open_items: Vec<RequestItem> = items
+        .iter()
+        .filter(|r| {
+            let st = r.status.to_ascii_uppercase();
+            st != "LIVE" && st != "CLOSED" && st != "SHIPPED" && st != "DONE" && st != "NOT DOING"
+        })
+        .cloned()
+        .collect(),
+    finished_items: Vec<RequestItem> = items
+        .iter()
+        .filter(|r| {
+            let st = r.status.to_ascii_uppercase();
+            st == "LIVE" || st == "CLOSED" || st == "SHIPPED" || st == "DONE" || st == "NOT DOING"
+        })
+        .cloned()
+        .collect(),
+    shown_items: Vec<RequestItem> = if show_finished { finished_items.clone() } else { open_items.clone() },
+}
+
+fn submit_request() {
+    let text = draft.trim().to_string();
+    if text.is_empty() || submitting.get_untracked() {
+        return;
+    }
+    let chosen_kind = kind.get_untracked();
+    let effective_kind = match chosen_kind.as_str() {
+        "bug" => "bug".to_string(),
+        "improvement" => "improvement".to_string(),
+        _ => "feature".to_string(),
+    };
+    submitting = true;
+    draft = String::new();
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::submit_feedback_request(&effective_kind, &text);
+        let fresh = crate::shell_data::load_request_items();
+        forma_core::post_ui_task(move || {
+            submitting = false;
+            match res {
+                Ok(_) => {
+                    items = fresh;
+                    crate::tawks_runtime::toast_success("Request submitted");
+                }
+                Err(e) => {
+                    crate::tawks_runtime::toast_error(&e);
+                }
+            }
+        });
+    });
+}
+
+fn send_thread_reply() {
+    let tid = thread_id.get_untracked();
+    let txt = reply_draft.trim().to_string();
+    if tid.is_empty() || txt.is_empty() {
+        return;
+    }
+    reply_draft = String::new();
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::reply_request_thread(&tid, &txt);
+        let thr = crate::stack::fetch_request_thread(&tid);
+        let raw_arr: Vec<serde_json::Value> = match thr {
+            Some(v) => v
+                .get("messages")
+                .or_else(|| v.get("replies"))
+                .and_then(|a| a.as_array())
+                .or_else(|| v.as_array())
+                .cloned()
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let lines: Vec<String> = raw_arr
+            .into_iter()
+            .filter_map(|m| {
+                let who = m
+                    .pointer("/author/display_name")
+                    .or_else(|| m.pointer("/author/username"))
+                    .or_else(|| m.get("sender"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("member");
+                let body = m
+                    .get("text")
+                    .or_else(|| m.get("body"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if body.is_empty() { None } else { Some(format!("{who}: {body}")) }
+            })
+            .collect();
+        forma_core::post_ui_task(move || match res {
+            Ok(_) => {
+                thread_replies = lines;
+                crate::tawks_runtime::toast_success("Reply sent");
+            }
+            Err(e) => crate::tawks_runtime::toast_error(&e),
+        });
+    });
+}
+
+view {
+    Col .pane {
+        // Exact web `/requests` header: green bug icon + "Requests"
+        Row .header {
+            Row .header_left {
+                Icon("bug") .header_icon
+                Text("Requests") .title
+            }
+            Row .header_right {
+                Row(on_press: || show_finished = !show_finished) .tab_btn [active: show_finished] {
+                    Text(if show_finished { format!("Finished ({})", finished_items.len()) } else { format!("Open ({})", open_items.len()) }) .tab_lbl [active: show_finished]
+                }
+                Row(on_press: || {
+                    is_guest = crate::stack::is_guest_session();
+                    forma_core::spawn_bg(move || {
+                        let fresh = crate::shell_data::load_request_items();
+                        forma_core::post_ui_task(move || {
+                            items = fresh;
+                        });
+                    });
+                }) .ghost_btn {
+                    Icon("refresh-cw") .btn_icon
+                }
+            }
+        }
+
+        Scroll .scroll {
+            Col .container {
+                if is_guest {
+                    Col .empty_card {
+                        Icon("lock") .empty_icon
+                        Text("Sign in to send a request") .empty_title
+                        Text("Say what's broken or what should change.") .empty_sub
+                    }
+                } else {
+                    if shown_items.is_empty() {
+                        Col .empty_card {
+                            Icon("check-check") .empty_icon
+                            Text(if show_finished { "No finished requests yet" } else { "Nothing open" }) .empty_title
+                            Text("Say what's broken or what should change.") .empty_sub
+                        }
+                    } else {
+                        for req in shown_items {
+                            Col .card_col {
+                                Row .card {
+                                    Col .card_body {
+                                        Row .card_top {
+                                            Text(format!("{} votes · {}", req.votes, req.title)) .card_title
+                                            Text(req.status.clone()) .status_chip
+                                        }
+                                        if !req.body.is_empty() {
+                                            Text(req.body.clone()) .card_desc
+                                        }
+                                        Row .card_actions {
+                                            Text(format!("Requested by @{}", req.author)) .card_meta
+                                            Row .act_pills {
+                                                Row(on_press: || {
+                                                    let rid = req.id.clone();
+                                                    if thread_id.get_untracked() == rid {
+                                                        thread_id = String::new();
+                                                        return;
+                                                    }
+                                                    thread_id = rid.clone();
+                                                    thread_replies = Vec::new();
+                                                    forma_core::spawn_bg(move || {
+                                                        crate::stack::mark_request_thread_read(&rid);
+                                                        let thr = crate::stack::fetch_request_thread(&rid);
+                                                        let raw_arr: Vec<serde_json::Value> = match thr {
+                                                            Some(v) => v
+                                                                .get("messages")
+                                                                .or_else(|| v.get("replies"))
+                                                                .and_then(|a| a.as_array())
+                                                                .or_else(|| v.as_array())
+                                                                .cloned()
+                                                                .unwrap_or_default(),
+                                                            None => Vec::new(),
+                                                        };
+                                                        let lines: Vec<String> = raw_arr
+                                                            .into_iter()
+                                                            .filter_map(|m| {
+                                                                let who = m
+                                                                    .pointer("/author/display_name")
+                                                                    .or_else(|| m.pointer("/author/username"))
+                                                                    .or_else(|| m.get("sender"))
+                                                                    .and_then(|v| v.as_str())
+                                                                    .unwrap_or("member");
+                                                                let body = m
+                                                                    .get("text")
+                                                                    .or_else(|| m.get("body"))
+                                                                    .and_then(|v| v.as_str())
+                                                                    .unwrap_or("");
+                                                                if body.is_empty() { None } else { Some(format!("{who}: {body}")) }
+                                                            })
+                                                            .collect();
+                                                        forma_core::post_ui_task(move || thread_replies = lines);
+                                                    });
+                                                }) .act_btn {
+                                                    Icon("message-square") .act_ico
+                                                    Text("Thread") .act_lbl
+                                                }
+                                                if !show_finished {
+                                                    Row(on_press: || {
+                                                        let rid = req.id.clone();
+                                                        forma_core::spawn_bg(move || {
+                                                            let res = crate::stack::act_on_request(&rid, serde_json::json!("approve"));
+                                                            let fresh = crate::shell_data::load_request_items();
+                                                            forma_core::post_ui_task(move || match res {
+                                                                Ok(_) => {
+                                                                    items = fresh;
+                                                                    crate::tawks_runtime::toast_success("Approved");
+                                                                }
+                                                                Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                            });
+                                                        });
+                                                    }) .act_btn {
+                                                        Text("Approve") .act_lbl
+                                                    }
+                                                } else {
+                                                    Row(on_press: || {
+                                                        let rid = req.id.clone();
+                                                        forma_core::spawn_bg(move || {
+                                                            let res = crate::stack::act_on_request(&rid, serde_json::json!("reopen"));
+                                                            let fresh = crate::shell_data::load_request_items();
+                                                            forma_core::post_ui_task(move || match res {
+                                                                Ok(_) => {
+                                                                    items = fresh;
+                                                                    crate::tawks_runtime::toast_success("Reopened");
+                                                                }
+                                                                Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                            });
+                                                        });
+                                                    }) .act_btn {
+                                                        Text("Reopen") .act_lbl
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if thread_id == req.id {
+                                    Col .thread_box {
+                                        if thread_replies.is_empty() {
+                                            Text("No replies in this thread yet.") .card_meta
+                                        } else {
+                                            for line in thread_replies {
+                                                Text(line.clone()) .card_desc
+                                            }
+                                        }
+                                        Row .thread_in_row {
+                                            Input(
+                                                placeholder: "Reply in thread…",
+                                                bind value: reply_draft,
+                                                on_submit: send_thread_reply,
+                                            ) .composer_input
+                                            Row(on_press: send_thread_reply) .act_btn {
+                                                Text("Reply") .act_lbl
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Exact web `/requests` bottom chat-style composer with Bug / Feature / Improve toggle
+        if !is_guest {
+            Col .divider
+            Row .composer {
+                Row(on_press: || {
+                    kind = match kind.get_untracked().as_str() {
+                        "feature" => "bug".into(),
+                        "bug" => "improvement".into(),
+                        _ => "feature".into(),
+                    };
+                }) .tab_btn {
+                    Text(if kind == "bug" {
+                        "Bug"
+                    } else if kind == "improvement" {
+                        "Improve"
+                    } else {
+                        "Idea"
+                    }) .tab_lbl
+                }
+                Input(
+                    placeholder: "What should change or what's broken?",
+                    bind value: draft,
+                    on_submit: submit_request,
+                ) .composer_input
+                Row(on_press: submit_request) .ghost_btn {
+                    Icon("send") .btn_icon
+                }
+            }
+        }
+    }
+}
+
+style {
+    .pane { w: fill; h: fill; bg: @tawks.bg; radius: (0, 8, 0, 0); overflow: clip }
+    .header { w: fill; h: 48; pad: (8, 16, 0, 16); align: center; justify: between }
+    .header_left { gap: 8; align: center }
+    .header_right { gap: 4; align: center }
+    .header_icon { w: 18; h: 18; color: @tawks.primary }
+    .title { size: 15; weight: 700; color: #fafafa }
+    .divider { w: fill; h: 1; bg: @tawks.border }
+    .ghost_btn {
+        w: 32; h: 32; radius: 6; align: center; justify: center; color: #71717a; animate: 130ms
+        :hover { bg: @tawks.hover; color: #fafafa }
+        :pressed { scale: 0.93 }
+    }
+    .btn_icon { w: 16; h: 16 }
+
+    .scroll { w: fill; h: fill; pad: (16, 20); align: stretch }
+    .container { w: fill; gap: 10 }
+
+    .empty_card {
+        w: fill
+        pad: (44, 24)
+        gap: 8
+        radius: 12
+        bg: #ffffff04
+        border: 1 #ffffff12
+        align: center
+        justify: center
+    }
+    .empty_icon { w: 24; h: 24; color: #71717a }
+    .empty_title { size: 15; weight: 700; color: #fafafa }
+    .empty_sub { size: 13; color: #71717a }
+
+    .card {
+        w: fill
+        pad: (14, 16)
+        gap: 14
+        radius: 12
+        bg: #ffffff06
+        border: 1 #ffffff12
+        align: center
+    }
+    .vote_btn {
+        w: 44
+        pad: (6, 4)
+        gap: 2
+        radius: 10
+        bg: #ffffff0a
+        border: 1 #ffffff1a
+        align: center
+        justify: center
+        animate: 150ms
+        :hover { bg: #ffffff16 }
+        :pressed { scale: 0.93 }
+        [active] { bg: #39ff1420; border: 1 #39ff1488 }
+    }
+    .vote_ico { w: 14; h: 14; color: #d4d4d8 }
+    .vote_num {
+        size: 12; font: mono; weight: 700; color: #fafafa; animate: 150ms
+        [active] { color: @tawks.primary }
+    }
+    .card_body { w: fill; gap: 4 }
+    .card_top { w: fill; gap: 8; align: center; justify: between }
+    .card_title { size: 14; weight: 700; color: #fafafa }
+    .status_chip {
+        pad: (2, 7); radius: 999; size: 10; weight: 700; font: mono
+        bg: #39ff1420; color: @tawks.primary
+    }
+    .card_desc { w: fill; size: 12.5; color: @tawks.muted }
+    .card_meta { size: 11; font: mono; color: @tawks.dim }
+
+    .card_col { w: fill; gap: 6 }
+    .card_actions { w: fill; align: center; justify: between; pad: (4, 0, 0, 0) }
+    .act_pills { gap: 6; align: center }
+    .act_btn {
+        pad: (4, 9); gap: 4; radius: 6; bg: #ffffff0e; border: 1 #ffffff1a; align: center
+        :hover { bg: #ffffff1a }
+    }
+    .act_ico { w: 12; h: 12; color: #d4d4d8 }
+    .act_lbl { size: 11; weight: 600; color: #e4e4e7 }
+    .tab_btn {
+        h: 28; pad: (0, 10); radius: 8; bg: #ffffff0e; border: 1 #ffffff18; align: center; justify: center
+        :hover { bg: #ffffff1a }
+        [active] { bg: #39ff1420; border: 1 #39ff1466 }
+    }
+    .tab_lbl {
+        size: 11.5; weight: 600; color: #d4d4d8
+        [active] { color: @tawks.primary }
+    }
+    .thread_box {
+        w: fill; pad: (10, 14); gap: 6; radius: 10
+        bg: #ffffff05; border: 1 #ffffff12
+    }
+    .thread_in_row { w: fill; gap: 6; align: center }
+
+    .composer { w: fill; pad: 14; gap: 6; bg: @tawks.bg; align: center }
+    .composer_input {
+        w: fill; h: 32; pad: (0, 10); font: mono; size: 13.5
+        bg: transparent; color: #fafafa
+    }
+}

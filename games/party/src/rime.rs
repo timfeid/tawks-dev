@@ -7,15 +7,17 @@ use std::cmp::Ordering;
 use crate::bout::{BodyProfile, Bout, Contestant, Input, Stick};
 
 pub const KEY: &str = "rime";
-pub const LIMIT: f32 = 68.0;
+pub const LIMIT: f32 = 210.0;
 pub const HALF: f32 = 11.0;
 pub const BELL_RADIUS: f32 = 1.2;
 const SKATER_RADIUS: f32 = 0.48;
-const ACCEL: f32 = 11.0;
-const DRAG: f32 = 0.8;
-const MAX_SPEED: f32 = 7.2;
-const BELL_WINDOW: f32 = 5.5;
-const RELOCATE: f32 = 0.8;
+const ACCEL: f32 = 12.8;
+const DRAG: f32 = 0.78;
+const MAX_SPEED: f32 = 8.2;
+const BELL_WINDOW: f32 = 4.6;
+const RELOCATE: f32 = 0.55;
+/// Closing speed above which a knock is worth announcing.
+const LOUD_KNOCK: f32 = 2.5;
 const MARKS: [(f32, f32); 8] = [
     (-7.0, -6.8),
     (0.0, -7.5),
@@ -36,6 +38,7 @@ pub struct Skater {
     pub vz: f32,
     pub score: u32,
     pub bells: u32,
+    pub streak: u32,
     pub body_width: f32,
     skill: f32,
     bot_at: f32,
@@ -44,6 +47,7 @@ pub struct Skater {
 pub struct RimeRink {
     pub players: Vec<Skater>,
     pub time: f32,
+    pub limit: f32,
     pub bell: usize,
     pub window: f32,
     pub waiting: f32,
@@ -66,16 +70,18 @@ impl RimeRink {
                     vz: 0.0,
                     score: 0,
                     bells: 0,
+                    streak: 0,
                     body_width: BodyProfile::new(c.body_width).width,
                     skill: c.skill.clamp(0.0, 1.0),
-                    bot_at: rng.random_range(0.0..0.6),
-                    bot_bias: rng.random_range(-0.18..0.18),
+                    bot_at: rng.random_range(0.0..0.25),
+                    bot_bias: rng.random_range(-0.14..0.14),
                 }
             })
             .collect();
         Self {
             players,
             time: 0.0,
+            limit: LIMIT,
             bell: rng.random_range(0..MARKS.len()),
             window: BELL_WINDOW,
             waiting: 0.0,
@@ -90,20 +96,25 @@ impl RimeRink {
         self.waiting = 0.0;
     }
     fn finish(&mut self) {
+        let (bx, bz) = MARKS[self.bell];
         let mut ranked = self
             .players
             .iter()
-            .map(|p| (p.seat, p.score, p.bells))
+            .map(|p| (p.seat, p.score, p.bells, (p.x - bx).hypot(p.z - bz)))
             .collect::<Vec<_>>();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
+        ranked.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then(b.2.cmp(&a.2))
+                .then(a.3.total_cmp(&b.3))
+        });
         let mut places: Vec<Vec<u8>> = Vec::new();
         let mut prior = None;
-        for (seat, score, bells) in ranked {
-            if prior != Some((score, bells)) {
+        for (seat, score, bells, dist) in ranked {
+            if prior != Some((score, bells, dist)) {
                 places.push(Vec::new());
             }
             places.last_mut().unwrap().push(seat);
-            prior = Some((score, bells));
+            prior = Some((score, bells, dist));
         }
         self.result = Some(places);
     }
@@ -112,8 +123,13 @@ impl Bout for RimeRink {
     fn key(&self) -> &'static str {
         KEY
     }
+    fn configure(&mut self, options: &Value) {
+        if let Some(seconds) = options["seconds"].as_f64() {
+            self.limit = (seconds as f32).max(1.0);
+        }
+    }
     fn setup(&self) -> Value {
-        json!({"game":KEY,"half":HALF,"seconds":LIMIT})
+        json!({"game":KEY,"half":HALF,"round":true,"seconds":self.limit})
     }
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
         if self.result.is_some() {
@@ -128,22 +144,31 @@ impl Bout for RimeRink {
                 .find(|(seat, _)| *seat == p.seat)
                 .map(|(_, input)| input.stick.clamped())
                 .unwrap_or_default();
-            let drag = (1.0 - DRAG * dt / body.mass).max(0.0);
+            let drag = (-DRAG * dt / body.mass).exp();
             p.vx = (p.vx + stick.x * ACCEL * body.acceleration * dt) * drag;
             p.vz = (p.vz + stick.z * ACCEL * body.acceleration * dt) * drag;
             let speed = (p.vx * p.vx + p.vz * p.vz).sqrt();
             let cap = MAX_SPEED * body.speed;
             if speed > cap {
-                p.vx *= cap / speed;
-                p.vz *= cap / speed;
+                let damped = cap + (speed - cap) * (-5.0 * dt).exp();
+                p.vx *= damped / speed;
+                p.vz *= damped / speed;
             }
             p.x += p.vx * dt;
             p.z += p.vz * dt;
-            for (at, velocity) in [(&mut p.x, &mut p.vx), (&mut p.z, &mut p.vz)] {
-                let edge = HALF - SKATER_RADIUS * body.radius;
-                if at.abs() > edge {
-                    *at = at.clamp(-edge, edge);
-                    *velocity *= -0.32;
+            let edge = HALF - SKATER_RADIUS * body.radius;
+            let out = p.x.hypot(p.z);
+            if out > edge {
+                let (nx, nz) = (p.x / out, p.z / out);
+                p.x = nx * edge;
+                p.z = nz * edge;
+                let outward = p.vx * nx + p.vz * nz;
+                if outward > 0.0 {
+                    p.vx -= nx * outward * 1.75;
+                    p.vz -= nz * outward * 1.75;
+                    if outward > LOUD_KNOCK {
+                        events.push(json!({"kind":"rime_wall","seat":p.seat}));
+                    }
                 }
             }
         }
@@ -168,8 +193,11 @@ impl Bout for RimeRink {
                     p.z -= nz * overlap * b_body.mass / total_mass;
                     q.z += nz * overlap * a_body.mass / total_mass;
                     let rel = (p.vx - q.vx) * nx + (p.vz - q.vz) * nz;
+                    if rel > LOUD_KNOCK {
+                        events.push(json!({"kind":"rime_bump","seat":p.seat,"other":q.seat}));
+                    }
                     if rel > 0.0 {
-                        let impulse = 1.1 * rel / (1.0 / a_body.mass + 1.0 / b_body.mass);
+                        let impulse = 1.78 * rel / (1.0 / a_body.mass + 1.0 / b_body.mass);
                         p.vx -= nx * impulse / a_body.mass;
                         p.vz -= nz * impulse / a_body.mass;
                         q.vx += nx * impulse / b_body.mass;
@@ -182,6 +210,7 @@ impl Bout for RimeRink {
             self.waiting -= dt;
             if self.waiting <= 0.0 {
                 self.next_bell();
+                events.push(json!({"kind":"rime_ready","bell":self.bell}));
             }
         } else {
             self.window -= dt;
@@ -200,22 +229,34 @@ impl Bout for RimeRink {
                 })
                 .map(|p| p.seat);
             if let Some(seat) = winner {
-                let p = self.players.iter_mut().find(|p| p.seat == seat).unwrap();
-                p.score += 2;
-                p.bells += 1;
-                events.push(json!({"kind":"rime_bell","seat":seat,"bell":self.bell}));
+                let mut gained_streak = 0;
+                for p in &mut self.players {
+                    if p.seat == seat {
+                        p.streak += 1;
+                        let bonus = u32::from(p.streak >= 2);
+                        p.score += 2 + bonus;
+                        p.bells += 1;
+                        gained_streak = p.streak;
+                    } else {
+                        p.streak = 0;
+                    }
+                }
+                events.push(json!({"kind":"rime_bell","seat":seat,"bell":self.bell,"streak":gained_streak}));
                 self.waiting = RELOCATE;
             } else if self.window <= 0.0 {
+                for p in &mut self.players {
+                    p.streak = 0;
+                }
                 events.push(json!({"kind":"rime_move"}));
                 self.waiting = RELOCATE;
             }
         }
-        if self.time >= LIMIT {
+        if self.time >= self.limit {
             self.finish();
         }
     }
     fn bot_input(&mut self, seat: u8, _dt: f32) -> Input {
-        if self.result.is_some() || self.waiting > 0.0 {
+        if self.result.is_some() {
             return Input::default();
         }
         let Some(p) = self.players.iter_mut().find(|p| p.seat == seat) else {
@@ -224,12 +265,22 @@ impl Bout for RimeRink {
         if self.time < p.bot_at {
             return Input::default();
         }
-        let (bx, bz) = MARKS[self.bell];
-        let look = 0.05 + p.skill * 0.35;
-        let dx = bx - p.x - p.vx * look + p.bot_bias;
-        let dz = bz - p.z - p.vz * look - p.bot_bias;
+        let (tx, tz) = if self.waiting > 0.0 {
+            // Re-center during bell relocation to contest the next spawn faster.
+            (0.0, 0.0)
+        } else {
+            MARKS[self.bell]
+        };
+        let look = 0.22 + p.skill * 0.42;
+        let bias = p.bot_bias * (1.0 - p.skill * 0.7);
+        let dx = tx - p.x - p.vx * look + bias;
+        let dz = tz - p.z - p.vz * look - bias;
         let length = (dx * dx + dz * dz).sqrt().max(0.001);
-        let pace = 0.55 + p.skill * 0.45;
+        let pace = if self.waiting > 0.0 {
+            (0.6 + p.skill * 0.35).min(length * 0.4)
+        } else {
+            (0.76 + p.skill * 0.24).clamp(0.0, 1.0)
+        };
         Input::from_stick(Stick {
             x: dx / length * pace,
             z: dz / length * pace,
@@ -237,8 +288,8 @@ impl Bout for RimeRink {
     }
     fn snapshot(&self) -> Value {
         let (bx, bz) = MARKS[self.bell];
-        json!({"game":KEY,"time":self.time.min(LIMIT),"limit":LIMIT,"bell":self.bell,"bell_x":bx,"bell_z":bz,"window":self.window.max(0.0),"waiting":self.waiting.max(0.0),
-            "players":self.players.iter().map(|p|json!({"seat":p.seat,"x":p.x,"z":p.z,"vx":p.vx,"vz":p.vz,"yaw":p.vx.atan2(p.vz),"score":p.score,"bells":p.bells,"body_width":p.body_width})).collect::<Vec<_>>()})
+        json!({"game":KEY,"time":self.time.min(self.limit),"limit":self.limit,"bell":self.bell,"bell_x":bx,"bell_z":bz,"window":self.window.max(0.0),"waiting":self.waiting.max(0.0),
+            "players":self.players.iter().map(|p|json!({"seat":p.seat,"x":p.x,"z":p.z,"vx":p.vx,"vz":p.vz,"yaw":p.vx.atan2(p.vz),"score":p.score,"bells":p.bells,"streak":p.streak,"body_width":p.body_width})).collect::<Vec<_>>()})
     }
     fn placements(&self) -> Option<Vec<Vec<u8>>> {
         self.result.clone()
@@ -280,6 +331,17 @@ mod tests {
             );
         }
         assert!(game.players[0].x.abs() <= HALF && game.players[0].z.abs() <= HALF);
+    }
+    #[test]
+    fn the_rink_is_round_and_every_bell_is_inside_it() {
+        let mut game = RimeRink::new(&[Contestant::person(0), Contestant::person(1)], 8);
+        let corner = Input::from_stick(Stick { x: 1.0, z: 1.0 });
+        for _ in 0..600 {
+            game.step(&[(0, corner)], 1.0 / 60.0, &mut vec![]);
+            assert!(game.players[0].x.hypot(game.players[0].z) <= HALF);
+        }
+        assert!(game.players[0].x.hypot(game.players[0].z) > HALF - 1.5);
+        assert!(MARKS.iter().all(|(x, z)| x.hypot(*z) + BELL_RADIUS < HALF));
     }
     #[test]
     fn bots_finish_with_absent_player() {
@@ -332,10 +394,11 @@ mod tests {
         broad.body_width = 1.4;
         let mut game = RimeRink::new(&[small, broad], 8);
         let (x, z) = MARKS[game.bell];
-        game.players[0].x = x + 1.21;
-        game.players[0].z = z;
-        game.players[1].x = x - 1.21;
-        game.players[1].z = z;
+        let along = (-z / x.hypot(z) * 1.21, x / x.hypot(z) * 1.21);
+        game.players[0].x = x + along.0;
+        game.players[0].z = z + along.1;
+        game.players[1].x = x - along.0;
+        game.players[1].z = z - along.1;
         game.step(&[], 0.0, &mut Vec::new());
         assert_eq!(game.players[0].score, 0);
         assert_eq!(game.players[1].score, 2);

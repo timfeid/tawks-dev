@@ -22,8 +22,8 @@ use crate::ground::{self, Runner};
 pub use map::{Floor, Hook, Wall};
 
 pub const KEY: &str = "ghost";
-pub const ROUND_SECONDS: f32 = 75.0;
-pub const GOAL: u32 = 3;
+pub const ROUND_SECONDS: f32 = 210.0;
+pub const GOAL: u32 = 4;
 /// How long a painting takes to lift against three guards; quicker hands against more.
 pub const STEAL_SECONDS: f32 = 2.5;
 /// How far from a frame the ghost can reach it.

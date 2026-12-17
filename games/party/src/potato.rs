@@ -16,7 +16,7 @@ pub const CARRIER_SPEED: f32 = 1.16;
 pub const FUSE_MIN: f32 = 7.0;
 pub const FUSE_MAX: f32 = 13.0;
 pub const RELIGHT_SECONDS: f32 = 2.0;
-pub const ROUND_SECONDS: f32 = 95.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 /// A skilled carrier prefers a slower target even across much of the arena.
 const TARGET_SKILL_WEIGHT: f32 = 100.0;
 

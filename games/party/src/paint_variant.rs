@@ -244,6 +244,7 @@ impl PaintPlaylist {
             crouch: false,
             press: None,
             arena_target: None,
+            reach: 0.0,
         }
     }
 
@@ -529,6 +530,7 @@ impl PaintPlaylist {
             crouch: false,
             press: None,
             arena_target: None,
+            reach: 0.0,
         };
         if team == 1 {
             if distance2 <= RETAKE_ZONE * RETAKE_ZONE {

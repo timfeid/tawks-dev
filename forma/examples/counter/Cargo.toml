@@ -1,0 +1,11 @@
+[package]
+name = "forma-counter"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+forma-core = { path = "../../crates/forma-core" }
+forma-render = { path = "../../crates/forma-render" }
+
+[build-dependencies]
+forma-compiler = { path = "../../crates/forma-compiler" }

@@ -132,10 +132,12 @@ fn city_votes_do_not_accept_tawkathon_coin_bets(){
 #[test]
 fn native_rooms_only_vote_for_games_the_native_client_can_render() {
     let mut r=room();r.enable_native_mode();
-    assert_eq!(r.view().bouts.len(),NATIVE_BOUTS.len());assert_eq!(r.view().maps.len(),1);
+    assert_eq!(r.view().bouts.len(),NATIVE_BOUTS.len());assert_eq!(r.view().maps.len(),4);
     assert!(r.view().table_games.is_empty());
-    assert_eq!(r.choose_game("host","dodgeball"),Err(RoomError::NativeUnsupported));
-    assert_eq!(r.choose_map("host",Map::Volcano),Err(RoomError::NativeUnsupported));
+    assert_eq!(r.choose_game("host","redlight"),Err(RoomError::NativeUnsupported));
+    for map in Map::ALL {
+        r.choose_map("host", map).expect("native rooms support all 4 board maps");
+    }
     r.choose_city("host",1,1,false).unwrap();r.start_city("host",true).unwrap();
     for _ in 0..60*365{r.step();}
     for _ in 0..50 {
@@ -143,7 +145,16 @@ fn native_rooms_only_vote_for_games_the_native_client_can_render() {
         let Phase::Vote{options,..}=&r.phase else {panic!("expected native ballot")};
         assert!(!options.is_empty());assert!(options.iter().all(|key|NATIVE_BOUTS.contains(key)));
     }
-    let browser=room();assert!(browser.view().bouts.len()>NATIVE_BOUTS.len());assert_eq!(browser.view().maps.len(),4);
+    let mut browser=room();
+    assert_eq!(browser.view().bouts.len(),crate::classic::BOUTS.len());
+    assert!(browser.view().bouts.iter().all(|b|crate::classic::BOUTS.contains(&b.key)));
+    assert_eq!(browser.view().maps.len(),4);
+    for _ in 0..50 {
+        browser.open_vote();
+        let Phase::Vote{options,..}=&browser.phase else {panic!("expected browser ballot")};
+        assert!(!options.is_empty());
+        assert!(options.iter().all(|key|crate::classic::BOUTS.contains(key)), "unrenderable bout in browser ballot: {options:?}");
+    }
 }
 
 #[test]
@@ -171,6 +182,8 @@ fn cuffed_room() -> (Room, u8, u8) {
     let mut r = room();
     r.connect("friend", "Friend", "").unwrap();
     r.choose_city("host", 1, 1, true).unwrap();
+    r.city_rule("host", crate::city_heist::Rule::ClassicMap, true)
+        .unwrap();
     r.start_city("host", false).unwrap();
     r.city_ready("host").unwrap();
     r.city_ready("friend").unwrap();
@@ -396,11 +409,11 @@ fn a_sandbox_switches_to_the_board_and_to_any_bout_without_a_ballot() {
     r.dev("host", DevAction::BoardSandbox).unwrap();
     assert_eq!(r.phase, Phase::Board);
     assert!(r.sandbox);
-    r.dev("host", DevAction::Bout { key: "titan".into() }).unwrap();
+    r.dev("host", DevAction::Bout { key: "soccer".into() }).unwrap();
     assert!(r.sandbox);
     assert!(!matches!(r.phase, Phase::Vote { .. } | Phase::Lobby));
-    assert_eq!(r.snapshot().unwrap()["game"], "titan");
-    assert_eq!(r.dev("host", DevAction::Bout { key: "dodgeball".into() }), Err(RoomError::NativeUnsupported), "native rooms stay native");
+    assert_eq!(r.snapshot().unwrap()["game"], "soccer");
+    assert_eq!(r.dev("host", DevAction::Bout { key: "titan".into() }), Err(RoomError::NativeUnsupported), "native rooms stay native");
     r.dev("host", DevAction::CitySandbox { police: false }).unwrap();
     assert_eq!(r.phase, Phase::CityHeist);
     assert!(r.sandbox);
@@ -416,6 +429,8 @@ fn a_reset_car_stays_reset_when_the_driver_lets_go() {
         let _ = r.add_bot("you");
     }
     r.choose_city("you", 1, 3, true).unwrap();
+    r.city_rule("you", crate::city_heist::Rule::ClassicMap, true)
+        .unwrap();
     r.start_city("you", false).unwrap();
     r.city_ready("you").unwrap();
     let seat = r.members.iter().find(|m| m.user_id == "you").unwrap().seat;
@@ -501,4 +516,74 @@ fn lobby_size_picks_the_cop_count_and_the_host_can_override_it() {
         "2v1 is not a format"
     );
     assert_eq!(r.choose_city("host", 3, 3, false), Err(RoomError::InvalidRounds));
+}
+
+#[test]
+fn only_the_host_sets_city_rules_in_the_lobby_and_choosing_the_city_keeps_them() {
+    use crate::{city_heist::Rule, protocol::ClientMsg};
+    let mut r = room();
+    r.connect("guest", "Guest", "").unwrap();
+    r.choose_city("host", 0, 3, false).unwrap();
+    assert!(r.city_rule("guest", Rule::HotLoot, true).is_err());
+    r.city_rule("host", Rule::HotLoot, true).unwrap();
+    r.city_rule("host", Rule::Blackout, true).unwrap();
+    r.city_rule("host", Rule::KeepSides, true).unwrap();
+    r.choose_city("host", 1, 5, true).unwrap();
+    let config = r.view().city_config;
+    assert!(config.hot_loot && config.blackout && config.keep_sides && !config.quick);
+    r.city_rule("host", Rule::QuickHeist, true).unwrap();
+    r.choose_mature("host", true).unwrap();
+    r.start_city("host", false).unwrap();
+    assert!(r.city_rule("host", Rule::HotLoot, false).is_err(), "not once the night has started");
+    let city = r.city.as_ref().unwrap();
+    assert_eq!(city.config.jobs, 1, "a quick heist is a single night");
+    assert!(city.config.rude_words, "the code sheet follows the room's mature switch");
+    let message: ClientMsg = serde_json::from_str(r#"{"type":"city_rule","rule":"quick_heist","on":true}"#).unwrap();
+    assert!(matches!(message, ClientMsg::CityRule { rule: Rule::QuickHeist, on: true }));
+    assert!(serde_json::from_str::<ClientMsg>(r#"{"type":"city_deal"}"#).is_ok());
+    assert!(serde_json::from_str::<ClientMsg>(r#"{"type":"city_watch","seat":2}"#).is_ok());
+}
+
+#[test]
+fn a_voice_mix_only_ever_names_players_seated_in_this_room() {
+    use crate::city_heist::Rule;
+    let mut r = room();
+    r.connect("guest", "Guest", "").unwrap();
+    r.choose_city("host", 1, 1, true).unwrap();
+    r.add_bot("host").unwrap();
+    assert!(r.voice_mix_for("host").is_none(), "nothing in the lobby");
+    r.city_rule("host", Rule::ProximityVoice, true).unwrap();
+    r.set_voice_linked(vec!["guest".into(), "host".into(), "guest".into()]);
+    assert_eq!(r.view().voice_linked, vec!["guest".to_string(), "host".to_string()]);
+    r.start_city("host", false).unwrap();
+    assert!(r.voice_mix_for("host").is_none(), "full voice through the briefing");
+    r.city_ready("host").unwrap();
+    r.city_ready("guest").unwrap();
+    for _ in 0..(4 * 60) {
+        r.step();
+    }
+    let mix = r.voice_mix_for("host").expect("an active mix");
+    let names: Vec<&str> = mix.iter().map(|(user, _)| user.as_str()).collect();
+    assert_eq!(names, ["guest"], "the other player: not the listener, not the bot");
+    assert!(r.voice_mix_for("stranger").is_none(), "someone not in the room has no mix");
+    let bot = r.view().members.iter().find(|m| m.is_bot).unwrap().user_id.clone();
+    assert!(r.voice_mix_for(&bot).is_none(), "a bot has no voice");
+    r.voice_speaking("stranger", true);
+    r.voice_speaking("guest", true);
+    let city = r.city.as_ref().unwrap();
+    let guest_seat = r.seat_of("guest").unwrap();
+    assert!(city.view_for(Some(guest_seat)).voice);
+    let off = {
+        let mut r = room();
+        r.connect("guest", "Guest", "").unwrap();
+        r.choose_city("host", 1, 1, true).unwrap();
+        r.start_city("host", false).unwrap();
+        r.city_ready("host").unwrap();
+        r.city_ready("guest").unwrap();
+        for _ in 0..(4 * 60) {
+            r.step();
+        }
+        r.voice_mix_for("host")
+    };
+    assert!(off.is_none(), "the rule is off unless the host turns it on");
 }

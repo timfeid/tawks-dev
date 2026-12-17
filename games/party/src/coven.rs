@@ -358,6 +358,10 @@ impl crate::table::TableGame for Coven {
         Coven::hurry(self)
     }
 
+    fn bot_act(&mut self) {
+        Coven::bot_act(self)
+    }
+
     fn pending_actors(&self) -> Vec<u8> {
         Coven::pending_actors(self)
     }
@@ -1189,6 +1193,93 @@ impl Coven {
             Phase::Over { .. } => return,
         }
         self.hurry();
+    }
+
+    /// Strategic bot action for practice/AI seats instead of letting the turn clock expire.
+    pub fn bot_act(&mut self) {
+        match self.phase.clone() {
+            Phase::Dawn { votes, .. } => {
+                let pending: Vec<u8> = self.witches().into_iter().filter(|w| !votes.contains_key(w)).collect();
+                let targets: Vec<u8> = self.players.iter()
+                    .filter(|p| p.alive && !p.ever_witch)
+                    .map(|p| p.seat)
+                    .collect();
+                for w in pending {
+                    if let Some(&target) = targets.first() {
+                        let _ = self.act(w, Action::PlaceFamiliar { target });
+                    }
+                }
+                if !self.pending_actors().is_empty() {
+                    self.hurry();
+                }
+            }
+            Phase::Turn { seat, played, draws_left, .. } => {
+                if !played && draws_left == 0 {
+                    let me = &self.players[seat as usize];
+                    let am_witch = me.ever_witch;
+                    let target = self.players.iter()
+                        .filter(|p| p.alive && p.seat != seat && (!am_witch || !p.ever_witch))
+                        .max_by_key(|p| (p.accusations(), p.hidden().len()))
+                        .map(|p| p.seat);
+                    let ally = self.players.iter()
+                        .filter(|p| p.alive && p.seat != seat && (!am_witch || p.ever_witch))
+                        .max_by_key(|p| p.accusations())
+                        .map(|p| p.seat);
+                    let mut acted = false;
+                    // Play highest-value accusation card on the most suspicious target, or clear ally accusations.
+                    for (idx, card) in me.hand.clone().into_iter().enumerate() {
+                        let action = match card {
+                            Card::SpectralEvidence | Card::Testimony | Card::Rumor => {
+                                target.map(|t| Action::Play { card: idx, target: Some(t), second: None })
+                            }
+                            Card::Vouching | Card::Sanctuary => {
+                                ally.filter(|&a| self.players[a as usize].accusations() > 0)
+                                    .map(|a| Action::Play { card: idx, target: Some(a), second: None })
+                            }
+                            _ => None,
+                        };
+                        if let Some(act) = action {
+                            if self.act(seat, act).is_ok() {
+                                acted = true;
+                                break;
+                            }
+                        }
+                    }
+                    if acted {
+                        let _ = self.act(seat, Action::EndTurn);
+                        return;
+                    }
+                }
+                self.hurry();
+            }
+            Phase::Night { kill_votes, guard_done, .. } => {
+                let pending_witches: Vec<u8> = self.witches().into_iter()
+                    .filter(|w| !kill_votes.contains_key(w)).collect();
+                let town_target = self.players.iter()
+                    .filter(|p| p.alive && !p.ever_witch)
+                    .min_by_key(|p| p.accusations())
+                    .map(|p| p.seat);
+                for w in pending_witches {
+                    if let Some(target) = town_target {
+                        let _ = self.act(w, Action::Kill { target });
+                    }
+                }
+                if !guard_done {
+                    if let Some(constable) = self.constable() {
+                        let protect = self.players.iter()
+                            .filter(|p| p.alive && p.seat != constable)
+                            .min_by_key(|p| p.accusations())
+                            .map(|p| p.seat)
+                            .unwrap_or(constable);
+                        let _ = self.act(constable, Action::Guard { target: protect });
+                    }
+                }
+                if !self.pending_actors().is_empty() {
+                    self.hurry();
+                }
+            }
+            _ => self.hurry(),
+        }
     }
 
     /// Settles the current phase the way the clock would.

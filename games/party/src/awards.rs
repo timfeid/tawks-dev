@@ -45,13 +45,29 @@ pub fn award(
     }))
 }
 
-/// One bout. Speedball played on its own pays as Speedball, winners only
-/// placed; every other bout, and Speedball inside a party, is a Tawkathon bout.
+/// One bout. Speedball and Snowdrift played on their own pay under their own
+/// game keys with winners only placed; every other bout, and bouts inside a
+/// party, are Tawkathon bouts.
 pub fn bout(party_id: &str, lobby_id: &str, played: &PlayedBout, guests: &HashSet<String>) -> Option<Value> {
-    let speedball = played.round == 0 && played.key == crate::speedball::KEY;
-    let game = if speedball { crate::speedball::KEY } else { BOUT_GAME };
+    let standalone = if played.round == 0 {
+        if played.key == crate::speedball::KEY {
+            Some(crate::speedball::KEY)
+        } else if crate::pet_arena::is_crownfall(played.key) {
+            Some(match played.key {
+                crate::pet_arena::SHORT_KEY => "snowdrift-rush",
+                crate::pet_arena::DUEL_KEY => "snowdrift-duel",
+                _ => "snowdrift",
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let winners_only = standalone.is_some();
+    let game = standalone.unwrap_or(BOUT_GAME);
     let people: Vec<&(String, usize)> = played.players.iter().filter(|(u, _)| !guests.contains(u)).collect();
-    let placed = |place: usize| place > 0 && (!speedball || place == 1);
+    let placed = |place: usize| place > 0 && (!winners_only || place == 1);
     let mut places: Vec<usize> = people.iter().map(|(_, p)| *p).filter(|p| placed(*p)).collect();
     places.sort_unstable();
     places.dedup();
@@ -134,6 +150,26 @@ mod tests {
         assert_eq!(ids(&value), vec!["b"]);
         let in_party = played(crate::speedball::KEY, 1, &[("a", 1), ("b", 2)]);
         assert_eq!(super::bout("p", "l", &in_party, &none).unwrap()["game"], BOUT_GAME);
+    }
+
+    #[test]
+    fn snowdrift_modes_route_to_dedicated_xp_keys_and_place_winners_only() {
+        let none = HashSet::new();
+        for (key, expected_game) in [
+            ("pet_teamfight", "snowdrift"),
+            ("pet_yuletide", "snowdrift"),
+            ("pet_crownrush", "snowdrift-rush"),
+            ("pet_crownduel", "snowdrift-duel"),
+        ] {
+            let bout = played(key, 0, &[("a", 1), ("b", 2), ("c", 1)]);
+            let value = super::bout("p", "l", &bout, &none).unwrap();
+            assert_eq!(value["game"], expected_game, "{key}");
+            assert_eq!(value["reference_id"], format!("{expected_game}:p:3"));
+            assert_eq!(value["placements"], json!([["a", "c"]]));
+            assert_eq!(ids(&value), vec!["b"]);
+            let in_party = played(key, 1, &[("a", 1), ("b", 2)]);
+            assert_eq!(super::bout("p", "l", &in_party, &none).unwrap()["game"], BOUT_GAME);
+        }
     }
 
     #[test]

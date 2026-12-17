@@ -85,7 +85,12 @@ impl CityGame {
     /// half done. Carriers hold their nerve better: the bag is the point.
     fn panic(&mut self, index: usize) {
         let a = &self.actors[index];
-        if a.side != Side::Crew || a.jailed || !a.automated || a.mind.panic_until > self.time {
+        if a.side != Side::Crew
+            || a.jailed
+            || a.in_car
+            || !a.automated
+            || a.mind.panic_until > self.time
+        {
             return;
         }
         let Some(cop) = self
@@ -99,7 +104,7 @@ impl CityGame {
             return;
         };
         let carrying = self.carrying(a.seat);
-        let near_van = carrying && distance(a.at, ESCAPE) < 8.;
+        let near_van = carrying && distance(a.at, self.van()) < 8.;
         let calm = a.mind.nerve + if carrying { 0.35 } else { 0. };
         if near_van || self.roll(a.seat, 79, self.time) < calm {
             return;
@@ -112,7 +117,7 @@ impl CityGame {
             .find_map(|turn: f32| {
                 let angle = base + turn;
                 let spot = (a.at.0 + angle.cos() * 9., a.at.1 + angle.sin() * 9.);
-                (walkable(spot) && len > 0.).then_some(spot)
+                (self.map.walkable(spot) && len > 0.).then_some(spot)
             });
         let Some(flee_to) = flee_to else { return };
         let seconds = 1.2 + (1. - a.mind.nerve) * 2.;
@@ -125,9 +130,14 @@ impl CityGame {
     }
     /// A fumble police heard, if it is the freshest one this officer can reach.
     pub(super) fn heard(&self, a: &Actor) -> Option<(f32, f32)> {
+        let range = match self.map.size {
+            crate::city_map::MapSize::Classic => HEARING,
+            crate::city_map::MapSize::Standard => 60.,
+            crate::city_map::MapSize::Large => 75.,
+        };
         self.noises
             .iter()
-            .filter(|(at, _)| distance(a.at, *at) < HEARING)
+            .filter(|(at, _)| distance(a.at, *at) < range)
             .max_by(|x, y| x.1.total_cmp(&y.1))
             .map(|(at, _)| *at)
     }
@@ -144,19 +154,25 @@ impl CityGame {
             o.seat != a.seat
                 && o.side == Side::Police
                 && !o.jailed
-                && self.visible(o.at, robber.at, 25.)
+                && self.sees_actor(o, robber)
                 && distance(o.at, robber.at) < distance(a.at, robber.at)
         })
     }
-    /// The nearest officer checks the vault; any other covers the van.
+    /// The nearest officer checks the vault; any other covers the van if
+    /// police have found it this job, or the power station if not.
     pub(super) fn answer_alarm(&self, a: &Actor) -> (f32, f32) {
+        let bank = self.bank_spot();
         let closer = self.actors.iter().any(|o| {
             o.seat != a.seat
                 && o.side == Side::Police
                 && !o.jailed
-                && distance(o.at, BANK) < distance(a.at, BANK)
+                && distance(o.at, bank) < distance(a.at, bank)
         });
-        if closer { ESCAPE } else { BANK }
+        match (closer, self.van_known) {
+            (false, _) => bank,
+            (true, true) => self.van(),
+            (true, false) => self.power_spot(),
+        }
     }
     /// Where this officer's beat takes them right now, if it is inspection time.
     pub(super) fn inspecting(&self, a: &Actor) -> Option<(f32, f32)> {
@@ -166,7 +182,13 @@ impl CityGame {
         }
         // Two officers walk opposite halves of the cycle.
         let clock = (self.time - self.tuning.inspect_delay) / period + f32::from(a.seat) * 0.5;
-        (clock.fract() < INSPECT_SHARE).then(|| if (clock as u32) % 2 == 0 { BANK } else { POWER })
+        (clock.fract() < INSPECT_SHARE).then(|| {
+            if (clock as u32) % 2 == 0 {
+                self.bank_spot()
+            } else {
+                self.power_spot()
+            }
+        })
     }
     pub fn set_bot_skill(&mut self, skill: f32) {
         for a in &mut self.actors {

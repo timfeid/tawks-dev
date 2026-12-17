@@ -249,6 +249,37 @@ pub fn award_args(
     }))
 }
 
+/// What a phase change means to lobby predictions and wagers: a song with a
+/// band started, finished, or was stopped before the end.
+pub fn round_event(before: Phase, after: Phase) -> Option<&'static str> {
+    match (before, after) {
+        (Phase::Lobby, Phase::Loading) => Some("started"),
+        (Phase::Playing, Phase::Results) => Some("finished"),
+        (Phase::Loading | Phase::Playing, Phase::Lobby) => Some("abandoned"),
+        _ => None,
+    }
+}
+
+/// Finishing places by each person's best score; equal scores share a place.
+pub fn places(finished: &[Finished]) -> Vec<(String, u32)> {
+    let mut best: BTreeMap<&str, u64> = BTreeMap::new();
+    for part in finished {
+        let entry = best.entry(part.user_id.as_str()).or_insert(part.score);
+        *entry = (*entry).max(part.score);
+    }
+    let mut ranked: Vec<(&str, u64)> = best.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut out = Vec::with_capacity(ranked.len());
+    for (i, (user, score)) in ranked.iter().enumerate() {
+        let place = match out.last() {
+            Some((_, last_place)) if ranked[i - 1].1 == *score => *last_place,
+            _ => i as u32 + 1,
+        };
+        out.push((user.to_string(), place));
+    }
+    out
+}
+
 pub struct Room {
     pub phase: Phase,
     pub song: Option<SongInfo>,
@@ -623,6 +654,31 @@ impl Room {
 mod tests {
     use super::*;
     use crate::library::Part;
+
+    #[test]
+    fn rounds_report_their_start_finish_and_early_end() {
+        assert_eq!(round_event(Phase::Lobby, Phase::Loading), Some("started"));
+        assert_eq!(round_event(Phase::Playing, Phase::Results), Some("finished"));
+        assert_eq!(round_event(Phase::Playing, Phase::Lobby), Some("abandoned"));
+        assert_eq!(round_event(Phase::Loading, Phase::Lobby), Some("abandoned"));
+        assert_eq!(round_event(Phase::Loading, Phase::Playing), None);
+        assert_eq!(round_event(Phase::Results, Phase::Lobby), None);
+    }
+
+    #[test]
+    fn places_go_by_best_score_and_ties_share() {
+        let part = |user: &str, score: u64| Finished {
+            user_id: user.into(),
+            song_id: "s1".into(),
+            part: PartChoice { instrument: Instrument::Guitar, difficulty: Difficulty::Medium },
+            score,
+            progress: Progress::default(),
+            band_size: 3,
+            official: true,
+        };
+        let got = places(&[part("a", 500), part("b", 900), part("c", 500), part("a", 100)]);
+        assert_eq!(got, vec![("b".to_string(), 1), ("a".to_string(), 2), ("c".to_string(), 2)]);
+    }
 
     fn song() -> SongInfo {
         SongInfo {

@@ -86,7 +86,8 @@ pub async fn register(bot: &TawksBot, actions: &MidnightActionIds) -> Result<()>
             .source("https://github.com/timfeid/tawks-dev/tree/main/games/midnight")
             .description("A hidden-role game of night and day")
             .icon("moon")
-            .players(4, 16),
+            .players(4, 16)
+            .plays_in_channels(),
     )
     .await?;
     Ok(())

@@ -17,7 +17,34 @@ type FighterView = {
 };
 
 type Tracer = { line: THREE.Mesh; life: number };
+type PaintFlight = {
+  ball: THREE.Mesh;
+  trail: THREE.Mesh;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  gravity: number;
+  seconds: number;
+  age: number;
+  color: string;
+  splatOnImpact: boolean;
+  impacted: boolean;
+};
 type Splat = { sprite: THREE.Sprite; life: number };
+
+const TRAIL_FADE_SECONDS = 0.35;
+
+function parabolaPoint(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  gravity: number,
+  seconds: number,
+  u: number,
+  out = new THREE.Vector3(),
+) {
+  out.lerpVectors(from, to, u);
+  out.y += 0.5 * gravity * seconds * seconds * u * (1 - u);
+  return out;
+}
 
 function floorTexture(targetRange = false, popgunPit = false, ricochetTable = false, retakeSite = false) {
   const canvas = document.createElement('canvas');
@@ -127,6 +154,7 @@ export class ShooterArena {
   private fuse = 1;
   private bombState: 'ticking' | 'defused' | 'exploded' = 'ticking';
   private tracers: Tracer[] = [];
+  private flights: PaintFlight[] = [];
   private splats: Splat[] = [];
   private geometries: THREE.BufferGeometry[] = [];
   private materials: THREE.Material[] = [];
@@ -177,13 +205,35 @@ export class ShooterArena {
     if (mesh.material) this.materials.push(mesh.material as THREE.Material);
   };
 
+  private disposeTracer(tracer: Tracer) {
+    tracer.line.geometry.dispose();
+    (tracer.line.material as THREE.Material).dispose();
+    tracer.line.removeFromParent();
+  }
+
+  private disposeFlight(flight: PaintFlight) {
+    flight.ball.geometry.dispose();
+    (flight.ball.material as THREE.Material).dispose();
+    flight.ball.removeFromParent();
+    flight.trail.geometry.dispose();
+    (flight.trail.material as THREE.Material).dispose();
+    flight.trail.removeFromParent();
+  }
+
+  private disposeShotEffects() {
+    this.tracers.forEach((tracer) => this.disposeTracer(tracer));
+    this.tracers.length = 0;
+    this.flights.forEach((flight) => this.disposeFlight(flight));
+    this.flights.length = 0;
+  }
+
   private clearBuild() {
     this.fighters.forEach((fighter) => {
       fighter.rig.dispose();
     });
     this.fighters.clear();
     this.targets.clear();
-    this.tracers.length = 0;
+    this.disposeShotEffects();
     this.splats.forEach((splat) => splat.sprite.material.dispose());
     this.splats.length = 0;
     this.group.clear();
@@ -858,20 +908,71 @@ export class ShooterArena {
       const color = this.colorOf(event.seat, members);
       const from = new THREE.Vector3(...event.from);
       const to = new THREE.Vector3(...event.to);
+      const rawLength = from.distanceTo(to);
+      const visualFrom = from.clone();
       if (event.seat === mySeat && this.firstPerson) {
-        // Your own tracer starts at the blaster, not inside your head.
-        from.y -= 0.12;
+        // Your own shot starts at the held blaster muzzle, not inside your head.
+        const dir = to.clone().sub(from);
+        const flat = Math.hypot(dir.x, dir.z);
+        if (flat > 1e-4) {
+          visualFrom.x += (-dir.z / flat) * 0.22;
+          visualFrom.z += (dir.x / flat) * 0.22;
+        }
+        visualFrom.y -= 0.16;
+        if (rawLength > 1.2) {
+          visualFrom.addScaledVector(dir.normalize(), 0.45);
+        }
         this.muzzle = 0.06;
         this.shake = Math.min(0.12, this.shake + 0.06);
       }
-      const length = from.distanceTo(to);
-      if (length > 0.2) {
-        const geometry = this.track(new THREE.CylinderGeometry(0.035, 0.02, length, 6));
-        const material = this.trackMaterial(
-          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false }),
-        );
+      const length = visualFrom.distanceTo(to);
+      const gravity = event.gravity ?? 0;
+      if (gravity > 0) {
+        const seconds = Math.max(0.04, event.flight ?? rawLength / 48);
+        if (length > 0.2) {
+          const points = Array.from({ length: 14 }, (_, i) =>
+            parabolaPoint(visualFrom, to, gravity, seconds, i / 13),
+          );
+          const curve = new THREE.CatmullRomCurve3(points);
+          const trailGeometry = new THREE.TubeGeometry(curve, 16, 0.028, 6, false);
+          const trailMaterial = new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.72,
+            depthWrite: false,
+          });
+          const trail = new THREE.Mesh(trailGeometry, trailMaterial);
+          const ball = new THREE.Mesh(
+            new THREE.SphereGeometry(0.11, 12, 10),
+            new THREE.MeshBasicMaterial({ color }),
+          );
+          ball.position.copy(visualFrom);
+          this.group.add(trail, ball);
+          this.flights.push({
+            ball,
+            trail,
+            from: visualFrom,
+            to,
+            gravity,
+            seconds,
+            age: 0,
+            color,
+            splatOnImpact: !event.hit,
+            impacted: false,
+          });
+        } else if (!event.hit) {
+          this.paint(to, color);
+        }
+      } else if (length > 0.2) {
+        const geometry = new THREE.CylinderGeometry(0.035, 0.02, length, 6);
+        const material = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        });
         const line = new THREE.Mesh(geometry, material);
-        line.position.copy(from).add(to).multiplyScalar(0.5);
+        line.position.copy(visualFrom).add(to).multiplyScalar(0.5);
         line.lookAt(to);
         line.rotateX(Math.PI / 2);
         this.group.add(line);
@@ -958,8 +1059,28 @@ export class ShooterArena {
       const material = tracer.line.material as THREE.MeshBasicMaterial;
       material.opacity = Math.max(0, tracer.life / 0.12) * 0.85;
       if (tracer.life <= 0) {
-        tracer.line.removeFromParent();
+        this.disposeTracer(tracer);
         this.tracers.splice(i, 1);
+      }
+    }
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const flight = this.flights[i];
+      flight.age += dt;
+      if (!flight.impacted) {
+        const u = Math.min(1, flight.age / flight.seconds);
+        parabolaPoint(flight.from, flight.to, flight.gravity, flight.seconds, u, flight.ball.position);
+        if (flight.age >= flight.seconds) {
+          flight.impacted = true;
+          flight.ball.visible = false;
+          if (flight.splatOnImpact) this.paint(flight.to, flight.color);
+        }
+      }
+      const totalLife = flight.seconds + TRAIL_FADE_SECONDS;
+      const trailMaterial = flight.trail.material as THREE.MeshBasicMaterial;
+      trailMaterial.opacity = Math.max(0, 1 - flight.age / totalLife) * 0.72;
+      if (flight.age >= totalLife) {
+        this.disposeFlight(flight);
+        this.flights.splice(i, 1);
       }
     }
     for (let i = this.splats.length - 1; i >= 0; i--) {
@@ -1000,8 +1121,7 @@ export class ShooterArena {
     });
     this.fighters.clear();
     this.targets.clear();
-    this.tracers.forEach((tracer) => tracer.line.removeFromParent());
-    this.tracers = [];
+    this.disposeShotEffects();
     this.splats.forEach((splat) => splat.sprite.material.dispose());
     this.splats = [];
     this.bomb = null;

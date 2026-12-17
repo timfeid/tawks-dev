@@ -590,7 +590,7 @@ fn simulate(players: u8, skill: f32, games: u64) -> Tally {
         let seats = bots(players, skill);
         let mut game = GhostGallery::new(&seats, seed * 7919 + 1);
         let mut events = Vec::new();
-        for _ in 0..(60 * 100) {
+        for _ in 0..(60 * 230) {
             let inputs: Vec<(u8, Input)> = seats
                 .iter()
                 .map(|c| (c.seat, game.bot_input(c.seat, TICK_DT)))
@@ -659,7 +659,7 @@ fn a_sharper_ghost_wins_more() {
             let mut game_sharp = GhostGallery::new(&seats, seed);
             std::mem::swap(&mut game, &mut game_sharp);
             let mut events = Vec::new();
-            for _ in 0..(60 * 100) {
+            for _ in 0..(60 * 230) {
                 let inputs: Vec<(u8, Input)> = seats
                     .iter()
                     .map(|c| (c.seat, game.bot_input(c.seat, TICK_DT)))

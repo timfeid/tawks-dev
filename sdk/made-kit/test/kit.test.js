@@ -97,14 +97,19 @@ test('the sample frames the Rust side checks are current', async () => {
   }
   const v = createView({ n: 99, t: 1 });
   v.ground('snow');
-  v.camera.follow(2, { half: 6 });
+  v.camera.follow(2, { half: 6, viewer: true });
+  v.path('rails', [[0, 0], [2, 3], [4, 3]], { width: 0.9, rails: true, color: 'dark' });
   v.box('wall', 1, 2, 3, 0.5, { color: 'stone', h: 2, yaw: 0.5 });
   v.ball('snowball', 0, 0, 2, { spin: 1.5, seat: 1, color: 'seat' });
   v.marker('goal', 3, 3, 1, { color: 'gold' });
-  v.player(2, { x: 1, z: 1, r: 0.6, yaw: 0 }, { pose: 'cheer' });
-  v.hud({ objective: 'All of it', alert: 'Now', timer: 12.5, scores: [{ seat: 2, score: 3, label: 'Ice' }], meter: { label: 'Power', value: 0.5 } });
+  v.player(2, { x: 1, z: 1, r: 0.6, yaw: 0 }, { pose: 'cheer', eye: 1.45 });
+  v.hud({
+    objective: 'All of it', alert: 'Now', timer: 12.5, scores: [{ seat: 2, score: 3, label: 'Ice' }], meter: { label: 'Power', value: 0.5 },
+    notes: [{ seat: 2, text: 'You hold the gate' }], choices: { id: 4, prompt: 'Which one?', options: ['This', 'That'], answer: 0 },
+  });
   v.sound('win');
-  v.burst(1, 1, 'gold');
+  v.burst(1, 1, 'gold', 1.2);
+  v.shot({ x: 0, y: 1.4, z: 0 }, { x: 0, y: 1, z: 6 }, { seconds: 0.15, drop: 9.8, color: 'pink' });
   frames.push(v.build());
   frames.push(diffFrame(frames[0], frames[1]));
   const json = JSON.stringify(frames, null, 1) + '\n';
@@ -138,4 +143,176 @@ test('drift turns right clockwise on screen and slides wide', () => {
   const heading = { x: Math.sin(b.yaw), z: Math.cos(b.yaw) };
   const speed = Math.hypot(b.vx, b.vz);
   assert.ok((b.vx * heading.x + b.vz * heading.z) / speed < 0.97, 'the velocity lags the heading');
+});
+
+test('first person helpers walk, climb and see along the kit yaw', async () => {
+  const { look, walk, fpBody, solid, castRay, rayUpright, canSee, groundAt } = await import('../src/core.js');
+  const ahead = look(0, 0);
+  assert.ok(Math.abs(ahead.z - 1) < 1e-9, 'yaw 0 looks along +z');
+  const b = fpBody(0, 0, { yaw: Math.PI / 2 });
+  for (let i = 0; i < 30; i++) walk(b, { x: 0, z: -1 }, 1 / 60);
+  assert.ok(b.x > 1 && Math.abs(b.z) < 1e-6, 'up walks the way it faces');
+  const r = fpBody(0, 0, { yaw: 0 });
+  for (let i = 0; i < 30; i++) walk(r, { x: 1, z: 0 }, 1 / 60);
+  assert.ok(r.x < -1, 'right strafes to the right of the view, which is -x when facing +z');
+  const step = solid(0, 8, 4, 12, { h: 0.2 });
+  const climber = fpBody(0, 0);
+  for (let i = 0; i < 60; i++) walk(climber, { x: 0, z: -1 }, 1 / 60, { solids: [step] });
+  assert.equal(climber.y, 0.2, 'a low step is walked up');
+  const wall = solid(0, 3, 4, 1, { h: 3 });
+  const blocked = fpBody(0, 0);
+  for (let i = 0; i < 90; i++) walk(blocked, { x: 0, z: -1 }, 1 / 60, { solids: [wall], bounds: { w: 20, d: 20 } });
+  assert.ok(blocked.z < 2.5 - 0.4, 'a wall stops it');
+  const jumper = fpBody(0, 0);
+  walk(jumper, null, 1 / 60, { jump: true });
+  assert.ok(jumper.y > 0 && !jumper.ground, 'jump leaves the floor');
+  const eye = { x: 0, y: 1.4, z: 0 };
+  assert.ok(Math.abs(castRay(eye, ahead, { solids: [wall] }) - 2.5) < 1e-6, 'the ray stops at the wall');
+  assert.ok(Math.abs(rayUpright(eye, ahead, { x: 0, y: 0, z: 5, r: 0.5, h: 1.7 }) - 4.5) < 1e-6, 'and finds a player behind it');
+  assert.equal(canSee(eye, { x: 0, y: 1, z: 5 }, { solids: [wall] }), false);
+  assert.equal(groundAt([step], 0, 8), 0.2);
+});
+
+test('a track gives points along its length', async () => {
+  const { track } = await import('../src/core.js');
+  const t = track([[0, 0], [0, 10], [10, 10]]);
+  assert.equal(t.length, 20);
+  const mid = t.at(15);
+  assert.ok(Math.abs(mid.x - 5) < 1e-9 && Math.abs(mid.z - 10) < 1e-9);
+  assert.ok(Math.abs(mid.yaw - Math.PI / 2) < 1e-9);
+});
+
+test('the view draws paths, eyes, notes, choices and shots', () => {
+  const v = createView();
+  v.path('rail', [[0, 0], [1, 2], [3, 3]], { width: 0.9, rails: true, color: 'dark' });
+  v.player(1, { x: 0, z: 0 }, { eye: 1.45 });
+  v.camera.eyes({ halfX: 20, halfZ: 20 });
+  v.hud({ objective: 'x', notes: [{ seat: 1, text: 'You attack' }], choices: { id: 3, prompt: 'Which?', options: ['a', 'b'], answer: 1 } });
+  v.shot({ x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 5 }, { seconds: 0.1, drop: 9.8, color: 'pink' });
+  v.burst(0, 0, 'red', 2);
+  const f = v.build();
+  assert.equal(f.entities[0].kind, 'path');
+  assert.equal(f.entities[0].rails, true);
+  assert.equal(f.entities[1].h, 1.45);
+  assert.equal(f.camera.eyes, true);
+  assert.equal(f.hud.choices.answer, 1);
+  assert.equal(f.effects[0].kind, 'shot');
+  assert.equal(f.effects[1].y, 2);
+  assert.throws(() => createView().path('p', [[0, 0]]), /at least 2/);
+  assert.throws(() => createView().hud({ choices: { id: 1, prompt: '', options: ['a'] } }), /2 to/);
+});
+
+test('the runner hands games look, picks, the new buttons and direction taps', () => {
+  const game = defineGame({
+    meta: { name: 'Probe', rules: 'r', players: [1, 1], controls: 'first_person', seconds: 10 },
+    setup: () => ({ log: [] }),
+    tick(state, ctx) {
+      const i = ctx.input(1);
+      state.log.push({ look: i.look, pick: i.picked(), jump: i.pressed('jump'), up: i.pressed('up') });
+    },
+    bot: () => ({}),
+    view(state, v) {
+      v.player(1, { x: 0, z: 0 });
+    },
+  });
+  const run = createRunner(game, { seats: [{ seat: 1, name: 'a' }] });
+  run.input(1, { move: { x: 0, z: -1 }, look: { yaw: 7, pitch: 3 }, presses: { jump: 1, pick: 1 }, pick: 2, held: { jump: true } });
+  run.step();
+  run.step();
+  const [first, second] = run.state().log;
+  assert.ok(Math.abs(first.look.yaw - (7 - 2 * Math.PI)) < 1e-9, 'the yaw wraps');
+  assert.equal(first.look.pitch, 1.45, 'the pitch is clamped');
+  assert.equal(first.pick, 2);
+  assert.equal(first.jump, true);
+  assert.equal(first.up, true, 'pushing up is a tap of up');
+  assert.equal(second.pick, null, 'a pick counts once');
+  assert.equal(second.up, false);
+});
+
+test('an index of solids gives the same answers as the list', async () => {
+  const { solidIndex, solid, castRay, walk, fpBody, look, groundAt, seeded } = await import('../src/core.js');
+  const rand = seeded(3);
+  const solids = Array.from({ length: 80 }, () => solid((rand() - 0.5) * 50, (rand() - 0.5) * 50, 0.5 + rand() * 4, 0.5 + rand() * 4, { y: rand() < 0.2 ? 2 : 0, h: 0.2 + rand() * 3 }));
+  const index = solidIndex(solids);
+  for (let i = 0; i < 200; i++) {
+    const o = { x: (rand() - 0.5) * 50, y: 0.3 + rand() * 3, z: (rand() - 0.5) * 50 };
+    const d = look(rand() * 7, (rand() - 0.5) * 0.6);
+    assert.ok(Math.abs(castRay(o, d, { solids, range: 60 }) - castRay(o, d, { solids: index, range: 60 })) < 1e-9);
+    assert.equal(groundAt(solids, o.x, o.z), groundAt(index, o.x, o.z));
+  }
+  const a = fpBody(0, 0);
+  const b = fpBody(0, 0);
+  for (let i = 0; i < 300; i++) {
+    const move = { x: Math.sin(i / 20), z: -1 };
+    walk(a, move, 1 / 60, { solids });
+    walk(b, move, 1 / 60, { solids: index });
+  }
+  assert.deepEqual(a, b);
+});
+
+test('classic shooting games only apply gravity drop to paintball modes', async () => {
+  const [
+    { default: shooter },
+    { default: speedball },
+    { default: popgun },
+    { default: ricochet },
+    { default: retake },
+    { default: target },
+  ] = await Promise.all([
+    import('../classics/shooter.js'),
+    import('../classics/speedball.js'),
+    import('../classics/popgun.js'),
+    import('../classics/ricochet.js'),
+    import('../classics/retake.js'),
+    import('../classics/target.js'),
+  ]);
+
+  const fireLineShot = (game, { from, to, yaw, playerCount = 2 }) => {
+    const seats = Array.from({ length: playerCount }, (_, i) => ({ seat: i + 1, name: `P${i + 1}`, bot: false }));
+    const run = createRunner(game, { seats, seed: 1 });
+    const state = run.state();
+    if ('time' in state) state.time = 20;
+    if ('fuse' in state) state.fuse = 30;
+    Object.assign(state.fighters[0], { x: from[0], y: 0, z: from[1], yaw, pitch: 0, crouch: false });
+    if (to) Object.assign(state.fighters[1], { x: to[0], y: 0, z: to[1], yaw: 0, pitch: 0, crouch: false, hp: 150 });
+    run.input(1, { move: { x: 0, z: 0 }, look: { yaw, pitch: 0 }, held: { action: true }, presses: { action: 1 } });
+    run.step();
+    const frame = run.frame();
+    const shot = frame.effects.find((e) => e.kind === 'shot');
+    assert.ok(shot, `${game.meta.name} should emit a shot effect`);
+    return { shot, state };
+  };
+
+  // Paint Blasters & Speedball apply 9.8 m/s^2 paintball drop over distance.
+  for (const [game, from, to, yaw] of [
+    [shooter, [5, -15], [5, 10], 0],
+    [speedball, [-10, -15], [10, -15], Math.PI / 2],
+  ]) {
+    const { shot } = fireLineShot(game, { from, to, yaw });
+    assert.equal(shot.drop, 9.8, `${game.meta.name} should emit drop=9.8`);
+    assert.ok(shot.y2 < 1.45 - 0.5, `${game.meta.name} shot should drop over distance (got y2=${shot.y2})`);
+  }
+
+  // Popgun Knockout, Ricochet Rumble, and Site Retake shoot straight to crosshair with zero drop.
+  for (const [game, from, to, yaw, playerCount] of [
+    [popgun, [-10, 9], [10, 9], Math.PI / 2, 2],
+    [ricochet, [-20, 12], [-2, 12], Math.PI / 2, 2],
+    [retake, [-12, 22], [12, 22], Math.PI / 2, 4],
+  ]) {
+    const { shot, state } = fireLineShot(game, { from, to, yaw, playerCount });
+    assert.equal(shot.drop, 0, `${game.meta.name} should emit drop=0`);
+    assert.ok(Math.abs(shot.y2 - 1.45) < 1e-3, `${game.meta.name} shot should hit at eye height (got y2=${shot.y2})`);
+    assert.ok(
+      Math.hypot(shot.x2 - to[0], shot.z2 - to[1]) <= 0.6,
+      `${game.meta.name} straight shot should hit rival at (${to[0]}, ${to[1]}), landed at (${shot.x2}, ${shot.z2})`,
+    );
+    assert.ok(state.fighters[1].hp < 150, `${game.meta.name} rival should take damage`);
+  }
+
+  // Target Frenzy shoots straight down the lane at eye height with zero drop.
+  {
+    const { shot } = fireLineShot(target, { from: [-3.5, 27], to: null, yaw: Math.PI });
+    assert.equal(shot.drop, 0, 'Target Frenzy should emit drop=0');
+    assert.ok(Math.abs(shot.y2 - 1.45) < 1e-3, `Target Frenzy shot should stay at eye height (got y2=${shot.y2})`);
+  }
 });

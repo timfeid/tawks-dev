@@ -1,0 +1,2910 @@
+// ChatPane.forma — 1:1 Tawks `chat-area.svelte` + `message-area.svelte` + `message-head.svelte`
+// Sticky pill toolbar (Echo Chamber + HelpTip + Search + Files + Pinned), author-grouped timeline
+// with `size-9` avatars & `pl-13` continuation rows, inline search, thread reply drawer,
+// reactions, inline edit, and real Tawks composer (Paperclip + Mono input + Emoji/GIF/Game invite).
+
+use crate::{
+    ChatMessageBody, ChatMessageBodyProps, ChatMsg, DmBannerInfo, GroupedChatMsg, ProfileCharView,
+    ProfileCharViewProps, TypingIndicator, TypingIndicatorProps, TypingUser,
+};
+use std::collections::HashMap;
+
+props {
+    bind active_hub: String,
+    bind active_channel: String,
+    bind messages: Vec<ChatMsg>,
+    bind echo_chamber: bool,
+    bind compact_mode: bool,
+    bind show_userlist: bool,
+    bind search_open: bool,
+    bind settings_open: bool,
+    bind settings_tab: String,
+}
+
+state {
+    draft: String = String::new(),
+    typing_users: HashMap<String, TypingUser> = crate::seed_typing_users(),
+    pins_open: bool = false,
+    help_open: bool = false,
+    chat_search_open: bool = false,
+    chat_search_query: String = String::new(),
+    editing_id: String = String::new(),
+    edit_draft: String = String::new(),
+    emoji_open: bool = false,
+    gif_open: bool = false,
+    gif_query: String = String::new(),
+    gif_results: Vec<(String, String, String)> = Vec::new(),
+    gif_loading: bool = false,
+    gif_error: String = String::new(),
+    pending_attachments: Vec<crate::stack::UploadedAttachment> = Vec::new(),
+    uploading_attachments: usize = 0,
+    file_hovering: bool = false,
+    invite_open: bool = false,
+    reacting_msg_id: String = String::new(),
+    reacting_rx_msg_id: String = String::new(),
+    thread_parent_id: String = String::new(),
+    thread_anchor_y: f32 = 12.0,
+    thread_draft: String = String::new(),
+    thread_also_channel: bool = false,
+    thread_emoji_open: bool = false,
+    thread_gif_open: bool = false,
+    thread_replies: HashMap<String, Vec<ChatMsg>> = HashMap::new(),
+    ctx_msg_id: String = String::new(),
+    view_tab: String = "chat".to_string(),
+    emoji_groups: Vec<crate::EmojiGroupDef> = crate::emoji_picker_groups(),
+    slash_commands: Vec<crate::SlashCommandDef> = crate::get_slash_commands(),
+    ac_idx: usize = 0,
+    ac_dismissed_text: String = String::new(),
+    library_files: Vec<(String, String, String)> = Vec::new(),
+    group_rename_draft: String = String::new(),
+    is_mobile: bool = forma_core::is_mobile_viewport(),
+    cosmetics_rev: u64 = 0,
+}
+
+effect {
+    forma_core::on_viewport_resize(move |w, _h| {
+        let m = w < 768.0;
+        is_mobile = m;
+    });
+    forma_core::set_file_hover_handler(move |hovering| {
+        file_hovering = hovering;
+    });
+    forma_core::set_file_drop_handler(move |path| {
+        upload_attachment_files(vec![path]);
+    });
+    if crate::stack::is_live_api() && !crate::stack::is_guest_session() {
+        forma_core::spawn_bg(move || {
+            let cmds = crate::refresh_slash_commands_live();
+            forma_core::post_ui_task(move || {
+                slash_commands = cmds;
+            });
+        });
+    }
+    forma_core::on_cleanup(|| {
+        forma_core::clear_file_hover_handler();
+        forma_core::clear_file_drop_handler();
+    });
+}
+
+effect {
+    let hub = active_hub;
+    let ch = active_channel;
+    let dm = crate::lookup_dm_banner(&hub, &ch);
+    view_tab = if dm.is_group { "home".into() } else { "chat".into() };
+    group_rename_draft = dm.display_name.clone();
+    let loaded = crate::load_channel_messages_in_hub(&hub, &ch);
+    if let Some(last_msg) = loaded.last() {
+        if !last_msg.id.is_empty() {
+            if let Some(cid) = crate::lookup_channel_meta_in_hub(&hub, &ch).and_then(|m| m.chat_id) {
+                let mid = last_msg.id.clone();
+                forma_core::spawn_bg(move || {
+                    crate::stack::update_read_marker(&cid, &mid);
+                });
+            }
+        }
+    }
+    messages = loaded;
+    if !dm.is_group && std::env::var_os("FORMA_PARITY_PORT").is_none() {
+        forma_core::post_ui_task(|| {
+            forma_core::focus_first_input();
+        });
+    }
+    pins_open = false;
+    help_open = false;
+    chat_search_open = false;
+    chat_search_query = String::new();
+    editing_id = String::new();
+    emoji_open = false;
+    gif_open = false;
+    gif_query = String::new();
+    gif_error = String::new();
+    pending_attachments = Vec::new();
+    uploading_attachments = 0;
+    file_hovering = false;
+    invite_open = false;
+    reacting_msg_id = String::new();
+    reacting_rx_msg_id = String::new();
+    thread_parent_id = String::new();
+    thread_draft = String::new();
+    thread_also_channel = false;
+    thread_emoji_open = false;
+    thread_gif_open = false;
+    thread_replies = HashMap::new();
+    ctx_msg_id = String::new();
+    ac_idx = 0;
+    ac_dismissed_text = String::new();
+    library_files = Vec::new();
+    crate::bind_live_chat_handlers_in_hub(
+        hub,
+        ch,
+        move |incoming| messages.update(|list| crate::merge_incoming_msg(list, incoming)),
+        move |uid| typing_users.update(|map| crate::set_typing_user(map, uid)),
+        move |uid| typing_users.update(|map| { map.remove(&uid); }),
+        move |mid, em, added, is_me| messages.update(|list| crate::apply_ws_reaction(list, &mid, &em, added, is_me)),
+        move |mid, pinned| messages.update(|list| crate::apply_ws_pin(list, &mid, pinned)),
+    );
+}
+
+effect {
+    let tab = view_tab;
+    let hub = active_hub;
+    let ch = active_channel;
+    if tab == "chat" {
+        if std::env::var_os("FORMA_PARITY_PORT").is_none() {
+            forma_core::post_ui_task(|| {
+                forma_core::focus_first_input();
+            });
+        }
+    } else if tab == "files" {
+        if let Some(cid) = crate::lookup_channel_meta_in_hub(&hub, &ch).and_then(|m| m.chat_id) {
+            forma_core::spawn_bg(move || {
+                let mut files: Vec<(String, String, String)> = Vec::new();
+                if let Some(v) = crate::stack::fetch_chat_library(&cid, "files", None) {
+                    if let Some(arr) = v.get("items").and_then(|a| a.as_array()).or_else(|| v.as_array()) {
+                        for it in arr.iter().take(40) {
+                            let name = it.get("filename").or_else(|| it.get("name")).or_else(|| it.get("title")).and_then(|x| x.as_str()).unwrap_or("Shared file").to_string();
+                            let url = it.get("url").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            let who = it.pointer("/user/display_name").or_else(|| it.pointer("/user/username")).and_then(|x| x.as_str()).unwrap_or("member").to_string();
+                            files.push((name, url, who));
+                        }
+                    }
+                }
+                forma_core::post_ui_task(move || {
+                    library_files = files;
+                });
+            });
+        }
+    }
+}
+
+effect {
+    let d = draft;
+    ac_idx = 0;
+    if d.len() == 1 || (d.len() > 1 && d.len() % 12 == 0) {
+        crate::notify_chat_typing_in_hub(&active_hub, &active_channel);
+    }
+}
+
+effect {
+    let s_open = search_open;
+    let st_open = settings_open;
+    if !s_open && !st_open {
+        forma_core::set_composer_key_handler(move |key| {
+            // 1. Composer & Editor Markdown formatting shortcuts (`markdown-wrap.ts`) + Upload shortcut
+            match key {
+                "ctrl+b" => return forma_core::wrap_focused_input_selection("**"),
+                "ctrl+i" => return forma_core::wrap_focused_input_selection("*"),
+                "ctrl+e" => return forma_core::wrap_focused_input_selection("`"),
+                "ctrl+shift+s" | "ctrl+shift+x" => return forma_core::wrap_focused_input_selection("~~"),
+                "ctrl+u" => {
+                    pick_attachments();
+                    return true;
+                }
+                _ => {}
+            }
+
+            // 2. Escape cancels active inline message editing (`message-editor.svelte:50`)
+            let cur_edit_id = editing_id.get_untracked();
+            if !cur_edit_id.is_empty() && key == "escape" {
+                editing_id = String::new();
+                edit_draft = String::new();
+                forma_core::post_ui_task(|| {
+                    forma_core::focus_input_with_class("ChatPane::input");
+                });
+                return true;
+            }
+
+            // 3. Autocomplete keyboard navigation (priority: :emoji: -> @mention -> /slash)
+            let cur_draft = draft.get_untracked();
+            let cur_dismissed = ac_dismissed_text.get_untracked();
+            let caret = forma_core::focused_input_caret().unwrap_or_else(|| cur_draft.chars().count());
+            let ac_allowed = cur_draft != cur_dismissed;
+
+            if ac_allowed {
+                // 3a. :emoji: autocomplete
+                if let Some((start_ch, end_ch, q)) = crate::detect_emoji_query(&cur_draft, caret) {
+                    let list = crate::filter_emoji_suggestions(&q);
+                    if !list.is_empty() {
+                        let cur_i = ac_idx.get_untracked().min(list.len() - 1);
+                        match key {
+                            "up" => {
+                                ac_idx = if cur_i > 0 { cur_i - 1 } else { list.len() - 1 };
+                                return true;
+                            }
+                            "down" => {
+                                ac_idx = if cur_i + 1 < list.len() { cur_i + 1 } else { 0 };
+                                return true;
+                            }
+                            "tab" | "enter" => {
+                                let chosen = format!("{} ", list[cur_i].emoji);
+                                if !forma_core::replace_focused_input_range(start_ch, end_ch, &chosen) {
+                                    draft = crate::replace_char_range(&cur_draft, start_ch, end_ch, &chosen);
+                                }
+                                ac_idx = 0;
+                                return true;
+                            }
+                            "escape" => {
+                                ac_dismissed_text = cur_draft;
+                                return true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+
+                // 3b. @mention autocomplete
+                if let Some((start_ch, end_ch, q)) = crate::detect_mention_query(&cur_draft, caret) {
+                    let hub_now = active_hub.get_untracked();
+                    let ch_now = active_channel.get_untracked();
+                    let list = crate::filter_mention_candidates(&hub_now, &ch_now, &q);
+                    if !list.is_empty() {
+                        let cur_i = ac_idx.get_untracked().min(list.len() - 1);
+                        match key {
+                            "up" => {
+                                ac_idx = if cur_i > 0 { cur_i - 1 } else { list.len() - 1 };
+                                return true;
+                            }
+                            "down" => {
+                                ac_idx = if cur_i + 1 < list.len() { cur_i + 1 } else { 0 };
+                                return true;
+                            }
+                            "tab" | "enter" => {
+                                let chosen = format!("@{} ", list[cur_i].handle);
+                                if !forma_core::replace_focused_input_range(start_ch, end_ch, &chosen) {
+                                    draft = crate::replace_char_range(&cur_draft, start_ch, end_ch, &chosen);
+                                }
+                                ac_idx = 0;
+                                return true;
+                            }
+                            "escape" => {
+                                ac_dismissed_text = cur_draft;
+                                return true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+
+                // 3c. /slash command menu
+                let trimmed = cur_draft.trim_start();
+                if trimmed.starts_with('/') {
+                    let all_cmds = slash_commands.get_untracked();
+                    let list = crate::filter_slash_commands(&all_cmds, &cur_draft);
+                    let has_space_after_cmd = trimmed.chars().any(char::is_whitespace);
+                    if !list.is_empty() {
+                        let cur_i = ac_idx.get_untracked().min(list.len() - 1);
+                        match key {
+                            "up" => {
+                                ac_idx = if cur_i > 0 { cur_i - 1 } else { list.len() - 1 };
+                                return true;
+                            }
+                            "down" => {
+                                ac_idx = if cur_i + 1 < list.len() { cur_i + 1 } else { 0 };
+                                return true;
+                            }
+                            "tab" => {
+                                let cmd = &list[cur_i];
+                                let next_d = format!("/{} ", cmd.command);
+                                draft = next_d.clone();
+                                ac_idx = 0;
+                                forma_core::focus_input_with_class("ChatPane::input");
+                                return true;
+                            }
+                            "enter" if !has_space_after_cmd => {
+                                let cmd = list[cur_i].clone();
+                                if cmd.args.is_empty() {
+                                    draft = format!("/{}", cmd.command);
+                                    send_message();
+                                } else {
+                                    draft = format!("/{} ", cmd.command);
+                                    forma_core::focus_input_with_class("ChatPane::input");
+                                }
+                                ac_idx = 0;
+                                return true;
+                            }
+                            "escape" => {
+                                ac_dismissed_text = cur_draft;
+                                return true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+
+            // 4. Up arrow on empty composer starts editing your newest message (`message-area.svelte:510`)
+            if key == "up"
+                && cur_edit_id.is_empty()
+                && cur_draft.is_empty()
+                && pending_attachments.get_untracked().is_empty()
+                && thread_parent_id.get_untracked().is_empty()
+            {
+                let ch_now = active_channel.get_untracked();
+                let msgs = messages.get_untracked();
+                if let Some(last_mine) = msgs
+                    .iter()
+                    .rev()
+                    .find(|m| m.channel == ch_now && m.is_mine && !m.id.is_empty())
+                {
+                    start_editing_message(last_mine.id.clone(), last_mine.body.clone());
+                    return true;
+                }
+            }
+
+            false
+        });
+        forma_core::on_cleanup(|| {
+            forma_core::clear_composer_key_handler();
+        });
+    } else {
+        forma_core::clear_composer_key_handler();
+    }
+}
+
+effect {
+    let mut ids: Vec<String> = messages
+        .iter()
+        .filter(|m| !m.author_id.is_empty())
+        .map(|m| m.author_id.clone())
+        .collect();
+    let my_id = crate::seed_current_user().id;
+    if !my_id.is_empty() {
+        ids.push(my_id);
+    }
+    ids.sort();
+    ids.dedup();
+    if !ids.is_empty() {
+        crate::shell_data::prefetch_cosmetics_loadouts_bg(
+            ids,
+            Some(Box::new(move || {
+                cosmetics_rev.update(|v| *v = v.wrapping_add(1));
+            })),
+        );
+    }
+}
+
+effect {
+    let open = gif_open || thread_gif_open;
+    let q = gif_query;
+    if open {
+        let seq = crate::stack::next_gif_search_seq();
+        gif_loading = true;
+        gif_error = String::new();
+        forma_core::spawn_bg(move || {
+            if !q.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(260));
+                if !crate::stack::is_latest_gif_search_seq(seq) {
+                    return;
+                }
+            }
+            let res = crate::stack::search_gifs(&q, 27);
+            forma_core::post_ui_task(move || {
+                if !crate::stack::is_latest_gif_search_seq(seq) {
+                    return;
+                }
+                gif_loading = false;
+                match res {
+                    Ok(list) => {
+                        gif_results = list;
+                        gif_error = String::new();
+                    }
+                    Err(e) => {
+                        gif_error = e;
+                    }
+                }
+            });
+        });
+    }
+}
+
+derived {
+    dm_info: DmBannerInfo = {
+        let hub = active_hub;
+        let ch = active_channel;
+        crate::lookup_dm_banner(&hub, &ch)
+    },
+    grouped_messages: Vec<GroupedChatMsg> = {
+        let _ = cosmetics_rev;
+        let ch = active_channel;
+        let echo = echo_chamber;
+        let q = if chat_search_open { chat_search_query } else { String::new() };
+        crate::group_visible_messages(&messages, &ch, echo, &q)
+    },
+    pinned_messages: Vec<ChatMsg> = {
+        let ch = active_channel;
+        messages
+            .iter()
+            .filter(|m| m.channel == ch && m.pinned)
+            .cloned()
+            .collect()
+    },
+    msg_count: usize = grouped_messages.len(),
+    pin_count: usize = pinned_messages.len(),
+    echo_label: String = {
+        if echo_chamber {
+            "ECHO CHAMBER ON".into()
+        } else {
+            "ECHO CHAMBER OFF".into()
+        }
+    },
+    emoji_ac_match: Option<(usize, usize, String)> = {
+        let d = draft;
+        let dismissed = ac_dismissed_text;
+        if d == dismissed {
+            None
+        } else {
+            let caret = forma_core::focused_input_caret().unwrap_or_else(|| d.chars().count());
+            crate::detect_emoji_query(&d, caret)
+        }
+    },
+    emoji_suggestions: Vec<crate::EmojiSuggestionDef> = {
+        match emoji_ac_match.clone() {
+            Some((_, _, q)) => crate::filter_emoji_suggestions(&q),
+            None => Vec::new(),
+        }
+    },
+    show_emoji_ac: bool = !emoji_suggestions.is_empty(),
+    mention_ac_match: Option<(usize, usize, String)> = {
+        let d = draft;
+        let dismissed = ac_dismissed_text;
+        if d == dismissed || show_emoji_ac {
+            None
+        } else {
+            let caret = forma_core::focused_input_caret().unwrap_or_else(|| d.chars().count());
+            crate::detect_mention_query(&d, caret)
+        }
+    },
+    mention_suggestions: Vec<crate::MentionCandidateDef> = {
+        let hub = active_hub;
+        let ch = active_channel;
+        match mention_ac_match.clone() {
+            Some((_, _, q)) => crate::filter_mention_candidates(&hub, &ch, &q),
+            None => Vec::new(),
+        }
+    },
+    show_mention_ac: bool = !show_emoji_ac && !mention_suggestions.is_empty(),
+    filtered_slash_commands: Vec<crate::SlashCommandDef> = {
+        let d = draft;
+        let all = slash_commands;
+        crate::filter_slash_commands(&all, &d)
+    },
+    show_slash_menu: bool = {
+        let d = draft;
+        let dismissed = ac_dismissed_text;
+        let t = d.trim_start();
+        d != dismissed && !show_emoji_ac && !show_mention_ac && t.starts_with('/') && !filtered_slash_commands.is_empty()
+    },
+    active_thread_replies: Vec<ChatMsg> = {
+        let pid = thread_parent_id;
+        crate::thread_replies_for(&thread_replies, &pid)
+    },
+    active_thread_count_label: String = {
+        let n = active_thread_replies.len();
+        if n == 0 {
+            "No replies yet".into()
+        } else if n == 1 {
+            "1 reply".into()
+        } else {
+            format!("{} replies", n)
+        }
+    },
+}
+
+fn start_editing_message(mid: String, body: String) {
+    editing_id = mid;
+    edit_draft = body;
+    ctx_msg_id = String::new();
+    forma_core::post_ui_task(|| {
+        forma_core::focus_input_with_class("ChatPane::edit_input");
+    });
+}
+
+fn open_thread(pid: String) {
+    if pid.is_empty() {
+        return;
+    }
+    if thread_parent_id == pid {
+        thread_parent_id = String::new();
+        return;
+    }
+    let anchor_y = forma_core::with_ui(|ui| {
+        let shell_y = ui
+            .nodes
+            .iter()
+            .find(|(_, n)| n.classes.iter().any(|c| *c == "ChatPane::chat_shell"))
+            .map(|(_, n)| n.rect.y)
+            .unwrap_or(0.0);
+        let row_mid = ui
+            .hovered_chain
+            .iter()
+            .rev()
+            .filter_map(|&id| ui.nodes.get(id))
+            .find(|n| {
+                n.classes
+                    .iter()
+                    .any(|c| *c == "ChatPane::msg_row_head" || *c == "ChatPane::msg_row_cont")
+            })
+            .map(|n| n.rect.y + n.rect.h.min(48.0) * 0.5)
+            .unwrap_or_else(|| {
+                if ui.last_pointer.1 > 0.0 {
+                    ui.last_pointer.1
+                } else {
+                    shell_y + 52.0
+                }
+            });
+        (row_mid - shell_y).max(12.0)
+    });
+    reacting_msg_id = String::new();
+    reacting_rx_msg_id = String::new();
+    ctx_msg_id = String::new();
+    thread_anchor_y = anchor_y;
+    thread_parent_id = pid.clone();
+    let ch = active_channel;
+    let already_loaded = thread_replies.contains_key(&pid);
+    if !already_loaded {
+        let loaded = crate::load_thread_replies(&ch, &pid);
+        thread_replies.update(|map| {
+            map.insert(pid.clone(), loaded);
+        });
+    }
+}
+
+effect {
+    let pid = thread_parent_id;
+    let anchor_y = thread_anchor_y;
+    let replies_map = thread_replies;
+    let reply_count = replies_map.get(&pid).map(|v| v.len()).unwrap_or(0);
+    if pid.is_empty() {
+        return;
+    }
+    // Exact `thread-panel.svelte:113-125`: float the thread bubble beside the clicked message row,
+    // clamped cleanly inside `ChatPane::chat_shell` (PAD = 12px, NOTCH = 40px) inside a full-viewport
+    // click-outside Overlay so clicking anywhere outside the bubble (or pressing Escape) closes it!
+    let apply_pos = move || {
+        forma_core::with_ui(|ui| {
+            let (vw, _vh) = forma_core::viewport_size();
+            let shell_rect = ui
+                .nodes
+                .iter()
+                .find(|(_, n)| n.classes.iter().any(|c| *c == "ChatPane::chat_shell"))
+                .map(|(_, n)| n.rect)
+                .unwrap_or(forma_core::Rect {
+                    x: 352.0,
+                    y: 32.0,
+                    w: (vw - 632.0).max(320.0),
+                    h: 640.0,
+                });
+            let shell_h = shell_rect.h.max(220.0);
+            let layer_id = ui
+                .nodes
+                .iter()
+                .find(|(_, n)| n.classes.iter().any(|c| *c == "ChatPane::thread_layer"))
+                .map(|(id, _)| id);
+            let est_h: f32 = (190.0f32 + reply_count as f32 * 52.0f32).min(520.0f32);
+            let pop_h: f32 = ui
+                .nodes
+                .iter()
+                .find(|(_, n)| n.classes.iter().any(|c| *c == "ChatPane::thread_popout"))
+                .map(|(_, n)| {
+                    if n.rect.h > 40.0 {
+                        n.rect.h
+                    } else if n.intrinsic_h > 40.0 {
+                        n.intrinsic_h
+                    } else {
+                        est_h
+                    }
+                })
+                .unwrap_or(est_h);
+            if let Some(lid) = layer_id {
+                let pad_edge = 12.0f32;
+                let notch = 40.0f32;
+                let room = (shell_h - pop_h - pad_edge).max(pad_edge);
+                let rel_top = (anchor_y - notch).clamp(pad_edge, room);
+                let abs_top = (shell_rect.y + rel_top).max(pad_edge).round();
+                let abs_right = (vw - (shell_rect.x + shell_rect.w) + pad_edge).max(pad_edge).round();
+                ui.set_pad(lid, forma_core::Edges::trbl(abs_top, abs_right, 12.0, 12.0));
+            }
+        });
+    };
+    forma_core::post_ui_task(move || {
+        apply_pos();
+        // Second pass after layout settles with exact rendered `thread_popout.rect.h`
+        forma_core::post_ui_task(apply_pos);
+    });
+}
+
+fn upload_attachment_files(paths: Vec<std::path::PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let hub = active_hub;
+    let ch = active_channel;
+    let Some(chat_id) = crate::lookup_channel_meta_in_hub(&hub, &ch)
+        .or_else(|| crate::lookup_channel_meta(&ch))
+        .and_then(|m| m.chat_id)
+    else {
+        crate::tawks_runtime::toast_error("Cannot upload here — no active chat channel");
+        return;
+    };
+    let count = paths.len();
+    uploading_attachments = uploading_attachments + count;
+    for path in paths {
+        let cid = chat_id.clone();
+        let fname = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        forma_core::spawn_bg(move || {
+            let res = crate::attachments::upload_local_file(&cid, &path);
+            forma_core::post_ui_task(move || {
+                uploading_attachments = uploading_attachments.saturating_sub(1);
+                match res {
+                    Ok(att) => {
+                        pending_attachments.update(|list| list.push(att));
+                    }
+                    Err(e) => {
+                        crate::tawks_runtime::toast_error(&format!("Failed to upload {fname}: {e}"));
+                    }
+                }
+            });
+        });
+    }
+}
+
+fn pick_attachments() {
+    crate::attachments::open_file_picker(move |paths| {
+        if paths.is_empty() {
+            return;
+        }
+        forma_core::post_ui_task(move || {
+            upload_attachment_files(paths);
+        });
+    });
+}
+
+fn send_message() {
+    let text = draft.trim().to_string();
+    let atts = pending_attachments.clone();
+    if text.is_empty() && atts.is_empty() {
+        return;
+    }
+    let hub = active_hub;
+    let ch = active_channel;
+    let chat_id_opt = crate::lookup_channel_meta_in_hub(&hub, &ch)
+        .or_else(|| crate::lookup_channel_meta(&ch))
+        .and_then(|m| m.chat_id);
+    let niche_id_opt = crate::niche_uuid_for_hub(&hub);
+
+    if text.starts_with('/') && atts.is_empty() {
+        let cmd_word = text
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        let rest_args = text
+            .trim_start_matches('/')
+            .split_once(char::is_whitespace)
+            .map(|(_, r)| r.trim().to_string())
+            .unwrap_or_default();
+
+        // 1. `/poll question | choice | choice`
+        if cmd_word == "poll" {
+            if rest_args.is_empty() {
+                crate::tawks_runtime::toast_error("Use /poll question | choice | choice");
+                return;
+            }
+            if let Some(cid) = chat_id_opt {
+                draft = String::new();
+                forma_core::spawn_bg(move || {
+                    let res = crate::stack::create_chat_poll(&cid, &rest_args);
+                    forma_core::post_ui_task(move || match res {
+                        Ok(_) => crate::tawks_runtime::toast_success("Poll created!"),
+                        Err(e) => crate::tawks_runtime::toast_error(&format!("Poll failed: {e}")),
+                    });
+                });
+                return;
+            } else {
+                crate::tawks_runtime::toast_error("Polls require a live chat channel");
+                return;
+            }
+        }
+
+        // 2. `/give @user amount [reason]`
+        if cmd_word == "give" {
+            match crate::parse_give_command(&text) {
+                Ok((recipient, amount, reason)) => {
+                    draft = String::new();
+                    let req_id = format!(
+                        "forma-give-{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos())
+                            .unwrap_or(0)
+                    );
+                    forma_core::spawn_bg(move || {
+                        let res = crate::stack::give_tickets(
+                            &recipient,
+                            amount,
+                            reason.as_deref(),
+                            &req_id,
+                        );
+                        forma_core::post_ui_task(move || match res {
+                            Ok(val) => {
+                                let who = val
+                                    .get("recipient_name")
+                                    .and_then(|v| v.as_str())
+                                    .filter(|s| !s.is_empty())
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| format!("@{recipient}"));
+                                let unit = if amount == 1 { "ticket" } else { "tickets" };
+                                crate::tawks_runtime::toast_success(&format!("Gave {amount} {unit} to {who}"));
+                            }
+                            Err(e) => crate::tawks_runtime::toast_error(&e),
+                        });
+                    });
+                    return;
+                }
+                Err(e) => {
+                    crate::tawks_runtime::toast_error(&e);
+                    return;
+                }
+            }
+        }
+
+        // 3. Feedback commands (`/bug`, `/feature`, `/idea`, `/improve`, `/feedback`)
+        if matches!(cmd_word.as_str(), "bug" | "feature" | "idea" | "improve" | "feedback") {
+            draft = String::new();
+            if rest_args.is_empty() {
+                active_hub = "requests".into();
+                active_channel = "Requests".into();
+                return;
+            }
+            let kind = cmd_word.clone();
+            let body = rest_args.clone();
+            forma_core::spawn_bg(move || {
+                let res = crate::stack::submit_feedback_request(&kind, &body);
+                forma_core::post_ui_task(move || match res {
+                    Ok(_) => crate::tawks_runtime::toast_success(&format!("Submitted /{kind} feedback!")),
+                    Err(e) => crate::tawks_runtime::toast_error(&format!("Feedback failed: {e}")),
+                });
+            });
+            return;
+        }
+
+        // 4. `/play <song>` (lobby music)
+        if cmd_word == "play" {
+            let snap = crate::lobby_rtc::snapshot();
+            if snap.joined_lobby_id.is_empty() {
+                crate::tawks_runtime::toast_error("Join a lobby first to play music");
+                return;
+            }
+            draft = String::new();
+            crate::lobby_rtc::start_lobby_music();
+            if rest_args.is_empty() {
+                crate::tawks_runtime::toast_info("Started lobby music");
+            } else {
+                crate::tawks_runtime::toast_info(&format!("Started lobby music for \"{rest_args}\""));
+            }
+            return;
+        }
+
+        // 5. `/react <wave|celebrate>`
+        if cmd_word == "react" {
+            let kind = rest_args.to_lowercase();
+            let emoji = match kind.as_str() {
+                "wave" => "👋",
+                "celebrate" | "cheer" => "🎉",
+                "laugh" => "😂",
+                "gg" => "🤝",
+                _ => {
+                    crate::tawks_runtime::toast_error("Choose /react wave or /react celebrate");
+                    return;
+                }
+            };
+            draft = String::new();
+            let sent = crate::send_live_message_with_attachments(&hub, &ch, emoji, &[]);
+            messages.update(|list| {
+                if !list.iter().any(|m| !sent.id.is_empty() && m.id == sent.id) {
+                    list.push(sent);
+                }
+            });
+            return;
+        }
+
+        // 6. Server commands from `rspc/command_list` -> `rspc/command_run`
+        if cmd_word != "shrug" {
+            let all_cmds = slash_commands.clone();
+            let filt_cmds = filtered_slash_commands.clone();
+            let matched = all_cmds
+                .iter()
+                .find(|c| !c.id.starts_with("local:") && c.command.eq_ignore_ascii_case(&cmd_word))
+                .or_else(|| filt_cmds.iter().find(|c| !c.id.starts_with("local:")))
+                .cloned();
+            if let Some(cmd) = matched {
+                if cmd.place == "chat" && chat_id_opt.is_none() {
+                    crate::tawks_runtime::toast_error("That command can only run inside a chat channel");
+                    return;
+                }
+                let raw_in = text.clone();
+                let cid_bg = chat_id_opt.clone();
+                let nid_bg = niche_id_opt.clone();
+                let cmd_id = cmd.id.clone();
+                let cmd_name = cmd.command.clone();
+                let cmd_place = cmd.place.clone();
+                draft = String::new();
+                if cmd_place == "anywhere" {
+                    crate::tawks_runtime::toast_info(&format!("Running /{cmd_name}..."));
+                }
+                forma_core::spawn_bg(move || {
+                    let res = crate::stack::run_slash_command(
+                        &cmd_id,
+                        &raw_in,
+                        nid_bg.as_deref(),
+                        cid_bg.as_deref(),
+                        &cmd_place,
+                    );
+                    forma_core::post_ui_task(move || match res {
+                        Ok(run) => {
+                            let (err, notice) = crate::extract_command_outcome(&run);
+                            if let Some(e) = err {
+                                crate::tawks_runtime::toast_error(&e);
+                            } else if let Some(n) = notice {
+                                crate::tawks_runtime::toast_success(&n);
+                            } else if cmd_place == "anywhere" {
+                                crate::tawks_runtime::toast_success(&format!("/{cmd_name} ran"));
+                            }
+                        }
+                        Err(e) => crate::tawks_runtime::toast_error(&e),
+                    });
+                });
+                return;
+            }
+        }
+    }
+
+    let payload = if text == "/shrug" {
+        "¯\\_(ツ)_/¯".to_string()
+    } else {
+        text
+    };
+    let sent = crate::send_live_message_with_attachments(&hub, &ch, &payload, &atts);
+    messages.update(|list| {
+        if !list.iter().any(|m| !sent.id.is_empty() && m.id == sent.id) {
+            list.push(sent);
+        }
+    });
+    draft = String::new();
+    emoji_open = false;
+    gif_open = false;
+    gif_query = String::new();
+    gif_error = String::new();
+    pending_attachments = Vec::new();
+    uploading_attachments = 0;
+    file_hovering = false;
+    invite_open = false;
+}
+
+fn send_thread_reply() {
+    let text = thread_draft.trim().to_string();
+    let pid = thread_parent_id.clone();
+    let cur_atts = pending_attachments.get_untracked();
+    if (text.is_empty() && cur_atts.is_empty()) || pid.is_empty() {
+        if uploading_attachments.get_untracked() > 0 {
+            crate::tawks_runtime::toast_info("Still uploading attachment...");
+        }
+        return;
+    }
+    let att_ids: Vec<String> = cur_atts
+        .iter()
+        .filter(|a| !a.id.is_empty())
+        .map(|a| a.id.clone())
+        .collect();
+    let ch = active_channel;
+    let also = thread_also_channel;
+    let sent = crate::send_live_thread_reply_with_attachments(&ch, &pid, &text, also, &att_ids);
+    thread_replies.update(|map| {
+        let entry = map.entry(pid.clone()).or_default();
+        if !entry.iter().any(|m| !sent.id.is_empty() && m.id == sent.id) {
+            entry.push(sent.clone());
+        }
+    });
+    if also {
+        messages.update(|list| {
+            if !list.iter().any(|m| !sent.id.is_empty() && m.id == sent.id) {
+                list.push(sent);
+            }
+        });
+    }
+    thread_draft = String::new();
+    pending_attachments = Vec::new();
+    thread_emoji_open = false;
+    thread_gif_open = false;
+}
+
+fn commit_edit() {
+    let mid = editing_id.clone();
+    let body = edit_draft.trim().to_string();
+    if mid.is_empty() || body.is_empty() {
+        editing_id = String::new();
+        return;
+    }
+    crate::edit_live_message(&mid, &body);
+    let (clean, code, link) = crate::shell_data::parse_rich_chat_body(&body);
+    let next_rich = crate::chat_rich::parse_message_rich(&body, None);
+    messages.update(|list| {
+        for m in list.iter_mut() {
+            if m.id == mid {
+                m.body = clean.clone();
+                m.code_block = code.clone();
+                m.link_url = link.clone();
+                m.rich = next_rich.clone();
+                m.edited = true;
+            }
+        }
+    });
+    editing_id = String::new();
+    edit_draft = String::new();
+}
+
+fn search_gifs_now() {
+    let q = gif_query.clone();
+    let seq = crate::stack::next_gif_search_seq();
+    gif_loading = true;
+    gif_error = String::new();
+    forma_core::spawn_bg(move || {
+        let res = crate::stack::search_gifs(&q, 27);
+        forma_core::post_ui_task(move || {
+            if !crate::stack::is_latest_gif_search_seq(seq) {
+                return;
+            }
+            gif_loading = false;
+            match res {
+                Ok(list) => {
+                    gif_results = list;
+                    gif_error = String::new();
+                }
+                Err(e) => {
+                    gif_error = e;
+                }
+            }
+        });
+    });
+}
+
+view {
+    Stack .chat_shell {
+        Col .pane {
+            // Exact `chat-area.svelte` sticky toolbar (Echo Chamber + HelpTip + Search + Files + Pinned)
+            Row .toolbar [mobile: is_mobile] {
+                Row .toolbar_left [mobile: is_mobile] {
+                    Row(on_press: || {
+                        echo_chamber = !echo_chamber;
+                    }) .hdr_chip [active: echo_chamber] {
+                        Icon("ghost") .chip_ico [active: echo_chamber]
+                        if !is_mobile {
+                            Text("{echo_label}") .chip_txt [active: echo_chamber]
+                        }
+                    }
+
+                    Col .pop_anchor {
+                        Row(on_press: || help_open = !help_open) .help_btn {
+                            Icon("circle-help") .chip_ico
+                        }
+                        if help_open {
+                            Popover(side: "bottom", on_dismiss: || help_open = false) .help_popover {
+                                Text("Echo Chamber") .pop_title
+                                Text("Turn it on to see only messages from people you have a conversation with in Direct Messages, plus your own. Everyone else is hidden until you turn it off.") .pop_empty
+                                Text("It only changes what you see. Nobody is muted for anyone else.") .pop_empty
+                            }
+                        }
+                    }
+
+                    Row(on_press: || {
+                        chat_search_open = !chat_search_open;
+                        if !chat_search_open {
+                            chat_search_query = String::new();
+                        }
+                    }) .hdr_chip [active: chat_search_open] {
+                        Icon("search") .chip_ico [active: chat_search_open]
+                        if !is_mobile {
+                            Text("SEARCH") .chip_txt [active: chat_search_open]
+                        }
+                    }
+
+                    if !dm_info.is_group {
+                        Row(on_press: || {
+                            if view_tab == "files" {
+                                view_tab = "chat".into();
+                            } else {
+                                view_tab = "files".into();
+                            }
+                        }) .hdr_chip [active: view_tab == "files"] {
+                            Icon("folder") .chip_ico [active: view_tab == "files"]
+                            if !is_mobile {
+                                Text("FILES") .chip_txt [active: view_tab == "files"]
+                            }
+                        }
+                    }
+
+                    if pin_count > 0 {
+                        Col .pop_anchor {
+                            Row(on_press: || pins_open = !pins_open) .hdr_chip [active: pins_open] {
+                                Icon("pin") .chip_ico [active: pins_open]
+                                if !is_mobile {
+                                    Text("{pin_count} PINNED") .chip_txt [active: pins_open]
+                                }
+                            }
+                            if pins_open {
+                                Popover(side: "bottom", on_dismiss: || pins_open = false) .pin_popover {
+                                    Row .pop_head {
+                                        Text("Pinned Messages ({pin_count})") .pop_title
+                                    }
+                                    for pm in pinned_messages {
+                                        Col .pin_item {
+                                            Row .msg_head {
+                                                Text(pm.author.clone()) .author
+                                                Text(pm.time.clone()) .time
+                                            }
+                                            Text(pm.body.clone()) .pin_body
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Centered pill switcher for Friend Groups (`Home | Chat | Members | Files | Settings`);
+                // Channels & DMs use the flat `FILES` chip in `.toolbar_left` matching Tauri `chat-area.svelte`.
+                if dm_info.is_group {
+                    Row .tab_pill_wrap {
+                        Row(on_press: || view_tab = "home".into()) .tab_pill [active: view_tab == "home"] {
+                            Text("Home") .tab_pill_txt [active: view_tab == "home"]
+                        }
+                        Row(on_press: || view_tab = "chat".into()) .tab_pill [active: view_tab == "chat"] {
+                            Text("Chat") .tab_pill_txt [active: view_tab == "chat"]
+                        }
+                        Row(on_press: || view_tab = "members".into()) .tab_pill [active: view_tab == "members"] {
+                            Text("Members") .tab_pill_txt [active: view_tab == "members"]
+                        }
+                        Row(on_press: || view_tab = "files".into()) .tab_pill [active: view_tab == "files"] {
+                            Text("Files") .tab_pill_txt [active: view_tab == "files"]
+                        }
+                        Row(on_press: || view_tab = "settings".into()) .tab_pill [active: view_tab == "settings"] {
+                            Text("Settings") .tab_pill_txt [active: view_tab == "settings"]
+                        }
+                    }
+                }
+
+                if is_mobile || cfg!(test) {
+                    Row .toolbar_right {
+                        Row(on_press: || show_userlist = !show_userlist) .ghost_icon_btn [active: show_userlist] {
+                            Icon("users") .btn_icon
+                        }
+                    }
+                }
+            }
+
+            if chat_search_open {
+                Row .search_bar {
+                    Icon("search") .chip_ico
+                    Input(
+                        bind value: chat_search_query,
+                        placeholder: "Search messages in #{active_channel}...",
+                    ) .search_in
+                    Row(on_press: || {
+                        chat_search_open = false;
+                        chat_search_query = String::new();
+                    }) .mini_btn {
+                        Icon("x") .mini_ico
+                    }
+                }
+            }
+
+            if crate::stack::is_guest_session() && dm_info.is_dm && !cfg!(test) {
+                Col .guest_wall {
+                    Icon("lock") .empty_icon
+                    Text("Sign in to message {active_channel}") .empty_title
+                    Text("You are browsing as a guest. Sign in to send direct messages and add friends.") .empty_sub
+                    Button("Sign in", on_press: || {
+                        crate::deep_link::launch_browser_login();
+                        settings_tab = "account".into();
+                        settings_open = true;
+                    }) .login_btn
+                }
+            } else {
+                if dm_info.is_group && view_tab == "home" {
+                    Scroll .grp_scroll {
+                        Col .grp_body {
+                            Col .grp_hero {
+                                Row .grp_hero_top {
+                                    Row .grp_avatars {
+                                        Image(dm_info.avatar_url.clone()) .grp_av_lg
+                                        if !dm_info.avatar_url_2.is_empty() {
+                                            Image(dm_info.avatar_url_2.clone()) .grp_av_lg
+                                        }
+                                    }
+                                    Col .grp_hero_meta {
+                                        Text(dm_info.display_name.clone()) .grp_title
+                                        Text(format!("{} members", dm_info.member_count)) .grp_sub
+                                    }
+                                }
+                                Row .grp_actions {
+                                    Row(on_press: || {
+                                        crate::start_group_call(&dm_info.group_id, &dm_info.display_name);
+                                        active_hub = "voice".into();
+                                        active_channel = "Voice".into();
+                                    }) .grp_btn_primary {
+                                        Icon("phone") .grp_btn_ico_dark
+                                        Text("Start call") .grp_btn_lbl_dark
+                                    }
+                                    Row(on_press: || view_tab = "chat".into()) .grp_btn_sec {
+                                        Icon("message-circle") .grp_btn_ico
+                                        Text("Open chat") .grp_btn_lbl
+                                    }
+                                    Row(on_press: || {
+                                        let gid = dm_info.group_id.clone();
+                                        forma_core::spawn_bg(move || {
+                                            let base = crate::stack::web_base_url();
+                                            let url = crate::stack::create_invite_link(None, Some(&gid), Some(1))
+                                                .ok()
+                                                .and_then(|v| {
+                                                    v.get("link")
+                                                        .and_then(|l| l.as_str())
+                                                        .filter(|l| !l.is_empty())
+                                                        .map(String::from)
+                                                        .or_else(|| v.get("code").and_then(|c| c.as_str()).map(|c| format!("{base}/accept-invite/{c}")))
+                                                })
+                                                .unwrap_or_else(|| format!("{base}/groups/{gid}"));
+                                            forma_core::post_ui_task(move || {
+                                                forma_core::write_clipboard(&url);
+                                                crate::tawks_runtime::toast_success("Group invite link copied");
+                                            });
+                                        });
+                                    }) .grp_btn_sec {
+                                        Icon("user-plus") .grp_btn_ico
+                                        Text("Invite") .grp_btn_lbl
+                                    }
+                                    Row(on_press: || view_tab = "settings".into()) .grp_btn_sec {
+                                        Icon("settings") .grp_btn_ico
+                                        Text("Settings") .grp_btn_lbl
+                                    }
+                                }
+                            }
+                            Row .grp_cards_row {
+                                Col .grp_card {
+                                    Row .grp_card_hdr {
+                                        Icon("users") .grp_card_ico
+                                        Text("Crew members") .grp_card_title
+                                    }
+                                    Col .grp_member_list {
+                                        for m in dm_info.members.clone() {
+                                            Row(on_press: || {
+                                                crate::set_profile_target_user(&m.name);
+                                                active_hub = "app".into();
+                                                active_channel = "Profile".into();
+                                            }) .grp_member_row {
+                                                Image(m.avatar_url.clone()) .grp_member_av
+                                                Text(m.name.clone()) .grp_member_name
+                                                Text(m.role.clone()) .grp_member_role
+                                            }
+                                        }
+                                    }
+                                }
+                                Col .grp_card {
+                                    Row .grp_card_hdr {
+                                        Icon("flame") .grp_card_ico
+                                        Text("Crew activity & keepsakes") .grp_card_title
+                                    }
+                                    Text("Play daily games together to build your group streak, post keepsakes, and settle friendly bets.") .grp_card_desc
+                                    Row(on_press: || {
+                                        active_hub = "tawks".into();
+                                        active_channel = "Trivia".into();
+                                    }) .grp_btn_sec {
+                                        Icon("gamepad-2") .grp_btn_ico
+                                        Text("Play a daily game") .grp_btn_lbl
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if dm_info.is_group && view_tab == "members" {
+                        Scroll .grp_scroll {
+                            Col .grp_body {
+                                Text(format!("{} · {} members", dm_info.display_name, dm_info.member_count)) .grp_title
+                                Col .grp_card {
+                                    for m in dm_info.members.clone() {
+                                        Row(on_press: || {
+                                            crate::set_profile_target_user(&m.name);
+                                            active_hub = "app".into();
+                                            active_channel = "Profile".into();
+                                        }) .grp_member_row {
+                                            Image(m.avatar_url.clone()) .grp_member_av
+                                            Text(m.name.clone()) .grp_member_name
+                                            Text(m.role.clone()) .grp_member_role
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if dm_info.is_group && view_tab == "settings" {
+                        Scroll .grp_scroll {
+                            Col .grp_body {
+                                Text(format!("{} · Group Settings", dm_info.display_name)) .grp_title
+                                Col .grp_card {
+                                    Text("Rename group") .grp_card_title
+                                    Row .grp_actions {
+                                        Input(
+                                            bind value: group_rename_draft,
+                                            placeholder: "Group name…",
+                                        ) .search_in
+                                        Row(on_press: || {
+                                            let gid = dm_info.group_id.clone();
+                                            let next_name = group_rename_draft.trim().to_string();
+                                            if gid.is_empty() || next_name.is_empty() {
+                                                return;
+                                            }
+                                            forma_core::spawn_bg(move || {
+                                                let res = crate::stack::update_friend_group(&gid, &next_name);
+                                                forma_core::post_ui_task(move || match res {
+                                                    Ok(_) => crate::tawks_runtime::toast_success("Group renamed!"),
+                                                    Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                });
+                                            });
+                                        }) .grp_btn_primary {
+                                            Text("Save name") .grp_btn_lbl_dark
+                                        }
+                                    }
+                                }
+                                Col .grp_card {
+                                    Text("Group actions") .grp_card_title
+                                    Row .grp_actions {
+                                        Row(on_press: || {
+                                            let gid = dm_info.group_id.clone();
+                                            let my_id = crate::seed_current_user().id;
+                                            crate::shift_confirm::confirm(
+                                                "Leave group?",
+                                                "You will leave this friend group and stop receiving its messages.",
+                                                "Leave group",
+                                                true,
+                                                move || {
+                                                    forma_core::spawn_bg(move || {
+                                                        let res = crate::stack::remove_friend_group_member(&gid, &my_id);
+                                                        forma_core::post_ui_task(move || match res {
+                                                            Ok(_) => {
+                                                                active_hub = "tawks".into();
+                                                                active_channel = "Tawksin".into();
+                                                                crate::tawks_runtime::toast_info("Left friend group");
+                                                            }
+                                                            Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                        });
+                                                    });
+                                                },
+                                            );
+                                        }) .grp_btn_sec {
+                                            Icon("log-out") .grp_btn_ico
+                                            Text("Leave group") .grp_btn_lbl
+                                        }
+                                        Row(on_press: || {
+                                            let gid = dm_info.group_id.clone();
+                                            crate::shift_confirm::confirm(
+                                                "Delete group?",
+                                                "This permanently deletes the friend group and its chat history for everyone.",
+                                                "Delete group",
+                                                true,
+                                                move || {
+                                                    forma_core::spawn_bg(move || {
+                                                        let res = crate::stack::delete_friend_group(&gid);
+                                                        forma_core::post_ui_task(move || match res {
+                                                            Ok(_) => {
+                                                                active_hub = "tawks".into();
+                                                                active_channel = "Tawksin".into();
+                                                                crate::tawks_runtime::toast_info("Deleted friend group");
+                                                            }
+                                                            Err(e) => crate::tawks_runtime::toast_error(&e),
+                                                        });
+                                                    });
+                                                },
+                                            );
+                                        }) .grp_btn_sec {
+                                            Icon("trash-2") .grp_btn_ico
+                                            Text("Delete group") .grp_btn_lbl
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        if view_tab == "files" {
+                            if library_files.is_empty() {
+                                Col .guest_wall {
+                                    Icon("folder") .empty_icon
+                                    Text("No shared files yet") .empty_title
+                                    Text("Images, clips, and attachments shared in this conversation will appear here.") .empty_sub
+                                }
+                            } else {
+                                Scroll .grp_scroll {
+                                    Col .grp_body {
+                                        Text(format!("Shared Files ({})", library_files.len())) .grp_title
+                                        for f in library_files.clone() {
+                                            Row(on_press: || {
+                                                if !f.1.is_empty() {
+                                                    if crate::photo_viewer::is_image_file(&f.0, &f.1) {
+                                                        crate::photo_viewer::open_photo_viewer(
+                                                            crate::photo_viewer::PhotoViewerItem::from_media(
+                                                                f.1.clone(),
+                                                                Some(&f.0),
+                                                                None,
+                                                                None,
+                                                                None,
+                                                            ),
+                                                        );
+                                                    } else {
+                                                        crate::open_external_url(&f.1);
+                                                    }
+                                                }
+                                            }) .grp_member_row {
+                                                Icon("file") .grp_card_ico
+                                                Text(f.0.clone()) .grp_member_name
+                                                Text(format!("by {}", f.2)) .grp_member_role
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            // Exact `chat-area.svelte:1815`: compact DM profile card floats at the TOP under the toolbar, above the timeline!
+                            if dm_info.is_dm && !dm_info.is_group {
+                                Col .dm_banner_host {
+                                    Row .dm_banner_card {
+                                        Col .dm_banner_left {
+                                            Row .dm_banner_id {
+                                                Image(dm_info.avatar_url.clone()) .dm_banner_av
+                                                Col .dm_banner_meta {
+                                                    Text(dm_info.display_name.clone()) .dm_banner_name
+                                                    Row .dm_banner_status {
+                                                        Col .dm_online_dot
+                                                        Text("Direct message") .dm_banner_sub
+                                                    }
+                                                }
+                                            }
+                                            Row .dm_banner_acts {
+                                                Row(on_press: || {
+                                                    crate::start_direct_call_with_user(&dm_info.user_id, &dm_info.display_name);
+                                                    active_hub = "voice".into();
+                                                    active_channel = "Voice".into();
+                                                }) .grp_btn_sec {
+                                                    Icon("phone") .grp_btn_ico
+                                                    Text("Start call") .grp_btn_lbl
+                                                }
+                                            }
+                                        }
+                                        Col .dm_banner_char {
+                                            ProfileCharView(
+                                                user_id: dm_info.user_id.clone(),
+                                                display_name: dm_info.display_name.clone(),
+                                                is_bot: false,
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                if dm_info.is_group {
+                                    Col .dm_banner_host {
+                                        Row .dm_banner_card {
+                                            Col .dm_banner_left {
+                                                Row .dm_banner_id {
+                                                    Image(dm_info.avatar_url.clone()) .dm_banner_av
+                                                    Col .dm_banner_meta {
+                                                        Text(dm_info.display_name.clone()) .dm_banner_name
+                                                        Text(format!("{} members", dm_info.member_count)) .dm_banner_sub
+                                                    }
+                                                }
+                                            }
+                                            Row(on_press: || view_tab = "home".into()) .grp_btn_sec {
+                                                Icon("home") .grp_btn_ico
+                                                Text("Group home") .grp_btn_lbl
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Scroll(pin_bottom: true) .timeline {
+                    if msg_count == 0 {
+                        Col .empty_state {
+                            if !dm_info.is_dm {
+                                Icon("hash") .empty_icon
+                                Text("Welcome to #{active_channel}") .empty_title
+                                Text("This is the start of the #{active_channel} channel.") .empty_sub
+                            } else {
+                                Text(format!("This is the start of your conversation with {}.", dm_info.display_name)) .empty_sub
+                            }
+                        }
+                    } else {
+                        for item in grouped_messages {
+                            if item.grouped {
+                                // Continuation message of same author (`pl-13` indented — no repeated avatar/name!)
+                                Col .msg_wrap {
+                                Row(on_context_menu: || {
+                                    ctx_msg_id = item.msg.id.clone();
+                                }) .msg_row_cont [compact: compact_mode] {
+                                    Col .cont_indent {}
+                                    Col .msg_col {
+                                        Row .msg_line_row {
+                                            Col .msg_body_col {
+                                                if editing_id == item.msg.id && !item.msg.id.is_empty() {
+                                                    Col .edit_col {
+                                                        Input(
+                                                            bind value: edit_draft,
+                                                            placeholder: "Edit message...",
+                                                            on_submit: commit_edit,
+                                                        ) .edit_input
+                                                        Row .edit_bar {
+                                                            Text("escape to cancel · enter to save") .edit_hint
+                                                            Row .edit_btns {
+                                                                Button("Cancel", on_press: || {
+                                                                    editing_id = String::new();
+                                                                    edit_draft = String::new();
+                                                                }) .edit_cancel
+                                                                Button("Save", on_press: commit_edit) .edit_save
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    ChatMessageBody(msg: item.msg.clone())
+                                                }
+                                            }
+                                            Row .msg_actions [active: reacting_msg_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                Col .pop_anchor {
+                                                    Row(on_press: || {
+                                                        let mid = item.msg.id.clone();
+                                                        thread_parent_id = String::new();
+                                                        ctx_msg_id = String::new();
+                                                        reacting_rx_msg_id = String::new();
+                                                        if reacting_msg_id == mid {
+                                                            reacting_msg_id = String::new();
+                                                        } else {
+                                                            reacting_msg_id = mid;
+                                                        }
+                                                    }) .mini_btn [active: reacting_msg_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                        Icon("smile-plus") .mini_ico
+                                                    }
+                                                    if reacting_msg_id == item.msg.id && !item.msg.id.is_empty() {
+                                                        Popover(side: "top", on_dismiss: || reacting_msg_id = String::new()) .emoji_popover {
+                                                            Scroll .emoji_scroll {
+                                                                Col .emoji_body {
+                                                                    for grp in emoji_groups.clone() {
+                                                                        Col .emoji_sec {
+                                                                            Text(grp.label.clone()) .emoji_hdr
+                                                                            Row .emoji_grid {
+                                                                                for em in grp.emojis.clone() {
+                                                                                    Row(on_press: || {
+                                                                                        let mid = item.msg.id.clone();
+                                                                                        let chosen = em.clone();
+                                                                                        crate::toggle_chat_reaction(&mid, &chosen);
+                                                                                        messages.update(|list| crate::apply_local_reaction(list, &mid, &chosen));
+                                                                                        reacting_msg_id = String::new();
+                                                                                    }) .emoji_cell {
+                                                                                        Image(format!("emoji://{}", em)) .emoji_img
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Col .pop_anchor {
+                                                    Row(on_press: || {
+                                                        open_thread(item.msg.id.clone());
+                                                    }) .mini_btn [active: thread_parent_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                        Icon("messages-square") .mini_ico
+                                                    }
+                                                }
+                                                if !item.msg.id.is_empty() {
+                                                    Row(on_press: || {
+                                                        let mid = item.msg.id.clone();
+                                                        let next_pinned = !item.msg.pinned;
+                                                        messages.update(|list| crate::apply_ws_pin(list, &mid, next_pinned));
+                                                        forma_core::spawn_bg(move || {
+                                                            if let Err(e) = crate::stack::toggle_pin(&mid) {
+                                                                forma_core::post_ui_task(move || {
+                                                                    crate::tawks_runtime::toast_error(&format!("Pin failed: {e}"));
+                                                                });
+                                                            }
+                                                        });
+                                                    }) .mini_btn [active: item.msg.pinned] {
+                                                        Icon("pin") .mini_ico [active: item.msg.pinned]
+                                                    }
+                                                }
+                                                if item.msg.is_mine && !item.msg.id.is_empty() {
+                                                    Row(on_press: || {
+                                                        start_editing_message(item.msg.id.clone(), item.msg.body.clone());
+                                                    }) .mini_btn {
+                                                        Icon("pencil") .mini_ico
+                                                    }
+                                                    Row(on_press: || {
+                                                        let mid = item.msg.id.clone();
+                                                        crate::shift_confirm::confirm(
+                                                            "Delete message?",
+                                                            "This permanently deletes the message for everyone in the channel.",
+                                                            "Delete",
+                                                            true,
+                                                            move || {
+                                                                crate::delete_live_message(&mid);
+                                                                messages.update(|list| list.retain(|x| x.id != mid));
+                                                            },
+                                                        );
+                                                    }) .mini_btn {
+                                                        Icon("trash-2") .mini_ico
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if !item.msg.reactions.is_empty() || crate::thread_reply_count(&thread_replies, &item.msg.id) > 0 {
+                                            Row .reactions_row {
+                                                if !item.msg.reactions.is_empty() {
+                                                    for rx in item.msg.reactions.clone() {
+                                                        Row(on_press: || {
+                                                            let mid = item.msg.id.clone();
+                                                            let em = rx.emoji.clone();
+                                                            crate::toggle_chat_reaction(&mid, &em);
+                                                            messages.update(|list| crate::apply_local_reaction(list, &mid, &em));
+                                                        }) .rx_pill [active: rx.reacted] {
+                                                            Image(format!("emoji://{}", rx.emoji)) .rx_emoji
+                                                            Text(format!("{}", rx.count)) .rx_txt [active: rx.reacted]
+                                                        }
+                                                    }
+                                                    Col .pop_anchor {
+                                                        Row(on_press: || {
+                                                            let mid = item.msg.id.clone();
+                                                            thread_parent_id = String::new();
+                                                            ctx_msg_id = String::new();
+                                                            reacting_msg_id = String::new();
+                                                            if reacting_rx_msg_id == mid {
+                                                                reacting_rx_msg_id = String::new();
+                                                            } else {
+                                                                reacting_rx_msg_id = mid;
+                                                            }
+                                                        }) .rx_add_btn [active: reacting_rx_msg_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                            Icon("smile-plus") .rx_add_ico
+                                                        }
+                                                        if reacting_rx_msg_id == item.msg.id && !item.msg.id.is_empty() {
+                                                            Popover(side: "top", on_dismiss: || reacting_rx_msg_id = String::new()) .emoji_popover {
+                                                                Scroll .emoji_scroll {
+                                                                    Col .emoji_body {
+                                                                        for grp in emoji_groups.clone() {
+                                                                            Col .emoji_sec {
+                                                                                Text(grp.label.clone()) .emoji_hdr
+                                                                                Row .emoji_grid {
+                                                                                    for em in grp.emojis.clone() {
+                                                                                        Row(on_press: || {
+                                                                                            let mid = item.msg.id.clone();
+                                                                                            let chosen = em.clone();
+                                                                                            crate::toggle_chat_reaction(&mid, &chosen);
+                                                                                            messages.update(|list| crate::apply_local_reaction(list, &mid, &chosen));
+                                                                                            reacting_rx_msg_id = String::new();
+                                                                                        }) .emoji_cell {
+                                                                                            Image(format!("emoji://{}", em)) .emoji_img
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if crate::thread_reply_count(&thread_replies, &item.msg.id) > 0 {
+                                                    Row(on_press: || open_thread(item.msg.id.clone())) .thread_link_btn {
+                                                        Icon("messages-square") .thread_link_ico
+                                                        Text(crate::thread_reply_label(&thread_replies, &item.msg.id)) .thread_link_txt
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if ctx_msg_id == item.msg.id && !item.msg.id.is_empty() {
+                                    Popover(side: "cursor", on_dismiss: || ctx_msg_id = String::new()) .ctx_menu {
+                                        Row(on_press: || {
+                                            reacting_msg_id = item.msg.id.clone();
+                                            ctx_msg_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("smile-plus") .ctx_ico
+                                            Text("Add reaction") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            open_thread(item.msg.id.clone());
+                                        }) .ctx_item {
+                                            Icon("messages-square") .ctx_ico
+                                            Text("Reply in thread") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            let mid = item.msg.id.clone();
+                                            let next_pinned = !item.msg.pinned;
+                                            ctx_msg_id = String::new();
+                                            messages.update(|list| crate::apply_ws_pin(list, &mid, next_pinned));
+                                            forma_core::spawn_bg(move || {
+                                                let res = crate::stack::toggle_pin(&mid);
+                                                if let Err(e) = res {
+                                                    forma_core::post_ui_task(move || {
+                                                        crate::tawks_runtime::toast_error(&format!("Pin failed: {e}"));
+                                                    });
+                                                }
+                                            });
+                                        }) .ctx_item {
+                                            Icon("pin") .ctx_ico
+                                            Text(if item.msg.pinned { "Unpin message" } else { "Pin message" }) .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            forma_core::write_clipboard(&item.msg.body);
+                                            crate::tawks_runtime::toast_success("Copied");
+                                            ctx_msg_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("copy") .ctx_ico
+                                            Text("Copy text") .ctx_lbl
+                                        }
+                                        if item.msg.is_mine {
+                                            Row(on_press: || {
+                                                start_editing_message(item.msg.id.clone(), item.msg.body.clone());
+                                            }) .ctx_item {
+                                                Icon("pencil") .ctx_ico
+                                                Text("Edit message") .ctx_lbl
+                                            }
+                                            Row(on_press: || {
+                                                let mid = item.msg.id.clone();
+                                                ctx_msg_id = String::new();
+                                                crate::shift_confirm::confirm(
+                                                    "Delete message?",
+                                                    "This permanently deletes the message for everyone in this chat.",
+                                                    "Delete",
+                                                    true,
+                                                    move || {
+                                                        crate::delete_live_message(&mid);
+                                                        messages.update(|list| list.retain(|x| x.id != mid));
+                                                    },
+                                                );
+                                            }) .ctx_item_danger {
+                                                Icon("trash-2") .ctx_ico_danger
+                                                Text("Delete message") .ctx_lbl_danger
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                            } else {
+                                // First message of an author run (`MessageHead`: `size-9` avatar + muted mono author + time)
+                                Col .msg_wrap {
+                                Row(on_context_menu: || {
+                                    ctx_msg_id = item.msg.id.clone();
+                                }) .msg_row_head [compact: compact_mode] [mobile: is_mobile] [bubble: !crate::shell_data::cosmetic_bubble_id(&item.msg.author_id).is_empty()] {
+                                    Col .avatar_wrap {
+                                        Image(item.msg.avatar_url.clone()) .avatar
+                                    }
+                                    Col .msg_col {
+                                        Row .msg_head_row {
+                                            Row .msg_head {
+                                                Text(item.msg.author.clone()) .author [gold: crate::shell_data::cosmetic_name_color(&item.msg.author_id) == "gold"] [rose: crate::shell_data::cosmetic_name_color(&item.msg.author_id) == "rose"] [cyan: crate::shell_data::cosmetic_name_color(&item.msg.author_id) == "cyan"] [purple: crate::shell_data::cosmetic_name_color(&item.msg.author_id) == "purple"] [emerald: crate::shell_data::cosmetic_name_color(&item.msg.author_id) == "emerald"]
+                                                if !crate::shell_data::cosmetic_title_label(&item.msg.author_id).is_empty() {
+                                                    Text(crate::shell_data::cosmetic_title_label(&item.msg.author_id)) .title_plate
+                                                }
+                                                if item.msg.author == "Tawks" || item.msg.author == "Hockey" || item.msg.author == "Football" {
+                                                    Text("BOT") .bot_badge
+                                                }
+                                                Text(item.msg.time.clone()) .time
+                                                if item.msg.pinned {
+                                                    Text("PINNED") .pin_badge
+                                                }
+                                                if item.msg.edited {
+                                                    Text("(edited)") .edited_tag
+                                                }
+                                            }
+                                            Row .msg_actions [active: reacting_msg_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                Col .pop_anchor {
+                                                    Row(on_press: || {
+                                                        let mid = item.msg.id.clone();
+                                                        thread_parent_id = String::new();
+                                                        ctx_msg_id = String::new();
+                                                        reacting_rx_msg_id = String::new();
+                                                        if reacting_msg_id == mid {
+                                                            reacting_msg_id = String::new();
+                                                        } else {
+                                                            reacting_msg_id = mid;
+                                                        }
+                                                    }) .mini_btn [active: reacting_msg_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                        Icon("smile-plus") .mini_ico
+                                                    }
+                                                    if reacting_msg_id == item.msg.id && !item.msg.id.is_empty() {
+                                                        Popover(side: "top", on_dismiss: || reacting_msg_id = String::new()) .emoji_popover {
+                                                            Scroll .emoji_scroll {
+                                                                Col .emoji_body {
+                                                                    for grp in emoji_groups.clone() {
+                                                                        Col .emoji_sec {
+                                                                            Text(grp.label.clone()) .emoji_hdr
+                                                                            Row .emoji_grid {
+                                                                                for em in grp.emojis.clone() {
+                                                                                    Row(on_press: || {
+                                                                                        let mid = item.msg.id.clone();
+                                                                                        let chosen = em.clone();
+                                                                                        crate::toggle_chat_reaction(&mid, &chosen);
+                                                                                        messages.update(|list| crate::apply_local_reaction(list, &mid, &chosen));
+                                                                                        reacting_msg_id = String::new();
+                                                                                    }) .emoji_cell {
+                                                                                        Image(format!("emoji://{}", em)) .emoji_img
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Col .pop_anchor {
+                                                    Row(on_press: || {
+                                                        open_thread(item.msg.id.clone());
+                                                    }) .mini_btn [active: thread_parent_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                        Icon("messages-square") .mini_ico
+                                                    }
+                                                }
+                                                if !item.msg.id.is_empty() {
+                                                    Row(on_press: || {
+                                                        let mid = item.msg.id.clone();
+                                                        let next_pinned = !item.msg.pinned;
+                                                        messages.update(|list| crate::apply_ws_pin(list, &mid, next_pinned));
+                                                        forma_core::spawn_bg(move || {
+                                                            if let Err(e) = crate::stack::toggle_pin(&mid) {
+                                                                forma_core::post_ui_task(move || {
+                                                                    crate::tawks_runtime::toast_error(&format!("Pin failed: {e}"));
+                                                                });
+                                                            }
+                                                        });
+                                                    }) .mini_btn [active: item.msg.pinned] {
+                                                        Icon("pin") .mini_ico [active: item.msg.pinned]
+                                                    }
+                                                }
+                                                if item.msg.is_mine && !item.msg.id.is_empty() {
+                                                    Row(on_press: || {
+                                                        start_editing_message(item.msg.id.clone(), item.msg.body.clone());
+                                                    }) .mini_btn {
+                                                        Icon("pencil") .mini_ico
+                                                    }
+                                                    Row(on_press: || {
+                                                        let mid = item.msg.id.clone();
+                                                        crate::shift_confirm::confirm(
+                                                            "Delete message?",
+                                                            "This permanently deletes the message for everyone in the channel.",
+                                                            "Delete",
+                                                            true,
+                                                            move || {
+                                                                crate::delete_live_message(&mid);
+                                                                messages.update(|list| list.retain(|x| x.id != mid));
+                                                            },
+                                                        );
+                                                    }) .mini_btn {
+                                                        Icon("trash-2") .mini_ico
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if editing_id == item.msg.id && !item.msg.id.is_empty() {
+                                            Col .edit_col {
+                                                Input(
+                                                    bind value: edit_draft,
+                                                    placeholder: "Edit message...",
+                                                    on_submit: commit_edit,
+                                                ) .edit_input
+                                                Row .edit_bar {
+                                                    Text("escape to cancel · enter to save") .edit_hint
+                                                    Row .edit_btns {
+                                                        Button("Cancel", on_press: || {
+                                                            editing_id = String::new();
+                                                            edit_draft = String::new();
+                                                        }) .edit_cancel
+                                                        Button("Save", on_press: commit_edit) .edit_save
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            ChatMessageBody(msg: item.msg.clone())
+                                        }
+
+                                        if !item.msg.reactions.is_empty() || crate::thread_reply_count(&thread_replies, &item.msg.id) > 0 {
+                                            Row .reactions_row {
+                                                if !item.msg.reactions.is_empty() {
+                                                    for rx in item.msg.reactions.clone() {
+                                                        Row(on_press: || {
+                                                            let mid = item.msg.id.clone();
+                                                            let em = rx.emoji.clone();
+                                                            crate::toggle_chat_reaction(&mid, &em);
+                                                            messages.update(|list| crate::apply_local_reaction(list, &mid, &em));
+                                                        }) .rx_pill [active: rx.reacted] {
+                                                            Image(format!("emoji://{}", rx.emoji)) .rx_emoji
+                                                            Text(format!("{}", rx.count)) .rx_txt [active: rx.reacted]
+                                                        }
+                                                    }
+                                                    Col .pop_anchor {
+                                                        Row(on_press: || {
+                                                            let mid = item.msg.id.clone();
+                                                            thread_parent_id = String::new();
+                                                            ctx_msg_id = String::new();
+                                                            reacting_msg_id = String::new();
+                                                            if reacting_rx_msg_id == mid {
+                                                                reacting_rx_msg_id = String::new();
+                                                            } else {
+                                                                reacting_rx_msg_id = mid;
+                                                            }
+                                                        }) .rx_add_btn [active: reacting_rx_msg_id == item.msg.id && !item.msg.id.is_empty()] {
+                                                            Icon("smile-plus") .rx_add_ico
+                                                        }
+                                                        if reacting_rx_msg_id == item.msg.id && !item.msg.id.is_empty() {
+                                                            Popover(side: "top", on_dismiss: || reacting_rx_msg_id = String::new()) .emoji_popover {
+                                                                Scroll .emoji_scroll {
+                                                                    Col .emoji_body {
+                                                                        for grp in emoji_groups.clone() {
+                                                                            Col .emoji_sec {
+                                                                                Text(grp.label.clone()) .emoji_hdr
+                                                                                Row .emoji_grid {
+                                                                                    for em in grp.emojis.clone() {
+                                                                                        Row(on_press: || {
+                                                                                            let mid = item.msg.id.clone();
+                                                                                            let chosen = em.clone();
+                                                                                            crate::toggle_chat_reaction(&mid, &chosen);
+                                                                                            messages.update(|list| crate::apply_local_reaction(list, &mid, &chosen));
+                                                                                            reacting_rx_msg_id = String::new();
+                                                                                        }) .emoji_cell {
+                                                                                            Image(format!("emoji://{}", em)) .emoji_img
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if crate::thread_reply_count(&thread_replies, &item.msg.id) > 0 {
+                                                    Row(on_press: || open_thread(item.msg.id.clone())) .thread_link_btn {
+                                                        Icon("messages-square") .thread_link_ico
+                                                        Text(crate::thread_reply_label(&thread_replies, &item.msg.id)) .thread_link_txt
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if ctx_msg_id == item.msg.id && !item.msg.id.is_empty() {
+                                    Popover(side: "cursor", on_dismiss: || ctx_msg_id = String::new()) .ctx_menu {
+                                        Row(on_press: || {
+                                            reacting_msg_id = item.msg.id.clone();
+                                            ctx_msg_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("smile-plus") .ctx_ico
+                                            Text("Add reaction") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            open_thread(item.msg.id.clone());
+                                        }) .ctx_item {
+                                            Icon("messages-square") .ctx_ico
+                                            Text("Reply in thread") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            let mid = item.msg.id.clone();
+                                            let next_pinned = !item.msg.pinned;
+                                            ctx_msg_id = String::new();
+                                            messages.update(|list| crate::apply_ws_pin(list, &mid, next_pinned));
+                                            forma_core::spawn_bg(move || {
+                                                let res = crate::stack::toggle_pin(&mid);
+                                                if let Err(e) = res {
+                                                    forma_core::post_ui_task(move || {
+                                                        crate::tawks_runtime::toast_error(&format!("Pin failed: {e}"));
+                                                    });
+                                                }
+                                            });
+                                        }) .ctx_item {
+                                            Icon("pin") .ctx_ico
+                                            Text(if item.msg.pinned { "Unpin message" } else { "Pin message" }) .ctx_lbl
+                                        }
+                                        Row(on_press: || {
+                                            forma_core::write_clipboard(&item.msg.body);
+                                            crate::tawks_runtime::toast_success("Copied");
+                                            ctx_msg_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("copy") .ctx_ico
+                                            Text("Copy text") .ctx_lbl
+                                        }
+                                        if item.msg.is_mine {
+                                            Row(on_press: || {
+                                                start_editing_message(item.msg.id.clone(), item.msg.body.clone());
+                                            }) .ctx_item {
+                                                Icon("pencil") .ctx_ico
+                                                Text("Edit message") .ctx_lbl
+                                            }
+                                            Row(on_press: || {
+                                                let mid = item.msg.id.clone();
+                                                ctx_msg_id = String::new();
+                                                crate::shift_confirm::confirm(
+                                                    "Delete message?",
+                                                    "This permanently deletes the message for everyone in this chat.",
+                                                    "Delete",
+                                                    true,
+                                                    move || {
+                                                        crate::delete_live_message(&mid);
+                                                        messages.update(|list| list.retain(|x| x.id != mid));
+                                                    },
+                                                );
+                                            }) .ctx_item_danger {
+                                                Icon("trash-2") .ctx_ico_danger
+                                                Text("Delete message") .ctx_lbl_danger
+                                            }
+                                        }
+                                    }
+                                }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TypingIndicator(typing_users: typing_users)
+
+                if show_slash_menu {
+                    Col .slash_menu {
+                        Row .slash_hdr {
+                            Icon("terminal") .slash_hdr_ico
+                            Text("SLASH COMMANDS") .slash_hdr_txt
+                        }
+                        Scroll .slash_scroll {
+                            Col .slash_list {
+                                for entry in filtered_slash_commands.clone().into_iter().enumerate() {
+                                    Row(on_press: || {
+                                        if entry.1.args.is_empty() {
+                                            draft = format!("/{}", entry.1.command);
+                                            send_message();
+                                        } else {
+                                            draft = format!("/{} ", entry.1.command);
+                                            forma_core::focus_input_with_class("ChatPane::input");
+                                        }
+                                        ac_idx = 0;
+                                    }) .slash_row [active: entry.0 == ac_idx] {
+                                        Row .slash_row_left {
+                                            Icon(entry.1.icon.clone()) .slash_ico
+                                            Text(format!("/{}", entry.1.command)) .slash_cmd
+                                            if !entry.1.args.is_empty() {
+                                                Text(entry.1.args.clone()) .slash_args
+                                            }
+                                        }
+                                        Row .slash_row_right {
+                                            Text(entry.1.name.clone()) .slash_desc
+                                            Text(entry.1.group.clone()) .slash_grp
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if show_emoji_ac {
+                    Col .slash_menu {
+                        Row .slash_hdr {
+                            Icon("smile") .slash_hdr_ico
+                            Text(format!(
+                                "EMOJI MATCHING :{}",
+                                emoji_ac_match.clone().map(|(_, _, q)| q).unwrap_or_default()
+                            )) .slash_hdr_txt
+                        }
+                        Scroll .slash_scroll {
+                            Col .slash_list {
+                                for entry in emoji_suggestions.clone().into_iter().enumerate() {
+                                    Row(on_press: || {
+                                        if let Some((s, e, _)) = emoji_ac_match.clone() {
+                                            let chosen = format!("{} ", entry.1.emoji);
+                                            let cur = draft;
+                                            if !forma_core::replace_focused_input_range(s, e, &chosen) {
+                                                draft = crate::replace_char_range(&cur, s, e, &chosen);
+                                                forma_core::focus_input_with_class("ChatPane::input");
+                                            }
+                                            ac_idx = 0;
+                                        }
+                                    }) .slash_row [active: entry.0 == ac_idx] {
+                                        Row .slash_row_left {
+                                            Image(format!("emoji://{}", entry.1.emoji)) .ac_emoji_img
+                                            Text(format!(":{}:", entry.1.name)) .slash_cmd
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if show_mention_ac {
+                    Col .slash_menu {
+                        Row .slash_hdr {
+                            Icon("at-sign") .slash_hdr_ico
+                            Text("MENTION") .slash_hdr_txt
+                        }
+                        Scroll .slash_scroll {
+                            Col .slash_list {
+                                for entry in mention_suggestions.clone().into_iter().enumerate() {
+                                    Row(on_press: || {
+                                        if let Some((s, e, _)) = mention_ac_match.clone() {
+                                            let chosen = format!("@{} ", entry.1.handle);
+                                            let cur = draft;
+                                            if !forma_core::replace_focused_input_range(s, e, &chosen) {
+                                                draft = crate::replace_char_range(&cur, s, e, &chosen);
+                                                forma_core::focus_input_with_class("ChatPane::input");
+                                            }
+                                            ac_idx = 0;
+                                        }
+                                    }) .slash_row [active: entry.0 == ac_idx] {
+                                        Row .slash_row_left {
+                                            if !entry.1.avatar_url.is_empty() {
+                                                Image(entry.1.avatar_url.clone()) .ac_mention_av
+                                            } else {
+                                                Icon(if entry.1.kind == "bot" { "bot" } else { "at-sign" }) .slash_ico
+                                            }
+                                            Text(format!("@{}", entry.1.handle)) .slash_cmd
+                                            if entry.1.label != entry.1.handle {
+                                                Text(entry.1.label.clone()) .slash_desc
+                                            }
+                                        }
+                                        Row .slash_row_right {
+                                            Text(entry.1.kind.to_uppercase()) .slash_grp
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if invite_open {
+                    Row .ac_bar {
+                        Text("Invite to game:") .ac_label
+                        Button("Linkup", on_press: || { draft = "Join me in Linkup!".into(); invite_open = false; send_message(); }) .ac_chip
+                        Button("Trivia", on_press: || { draft = "Join me in Trivia!".into(); invite_open = false; send_message(); }) .ac_chip
+                        Button("Drift", on_press: || { draft = "Beat my Drift run!".into(); invite_open = false; send_message(); }) .ac_chip
+                        Button("Skyline", on_press: || { draft = "Join me in Skyline!".into(); invite_open = false; send_message(); }) .ac_chip
+                    }
+                }
+
+                // Staged attachment preview strip above the composer (`attachment-preview-list.svelte`)
+                if !pending_attachments.is_empty() || uploading_attachments > 0 {
+                    Col .divider
+                    Row .att_strip {
+                        for att in pending_attachments.clone() {
+                            Row .att_chip {
+                                if crate::attachments::is_image_attachment(&att) {
+                                    Image(crate::attachments::attachment_preview_src(&att)) .att_thumb
+                                } else {
+                                    Row .att_ico_box {
+                                        Icon("file") .att_ico
+                                    }
+                                }
+                                Col .att_meta {
+                                    Text(att.filename.clone()) .att_name
+                                    Text(crate::attachments::format_file_size(att.size)) .att_size
+                                }
+                                Row(on_press: || {
+                                    let aid = att.id.clone();
+                                    pending_attachments.update(|list| list.retain(|x| x.id != aid));
+                                }) .mini_btn {
+                                    Icon("x") .mini_ico
+                                }
+                            }
+                        }
+                        if uploading_attachments > 0 {
+                            Row .att_uploading {
+                                Icon("upload") .att_ico
+                                Text(format!("Uploading {}…", uploading_attachments)) .att_size
+                            }
+                        }
+                    }
+                }
+
+                // Exact `message-area.svelte` composer (`border-t p-4`: Guest wall OR Paperclip + Mono Input + Emoji + GIF + GameInvite)
+                Col .divider
+                if crate::stack::is_guest_session() && !cfg!(test) {
+                    Row .composer [mobile: is_mobile] [no_userlist: !show_userlist && !is_mobile] {
+                        Text("You are browsing as a guest. Sign in to join the conversation.") .empty_sub
+                        Button("Sign in", on_press: || {
+                            crate::deep_link::launch_browser_login();
+                            settings_tab = "account".into();
+                            settings_open = true;
+                        }) .login_btn
+                    }
+                } else {
+                Row .composer [mobile: is_mobile] [no_userlist: !show_userlist && !is_mobile] {
+                    Row(on_press: pick_attachments) .ghost_icon_btn {
+                        Icon("paperclip") .btn_icon
+                    }
+                    Input(
+                        bind value: draft,
+                        placeholder: "Message #{active_channel}",
+                        auto_focus: std::env::var_os("FORMA_PARITY_PORT").is_none() && std::env::args().all(|a| !a.starts_with("--parity")),
+                        on_submit: send_message
+                    ) .input [mobile: is_mobile]
+                    if is_mobile || !pending_attachments.is_empty() {
+                        Row(on_press: send_message) .mob_send_btn {
+                            Icon("send") .mob_send_ico
+                        }
+                    }
+                    Row .composer_right {
+                        Col .pop_anchor {
+                            Row(on_press: || {
+                                emoji_open = !emoji_open;
+                                gif_open = false;
+                                invite_open = false;
+                            }) .ghost_icon_btn [active: emoji_open] {
+                                Icon("smile") .btn_icon
+                            }
+                            if emoji_open {
+                                // Exact `emoji-picker.svelte`: w-72 (288px) floating Popover with 8-col full-color emoji grid!
+                                Popover(side: "top", on_dismiss: || emoji_open = false) .emoji_popover {
+                                    Scroll .emoji_scroll {
+                                        Col .emoji_body {
+                                            for grp in emoji_groups {
+                                                Col .emoji_sec {
+                                                    Text(grp.label.clone()) .emoji_hdr
+                                                    Row .emoji_grid {
+                                                        for em in grp.emojis.clone() {
+                                                            Row(on_press: || {
+                                                                let cur = draft;
+                                                                draft = format!("{cur}{em}");
+                                                                emoji_open = false;
+                                                            }) .emoji_cell {
+                                                                Image(format!("emoji://{em}")) .emoji_img
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Col .pop_anchor {
+                            Row(on_press: || {
+                                gif_open = !gif_open;
+                                emoji_open = false;
+                                invite_open = false;
+                            }) .ghost_icon_btn [active: gif_open] {
+                                Icon("image") .btn_icon
+                            }
+                            if gif_open {
+                                // Exact `gif-picker.svelte` + `gif-selector.svelte`: w-96 (384px) live KLIPY search & 3-col grid!
+                                Popover(side: "top", on_dismiss: || gif_open = false) .gif_popover {
+                                    Col .gif_search_wrap {
+                                        Row .gif_search_row {
+                                            Icon("search") .gif_search_ico
+                                            Input(
+                                                bind value: gif_query,
+                                                placeholder: "Search for GIFs",
+                                                on_submit: search_gifs_now
+                                            ) .gif_search_in
+                                            if !gif_query.is_empty() {
+                                                Row(on_press: || {
+                                                    gif_query = String::new();
+                                                }) .mini_btn {
+                                                    Icon("x") .mini_ico
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Col .divider
+                                    if !gif_error.is_empty() {
+                                        Text(gif_error.clone()) .gif_error_txt
+                                    }
+                                    if gif_loading && gif_results.is_empty() {
+                                        Text("Loading GIFs…") .gif_status_txt
+                                    }
+                                    if !gif_loading && gif_error.is_empty() && gif_results.is_empty() {
+                                        Text("No GIFs found") .gif_status_txt
+                                    }
+                                    Scroll .gif_scroll {
+                                        Row .gif_grid {
+                                            for g in gif_results.clone() {
+                                                Row(on_press: || {
+                                                    draft = g.2.clone();
+                                                    gif_open = false;
+                                                    send_message();
+                                                }) .gif_cell {
+                                                    Image(g.1.clone()) .gif_thumb
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Col .divider
+                                    Row .gif_footer {
+                                        Text("Powered by KLIPY") .gif_footer_txt
+                                    }
+                                }
+                            }
+                        }
+                        if dm_info.is_dm || cfg!(test) {
+                            Row(on_press: || {
+                                invite_open = !invite_open;
+                                emoji_open = false;
+                                gif_open = false;
+                            }) .ghost_icon_btn [active: invite_open] {
+                                Icon("gamepad-2") .btn_icon
+                            }
+                        }
+                    }
+                }
+                }
+                        }
+                        }
+                    }
+                }
+            }
+        }
+        // Exact `thread-panel.svelte`: floating right-side thread bubble inside a transparent Overlay
+        // so clicking anywhere outside `.thread_popout` (or pressing Escape) closes the thread!
+        if !thread_parent_id.is_empty() {
+            Overlay(on_dismiss: || thread_parent_id = String::new()) .thread_layer {
+                Col .thread_popout {
+                    Row .thread_head {
+                        Row .header_left {
+                            Icon("messages-square") .thread_head_ico
+                            Text("Thread") .thread_title
+                            Text(format!("#{}", active_channel)) .thread_sub
+                        }
+                        Row(on_press: || thread_parent_id = String::new()) .mini_btn {
+                            Icon("x") .mini_ico
+                        }
+                    }
+                    Col .divider
+                    Scroll .thread_scroll {
+                        Col .thread_body {
+                            Row .thread_count_row {
+                                Text("{active_thread_count_label}") .thread_count_txt
+                                Col .thread_rule
+                            }
+                            for rep in active_thread_replies.clone() {
+                                Row .thread_entry {
+                                    Image(rep.avatar_url.clone()) .thread_avatar
+                                    Col .thread_entry_col {
+                                        Row .msg_head {
+                                            Text(rep.author.clone()) .author
+                                            Text(rep.time.clone()) .time
+                                        }
+                                        ChatMessageBody(msg: rep.clone())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Col .divider
+                    Col .thread_comp_wrap {
+                        if !pending_attachments.is_empty() || uploading_attachments > 0 {
+                            Row .att_strip {
+                                for att in pending_attachments.clone() {
+                                    Row .att_chip {
+                                        Text(att.filename.clone()) .att_name
+                                        Row(on_press: || {
+                                            let aid = att.id.clone();
+                                            pending_attachments.update(|list| list.retain(|x| x.id != aid));
+                                        }) .mini_btn {
+                                            Icon("x") .mini_ico
+                                        }
+                                    }
+                                }
+                                if uploading_attachments > 0 {
+                                    Row .att_uploading {
+                                        Icon("upload") .att_ico
+                                        Text(format!("Uploading {}…", uploading_attachments)) .att_size
+                                    }
+                                }
+                            }
+                        }
+                        Row .thread_comp_box {
+                            Row(on_press: pick_attachments) .thread_ico_btn {
+                                Icon("paperclip") .thread_comp_ico
+                            }
+                            Input(
+                                bind value: thread_draft,
+                                placeholder: "Reply in thread",
+                                on_submit: send_thread_reply,
+                            ) .thread_input
+                            Col .pop_anchor {
+                                Row(on_press: || {
+                                    thread_emoji_open = !thread_emoji_open;
+                                    thread_gif_open = false;
+                                }) .thread_ico_btn [active: thread_emoji_open] {
+                                    Icon("smile") .thread_comp_ico
+                                }
+                                if thread_emoji_open {
+                                    Popover(side: "top", on_dismiss: || thread_emoji_open = false) .emoji_popover {
+                                        Scroll .emoji_scroll {
+                                            Col .emoji_body {
+                                                for grp in emoji_groups.clone() {
+                                                    Col .emoji_sec {
+                                                        Text(grp.label.clone()) .emoji_hdr
+                                                        Row .emoji_grid {
+                                                            for em in grp.emojis.clone() {
+                                                                Row(on_press: || {
+                                                                    let cur = thread_draft;
+                                                                    thread_draft = format!("{cur}{em}");
+                                                                    thread_emoji_open = false;
+                                                                }) .emoji_cell {
+                                                                    Image(format!("emoji://{em}")) .emoji_img
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Col .pop_anchor {
+                                Row(on_press: || {
+                                    thread_gif_open = !thread_gif_open;
+                                    thread_emoji_open = false;
+                                }) .thread_ico_btn [active: thread_gif_open] {
+                                    Icon("image") .thread_comp_ico
+                                }
+                                if thread_gif_open {
+                                    Popover(side: "top", on_dismiss: || thread_gif_open = false) .gif_popover {
+                                        Col .gif_search_wrap {
+                                            Row .gif_search_row {
+                                                Icon("search") .gif_search_ico
+                                                Input(
+                                                    bind value: gif_query,
+                                                    placeholder: "Search for GIFs",
+                                                    on_submit: search_gifs_now
+                                                ) .gif_search_in
+                                            }
+                                        }
+                                        Col .divider
+                                        Scroll .gif_scroll {
+                                            Row .gif_grid {
+                                                for g in gif_results.clone() {
+                                                    Row(on_press: || {
+                                                        thread_draft = g.2.clone();
+                                                        thread_gif_open = false;
+                                                        send_thread_reply();
+                                                    }) .gif_cell {
+                                                        Image(g.1.clone()) .gif_thumb
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Col .divider
+                                        Row .gif_footer {
+                                            Text("Powered by KLIPY") .gif_footer_txt
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row(on_press: || thread_also_channel = !thread_also_channel) .also_row {
+                            Row .also_box [active: thread_also_channel] {
+                                if thread_also_channel {
+                                    Icon("check") .also_chk
+                                }
+                            }
+                            Text(format!("Also send to #{}", active_channel)) .also_txt
+                        }
+                    }
+                }
+            }
+        }
+        // Full-pane drag-and-drop overlay (`filedrop.svelte`)
+        if file_hovering {
+            Col .drop_overlay {
+                Col .drop_card {
+                    Icon("upload") .drop_ico
+                    Text("Drop your file here") .drop_title
+                    Text("Drag and drop files to upload to this channel") .drop_sub
+                }
+            }
+        }
+    }
+}
+
+style {
+    .chat_shell { w: fill; h: fill; bg: @tawks.bg; radius: (0, 8, 0, 0); overflow: clip }
+    .pane { w: fill; h: fill; bg: @tawks.bg; overflow: clip }
+
+    // Exact `chat-area.svelte` sticky toolbar — aligns horizontally with sidebar Search bar!
+    .toolbar {
+        w: fill; pad: (12, 16, 8, 16); align: center; gap: 8; bg: @tawks.bg
+        [mobile] { pad: (12, 16, 8, 16); gap: 6 }
+    }
+    .toolbar_left {
+        w: fill; gap: 5; align: center; justify: start; overflow: clip
+        [mobile] { gap: 10 }
+    }
+    .toolbar_right { w: fill; gap: 6; align: center; justify: end }
+    .header_left { gap: 8; align: center }
+
+    .hdr_chip {
+        h: 24; pad: (0, 12); gap: 5; radius: 999; align: center
+        bg: #27272a80; border: 1 transparent; color: #71717a
+        :hover { color: #a1a1aa; bg: #27272ab0 }
+        [active] { bg: #39ff1426; border: 1 #39ff144d; color: @tawks.primary }
+    }
+    .help_btn {
+        w: 22; h: 22; radius: 999; align: center; justify: center
+        color: #71717a
+        :hover { color: #d4d4d8; bg: #ffffff0e }
+    }
+    .chip_ico { w: 12; h: 12; color: #71717a; [active] { color: @tawks.primary } }
+    .chip_txt { size: 10; tracking: 1.0; weight: 700; color: #71717a; [active] { color: @tawks.primary } }
+
+    .search_bar {
+        w: fill; pad: (6, 16); gap: 8; align: center
+        bg: #141418; border: 1 #ffffff12
+    }
+    .search_in {
+        w: fill; h: 28; pad: (0, 8); bg: transparent; size: 13; color: #fafafa
+    }
+
+    .pop_anchor { align: start }
+    .pin_popover {
+        w: 340; pad: 12; gap: 8; radius: 12
+        bg: #111114; border: 1 #ffffff1f
+    }
+    .help_popover {
+        w: 300; pad: 12; gap: 8; radius: 12
+        bg: #111114; border: 1 #ffffff1f
+    }
+    .pop_head { w: fill; align: center; justify: between }
+    .pop_title { size: 13; weight: 700; color: #fafafa }
+    .pop_empty { w: fill; size: 12; color: @tawks.muted }
+    .pin_item { w: fill; pad: 8; gap: 3; radius: 8; bg: #ffffff08 }
+    .pin_body { w: fill; size: 12.5; color: #e4e4e7 }
+
+    // Centered `[ Chat | Files ]` pill switcher matching live Tawks web
+    .tab_pill_wrap {
+        pad: 3; gap: 2; radius: 999
+        bg: #141417; border: 1 #ffffff14
+        align: center
+    }
+    .tab_pill {
+        h: 26; pad: (0, 14); radius: 999; align: center; justify: center
+        bg: transparent; animate: 150ms
+        :hover { bg: #ffffff10 }
+        :pressed { scale: 0.96 }
+        [active] { bg: @tawks.primary }
+    }
+    .tab_pill_txt {
+        size: 12.5; weight: 600; color: #a1a1aa; animate: 150ms
+        [active] { color: #050507; weight: 700 }
+    }
+
+    // Exact `emoji-picker.svelte`: `w-72` (288px) floating dark popover + 8-col color emoji grid
+    .emoji_popover {
+        w: 288; max_h: 296; pad: 8; radius: 12
+        bg: #0f0f12; border: 1 #ffffff1a
+    }
+    .emoji_scroll { w: fill; max_h: 280 }
+    .emoji_body { w: fill; gap: 10 }
+    .emoji_sec { w: fill; gap: 4 }
+    .emoji_hdr { size: 10; weight: 700; tracking: 0.8; color: #71717a; pad: (0, 4) }
+    .emoji_grid { w: fill; gap: 2; wrap: true }
+    .emoji_cell {
+        w: 32; h: 32; radius: 6; align: center; justify: center
+        bg: transparent; animate: 120ms
+        :hover { bg: #ffffff14; scale: 1.15 }
+        :pressed { scale: 0.92 }
+    }
+    .emoji_img { w: 20; h: 20 }
+
+    // Exact `gif-picker.svelte` + `gif-selector.svelte`: `w-96` (384px) floating dark popover + 3-col animated GIF grid
+    .gif_popover {
+        w: 384; radius: 12; overflow: clip
+        bg: #0f0f12; border: 1 #ffffff1a
+    }
+    .gif_search_wrap { w: fill; pad: 12 }
+    .gif_search_row {
+        w: fill; h: 34; pad: (0, 10); gap: 8; radius: 8; align: center
+        bg: #18181b; border: 1 #ffffff1a
+    }
+    .gif_search_ico { w: 14; h: 14; color: #71717a }
+    .gif_search_in { w: fill; h: 30; bg: transparent; size: 13; color: #fafafa }
+    .gif_status_txt { w: fill; pad: (10, 12); size: 12.5; color: #a1a1aa }
+    .gif_error_txt { w: fill; pad: (10, 12); size: 12.5; color: #f87171 }
+    .gif_scroll { w: fill; max_h: 320 }
+    .gif_grid { w: fill; pad: 12; gap: 8; wrap: true }
+    .gif_cell {
+        w: 112; h: 112; radius: 8; overflow: clip
+        bg: #1c1c20; align: center; justify: center; animate: 120ms
+        :hover { scale: 1.04 }
+        :pressed { scale: 0.96 }
+    }
+    .gif_thumb { w: 112; h: 112; radius: 8 }
+    .gif_footer { w: fill; pad: (8, 12); align: center; justify: center }
+    .gif_footer_txt { size: 11; color: #71717a }
+
+    .ghost_icon_btn {
+        w: 36; h: 36; radius: 6; align: center; justify: center
+        bg: transparent; color: #a1a1aa; animate: 120ms
+        :hover { bg: #ffffff0d; color: @tawks.primary }
+        [active] { bg: #ffffff12; color: @tawks.primary }
+    }
+    .btn_icon { w: 16; h: 16 }
+
+    .timeline {
+        w: fill; h: fill; pad: (0, 8, 14, 8); gap: 1
+        align: stretch; justify: end
+    }
+
+    .empty_state { w: fill; pad: (24, 16); gap: 6; align: start }
+    .guest_wall { w: fill; h: fill; pad: (24, 32); gap: 10; align: center; justify: center }
+    .empty_icon { w: 28; h: 28; color: @tawks.dim }
+    .empty_title { size: 18; weight: 700; color: @tawks.fg }
+    .empty_sub { size: 13; color: @tawks.muted }
+    .login_btn {
+        pad: (8, 18); radius: 8; bg: @tawks.primary; color: @tawks.primary_fg; size: 13; weight: 700
+        align: center; justify: center
+        :hover { bg: #52ff33 }
+    }
+
+    // Exact `message-head.svelte` (`pt-2 gap-4 items-start`) + `message-row.ts` (`px-2 pt-1 hover:bg-white/[0.04]`)
+    .msg_wrap { w: fill }
+    .msg_row_head {
+        w: fill; pad: (10, 8, 4, 8); gap: 16; radius: 6; align: start; animate: 120ms
+        :hover { bg: #ffffff0a }
+        [compact] { pad: (4, 8, 1, 8) }
+        [mobile] { pad: (10, 8, 4, 8) }
+        [bubble] { bg: #141922aa; border: 1 #38bdf833; radius: 10 }
+    }
+    .msg_row_cont {
+        w: fill; pad: (2, 8, 2, 8); gap: 16; radius: 6; align: center; animate: 120ms
+        :hover { bg: #ffffff0a }
+        [compact] { pad: (1, 8, 1, 8) }
+    }
+    .ctx_menu {
+        w: 196; pad: 5; gap: 2; radius: 10
+        bg: #141418; border: 1 #ffffff1f
+    }
+    .ctx_item {
+        w: fill; h: 30; pad: (0, 8); gap: 8; radius: 6; align: center
+        bg: transparent; animate: 120ms
+        :hover { bg: #ffffff14 }
+    }
+    .ctx_item_danger {
+        w: fill; h: 30; pad: (0, 8); gap: 8; radius: 6; align: center
+        bg: transparent; animate: 120ms
+        :hover { bg: #ef444424 }
+    }
+    .ctx_ico { w: 14; h: 14; color: #a1a1aa }
+    .ctx_lbl { size: 12.5; color: #e4e4e7 }
+    .ctx_ico_danger { w: 14; h: 14; color: #f87171 }
+    .ctx_lbl_danger { size: 12.5; color: #f87171 }
+    .cont_indent { w: 36; align: end; justify: center }
+    .cont_time { size: 9.5; font: mono; color: #ffffff26 }
+
+    .avatar_wrap { pad: (4, 0, 0, 0) }
+    .avatar { w: 36; h: 36; radius: 8 }
+    .msg_col { w: fill; gap: 1; overflow: clip }
+    .msg_head_row { w: fill; align: center; justify: between }
+    .msg_line_row { w: fill; align: center; justify: between; gap: 8 }
+    .msg_body_col { w: fill; gap: 10 }
+    .msg_head { gap: 8; align: center }
+    .author {
+        size: 14; font: mono; weight: 500; color: #ffffff99
+        [gold] { color: #facc15; weight: 700 }
+        [rose] { color: #fb7185; weight: 700 }
+        [cyan] { color: #38bdf8; weight: 700 }
+        [purple] { color: #e879f9; weight: 700 }
+        [emerald] { color: #39ff14; weight: 700 }
+    }
+    .title_plate {
+        pad: (1, 6); radius: 999; size: 9.5; font: mono; weight: 700
+        bg: #a855f724; border: 1 #a855f755; color: #e9d5ff
+    }
+    .time { size: 12; font: mono; color: #ffffff66 }
+    .pin_badge { pad: (1, 5); radius: 4; size: 9; weight: 700; bg: #f59e0b22; color: #fbbf24 }
+    .bot_badge { pad: (1, 5); radius: 4; size: 9.5; weight: 600; bg: #27272a; color: #a1a1aa }
+    .edited_tag { size: 10; font: mono; color: #ffffff44 }
+    .body { w: fill; size: 14; line_height: 20; color: #f4f4f5 }
+    .body_stack { w: fill; gap: 0 }
+    .url_inline_row { w: fill; gap: 0; align: center; overflow: clip }
+    .body_inline { size: 14; line_height: 20; color: #f4f4f5 }
+    .body_url { size: 14; line_height: 20; color: @tawks.primary; underline: true; overflow: clip }
+
+    .msg_actions {
+        gap: 2; align: center; opacity: 0.0; animate: 120ms
+        :hover { opacity: 1.0 }
+        [group_hover] { opacity: 1.0 }
+        [active] { opacity: 1.0 }
+    }
+    .mini_btn {
+        w: 22; h: 20; radius: 5; bg: transparent; align: center; justify: center; animate: 120ms
+        :hover { bg: #ffffff14 }
+        :pressed { scale: 0.90 }
+        [active] { bg: #ffffff18 }
+    }
+    .mini_ico {
+        w: 13; h: 13; color: #71717a
+        [active] { color: #facc15 }
+    }
+
+    .code_card {
+        w: fill; pad: (8, 12); radius: 8
+        bg: #050507; border: 1 #ffffff14
+    }
+    .code_text { w: fill; size: 12; font: mono; color: #86efac }
+
+    .link_wrap { w: fill; pad: (10, 0, 0, 0); overflow: clip }
+    .link_pill {
+        pad: (12, 12); gap: 6; radius: 12; animate: 130ms; overflow: clip
+        bg: #09090b; border: 1 #ffffff1a; align: center
+        :hover { bg: #18181b }
+    }
+    .link_ico { w: 0; h: 0; color: transparent }
+    .link_txt { size: 13.5; weight: 700; color: #fafafa; underline: true }
+
+    .reactions_row { w: fill; pad: (4, 0, 2, 0); gap: 4; align: center; wrap: true }
+    .rx_pill {
+        h: 24; pad: (0, 8); gap: 5; radius: 999; animate: 140ms
+        bg: #27272a66; border: 1 #3f3f4699; align: center
+        :hover { bg: #27272a; border: 1 #52525b }
+        :pressed { scale: 0.93 }
+        [active] { bg: #39ff141a; border: 1 #39ff1466 }
+    }
+    .rx_emoji { w: 14; h: 14 }
+    .rx_txt {
+        size: 10.5; font: mono; color: #a1a1aa; animate: 140ms
+        [active] { weight: 700; color: @tawks.primary }
+    }
+    .rx_add_btn {
+        w: 24; h: 24; radius: 999; align: center; justify: center; animate: 120ms
+        bg: transparent; color: #71717a
+        :hover { bg: #ffffff12; color: #e4e4e7 }
+        :pressed { scale: 0.90 }
+        [active] { bg: #ffffff18; color: #e4e4e7 }
+    }
+    .rx_add_ico { w: 13; h: 13; color: #71717a }
+
+    .thread_link_btn {
+        h: 24; pad: (0, 8); gap: 5; radius: 6; align: center; animate: 130ms
+        bg: transparent; color: #a1a1aa
+        :hover { bg: #ffffff0e; color: #fafafa }
+    }
+    .thread_link_ico { w: 13; h: 13; color: #a1a1aa }
+    .thread_link_txt { size: 12; weight: 500; color: #a1a1aa }
+
+    .edit_col { w: fill; gap: 6; pad: (4, 0) }
+    .edit_input {
+        w: fill; h: fit; min_h: 48; max_h: 200; pad: (8, 10); radius: 6
+        bg: #00000066; border: 1 #39ff1466; font: mono; size: 13.5; line_height: 20; color: #ffffff
+    }
+    .edit_bar { w: fill; align: center; justify: between; gap: 8 }
+    .edit_hint { size: 11; color: #71717a }
+    .edit_btns { gap: 6; align: center }
+    .edit_save { pad: (5, 10); radius: 6; bg: @tawks.primary; color: @tawks.primary_fg; size: 11; weight: 700; align: center; justify: center }
+    .edit_cancel { pad: (5, 10); radius: 6; bg: #ffffff12; color: #d4d4d8; size: 11; align: center; justify: center }
+
+    .slash_menu {
+        w: fill; bg: #111115; border_t: 1 #ffffff1a; overflow: clip
+    }
+    .slash_hdr {
+        w: fill; pad: (8, 16, 4, 16); gap: 6; align: center
+    }
+    .slash_hdr_ico { w: 12; h: 12; color: @tawks.primary }
+    .slash_hdr_txt { size: 10.5; weight: 700; font: mono; tracking: 0.9; color: #a1a1aa }
+    .slash_scroll { w: fill; max_h: 220 }
+    .slash_list { w: fill; pad: (2, 8, 8, 8); gap: 2 }
+    .slash_row {
+        w: fill; pad: (7, 10); gap: 10; radius: 7; align: center; justify: between; animate: 110ms
+        bg: transparent
+        :hover { bg: #ffffff10 }
+        [active] { bg: #ffffff14 }
+    }
+    .ac_emoji_img { w: 18; h: 18 }
+    .ac_mention_av { w: 20; h: 20; radius: 4 }
+    .slash_row_left { gap: 8; align: center }
+    .slash_row_right { gap: 10; align: center }
+    .slash_ico { w: 14; h: 14; color: @tawks.primary }
+    .slash_cmd { size: 13; weight: 600; font: mono; color: #fafafa }
+    .slash_args { size: 11.5; font: mono; color: #71717a }
+    .slash_desc { size: 12; color: #a1a1aa }
+    .slash_grp {
+        pad: (2, 6); radius: 4; bg: #ffffff0e; size: 10; font: mono; color: #a1a1aa
+    }
+
+    .ac_bar {
+        w: fill; pad: (6, 16); gap: 6; bg: #141418; align: center; wrap: true
+    }
+    .ac_label { size: 11; color: @tawks.dim }
+    .ac_chip {
+        pad: (4, 10); radius: 999; bg: #ffffff10; color: #e4e4e7; size: 11; font: mono
+        align: center; justify: center
+        :hover { bg: #39ff1424; color: @tawks.primary }
+    }
+
+    .divider { w: fill; h: 1; bg: @tawks.border }
+    .att_strip {
+        w: fill; pad: (10, 16); gap: 8; align: center; wrap: true; bg: #0c0c0f
+    }
+    .att_chip {
+        pad: (6, 8); gap: 8; radius: 8; align: center
+        bg: #18181b; border: 1 #ffffff1a
+    }
+    .att_thumb { w: 40; h: 40; radius: 6; overflow: clip }
+    .att_ico_box {
+        w: 36; h: 36; radius: 6; bg: #27272a; align: center; justify: center
+    }
+    .att_ico { w: 16; h: 16; color: @tawks.primary }
+    .att_meta { max_w: 160; gap: 2; overflow: clip }
+    .att_name { size: 12.5; weight: 600; color: #f4f4f5 }
+    .att_size { size: 11; font: mono; color: #a1a1aa }
+    .att_uploading {
+        pad: (8, 12); gap: 6; radius: 8; align: center
+        bg: #18181b; border: 1 #39ff1444
+    }
+    .drop_overlay {
+        w: fill; h: fill; bg: #00000099; align: center; justify: center
+    }
+    .drop_card {
+        pad: (36, 48); gap: 10; radius: 14; align: center; justify: center
+        bg: #0f0f12ee; border: 2 @tawks.primary
+    }
+    .drop_ico { w: 36; h: 36; color: @tawks.primary }
+    .drop_title { size: 18; weight: 700; color: #fafafa }
+    .drop_sub { size: 13; color: #a1a1aa }
+    .composer {
+        w: fill; pad: 16; gap: 4; bg: @tawks.bg; border_t: 1 #1d1b1b; align: end
+        [mobile] { pad: (16, 16, 16, 16); gap: 8 }
+        [no_userlist] { pad: (16, 86, 16, 16) }
+    }
+    .composer_right { gap: 8; align: center }
+    .mob_send_btn {
+        w: 32; h: 32; radius: 8; bg: @tawks.primary
+        align: center; justify: center
+    }
+    .mob_send_ico { w: 16; h: 16; color: #050507 }
+    .input {
+        w: fill; h: fit; min_h: 32; max_h: 160; pad: (6, 14); font: mono; size: 14; line_height: 20
+        bg: transparent; color: @tawks.fg
+        [mobile] { pad: (6, 8) }
+    }
+
+    // Exact `thread-panel.svelte:236-248` (`width: 380px; right: 12px; border: 1px solid rgb(255 255 255 / 0.15)`)
+    .thread_layer {
+        w: fill; h: fill; pad: (12, 12, 12, 12); bg: transparent
+        align: end; justify: start
+    }
+    .thread_popout {
+        w: 380; max_h: 520; radius: 16; overflow: clip
+        bg: @tawks.bg; border: 1 #ffffff26
+        enter: slide_left; animate: 220ms
+    }
+    .thread_head { w: fill; h: 44; pad: (0, 20, 0, 16); align: center; justify: between }
+    .thread_head_ico { w: 16; h: 16; color: #a1a1aa }
+    .thread_title { size: 14; weight: 600; color: #fafafa }
+    .thread_sub { size: 12; color: #71717a }
+    .thread_scroll { w: fill; max_h: 320 }
+    .thread_body { w: fill; pad: (10, 14); gap: 8 }
+    .thread_entry { w: fill; gap: 10; align: start; pad: (4, 0) }
+    .thread_avatar { w: 32; h: 32; radius: 8 }
+    .thread_entry_col { w: fill; gap: 2 }
+    .thread_count_row { w: fill; gap: 8; align: center; pad: (4, 0) }
+    .thread_count_txt { size: 12; color: #71717a }
+    .thread_rule { w: fill; h: 1; bg: #ffffff14 }
+    .thread_comp_wrap { w: fill; pad: (12, 18, 10, 16); gap: 6 }
+    .thread_comp_box {
+        w: fill; h: fit; min_h: 34; pad: (0, 0); gap: 8; align: end
+        bg: transparent
+    }
+    .thread_input {
+        w: fill; h: fit; min_h: 32; max_h: 120; pad: (6, 8); bg: transparent; font: mono; size: 14; line_height: 20; color: #fafafa
+    }
+    .thread_ico_btn {
+        w: 32; h: 32; radius: 6; align: center; justify: center; animate: 120ms
+        bg: transparent; color: #a1a1aa
+        :hover { bg: #ffffff0e; color: @tawks.primary }
+        [active] { bg: #ffffff16; color: @tawks.primary }
+    }
+    .thread_comp_ico { w: 16; h: 16 }
+
+    // Exact `chat-area.svelte:1815` + `user-profile-card.svelte:430` compact floating top DM card (`h-[100px] rounded-xl bg-zinc-950`)
+    .dm_banner_host { w: fill; pad: (6, 16, 4, 16) }
+    .dm_banner_card {
+        w: fill; h: 100; pad: (10, 18); gap: 14; radius: 12; align: center; justify: between
+        bg: #09090b; border: 1 #ffffff18; overflow: clip
+    }
+    .dm_banner_left { w: fill; gap: 6; align: start }
+    .dm_banner_id { gap: 12; align: center }
+    .dm_banner_av { w: 40; h: 40; radius: 8 }
+    .dm_banner_meta { gap: 2 }
+    .dm_banner_name { size: 15; weight: 700; color: #fafafa }
+    .dm_banner_status { gap: 6; align: center }
+    .dm_online_dot { w: 6; h: 6; radius: 3; bg: #34d399 }
+    .dm_banner_sub { size: 12; color: #a1a1aa }
+    .dm_banner_acts { gap: 8; align: center }
+    .dm_banner_char { w: 80; h: 96; align: center; justify: center }
+
+    .grp_scroll { w: fill; h: fill }
+    .grp_body { w: fill; pad: (20, 28); gap: 16 }
+    .grp_hero {
+        w: fill; pad: (20, 24); gap: 14; radius: 14
+        bg: #121318; border: 1 #ffffff1a
+    }
+    .grp_hero_top { gap: 14; align: center }
+    .grp_avatars { gap: 6; align: center }
+    .grp_av_lg { w: 44; h: 44; radius: 10; border: 1 #ffffff22 }
+    .grp_hero_meta { gap: 4 }
+    .grp_title { size: 20; weight: 700; color: #fafafa }
+    .grp_sub { size: 13; color: #a1a1aa }
+    .grp_actions { gap: 8; align: center; wrap: true }
+    .grp_btn_primary {
+        h: 34; pad: (0, 14); gap: 6; radius: 8; align: center; justify: center
+        bg: @tawks.primary; animate: 130ms
+        :hover { bg: #52ff33 }
+    }
+    .grp_btn_ico_dark { w: 14; h: 14; color: #050507 }
+    .grp_btn_lbl_dark { size: 13; weight: 700; color: #050507 }
+    .grp_btn_sec {
+        h: 32; pad: (0, 12); gap: 6; radius: 8; align: center; justify: center
+        bg: #ffffff0e; border: 1 #ffffff1a; animate: 130ms
+        :hover { bg: #ffffff1a }
+    }
+    .grp_btn_ico { w: 14; h: 14; color: #e4e4e7 }
+    .grp_btn_lbl { size: 12.5; weight: 600; color: #e4e4e7 }
+    .grp_cards_row { w: fill; gap: 12; align: stretch }
+    .grp_card {
+        w: fill; pad: 16; gap: 10; radius: 12
+        bg: #111115; border: 1 #ffffff14
+    }
+    .grp_card_hdr { gap: 8; align: center }
+    .grp_card_ico { w: 15; h: 15; color: @tawks.primary }
+    .grp_card_title { size: 14; weight: 700; color: #fafafa }
+    .grp_card_desc { w: fill; size: 12.5; color: #a1a1aa }
+    .grp_member_list { w: fill; gap: 6 }
+    .grp_member_row { w: fill; pad: (6, 8); gap: 10; radius: 8; align: center; bg: #ffffff06 }
+    .grp_member_av { w: 28; h: 28; radius: 6 }
+    .grp_member_name { w: fill; size: 13; weight: 600; color: #fafafa }
+    .grp_member_role { size: 11; font: mono; color: #71717a }
+    .also_row { gap: 8; align: center; pad: (0, 16, 2, 40) }
+    .also_box {
+        w: 14; h: 14; radius: 4; align: center; justify: center; animate: 140ms
+        bg: #ffffff0a; border: 1 #ffffff33
+        :pressed { scale: 0.90 }
+        [active] { bg: @tawks.primary; border: 1 @tawks.primary }
+    }
+    .also_chk { w: 10; h: 10; color: #050507 }
+    .also_txt { size: 12; color: #a1a1aa }
+}

@@ -11,7 +11,7 @@ use crate::bout::{Bout, Contestant, Input, Skill, Stick};
 
 pub const KEY: &str = "minecart";
 pub const JUNCTIONS: usize = 5;
-pub const LIMIT: f32 = 50.0;
+pub const LIMIT: f32 = 180.0;
 pub const MAX_SPEED: f32 = 12.0;
 /// The long branch's loose rails cap a cart at this share of its top speed.
 pub const LOOSE: f32 = 0.6;
@@ -181,6 +181,7 @@ pub struct MinecartRush {
     pub course: Course,
     pub carts: Vec<Cart>,
     pub time: f32,
+    limit: f32,
     gate: Vec<u8>,
     /// How many carts the siding behind the gate holds, more on a bigger field.
     pub siding: usize,
@@ -228,6 +229,7 @@ impl MinecartRush {
                 })
                 .collect(),
             time: 0.0,
+            limit: LIMIT,
             gate,
             siding: crate::bout::crowd_count(SIDING, contestants.len()),
             next_release: 0.0,
@@ -436,10 +438,20 @@ impl Bout for MinecartRush {
         })
     }
 
+    fn configure(&mut self, options: &Value) {
+        if let Some(secs) = options["seconds"].as_f64() {
+            let secs = secs as f32;
+            if secs.is_finite() {
+                self.limit = secs.clamp(40.0, LIMIT);
+            }
+        }
+    }
+
     fn step(&mut self, inputs: &[(u8, Input)], dt: f32, events: &mut Vec<Value>) {
-        if self.placed.is_some() {
+        if self.placed.is_some() || !dt.is_finite() || dt <= 0.0 {
             return;
         }
+        let dt = dt.min(0.1);
         self.time += dt;
         self.release(events);
         for index in 0..self.carts.len() {
@@ -452,7 +464,7 @@ impl Bout for MinecartRush {
             self.ride(index, input, dt, events);
         }
         self.collide(events);
-        if self.time >= LIMIT || self.carts.iter().all(|cart| cart.ride.is_some()) {
+        if self.time >= self.limit || self.carts.iter().all(|cart| cart.ride.is_some()) {
             self.settle();
         }
     }
@@ -502,7 +514,7 @@ impl Bout for MinecartRush {
         json!({
             "game": KEY,
             "time": self.time,
-            "limit": LIMIT,
+            "limit": self.limit,
             "players": self.carts.iter().map(|cart| {
                 let (x, z, heading) = self.course.leg(cart.leg, cart.side).at(cart.along);
                 json!({

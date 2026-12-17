@@ -236,7 +236,23 @@ impl WorkflowVisualBuilder {
             center: false,
             backdrop: crate::Backdrop::Default,
             typeface: crate::Typeface::Default,
+            accent: None,
         });
+        self
+    }
+
+    /// Gives the page an accent of its own, in place of its channel's:
+    /// `#rrggbb` or a `{key}` naming one in response data. A value that is
+    /// neither is left out.
+    pub fn accent_from(mut self, value: impl Into<String>) -> Self {
+        match crate::Accent::parse(value) {
+            Ok(value) => {
+                if let Some(DisplayVisual::Page { accent, .. }) = &mut self.display {
+                    *accent = Some(value);
+                }
+            }
+            Err(error) => tracing::warn!("{error}"),
+        }
         self
     }
 
@@ -644,6 +660,18 @@ impl WorkflowDisplayBuilder {
         self
     }
 
+    /// A lobby's predictions and next-game stake; reads `lobby_id`.
+    pub fn lobby_predictions(mut self) -> Self {
+        self.kind = Some(DisplayType::LobbyPredictions);
+        self
+    }
+
+    /// The made minigames a lobby can pick from; reads `lobby_id`.
+    pub fn made_arcade(mut self) -> Self {
+        self.kind = Some(DisplayType::MadeArcade);
+        self
+    }
+
     pub fn game_invite(mut self) -> Self {
         self.kind = Some(DisplayType::GameInvite);
         self
@@ -698,6 +726,8 @@ impl WorkflowDisplayBuilder {
         self.kind = Some(DisplayType::Video {
             src: src.into(),
             poster_src,
+            captions_src: None,
+            chapters_key: None,
         });
         self
     }
@@ -851,6 +881,8 @@ impl WorkflowDisplayBuilder {
             row_accent: None,
             section_key: None,
             section: Vec::new(),
+            cards: None,
+            row_link: None,
         });
         self
     }
@@ -998,6 +1030,41 @@ impl InputTypeBuilder {
             option_label: Some(option_label.into()),
             label: Some(label.into()),
             placeholder,
+        }
+    }
+
+    /// A labelled day picker. `min` and `max` are `YYYY-MM-DD`, or `today`,
+    /// `today+7` or `today-30`.
+    pub fn date(
+        label: impl Into<String>,
+        min: Option<String>,
+        max: Option<String>,
+        placeholder: Option<String>,
+    ) -> crate::InputType {
+        crate::InputType::Date {
+            label: Some(label.into()),
+            placeholder,
+            min,
+            max,
+        }
+    }
+
+    /// A labelled photo upload; the value sent is where Tawks stored it.
+    pub fn photo(label: impl Into<String>) -> crate::InputType {
+        crate::InputType::Photo {
+            label: Some(label.into()),
+            read_into: None,
+        }
+    }
+
+    /// A photo upload whose words are read into the text input `read_into`.
+    pub fn photo_reading_into(
+        label: impl Into<String>,
+        read_into: impl Into<String>,
+    ) -> crate::InputType {
+        crate::InputType::Photo {
+            label: Some(label.into()),
+            read_into: Some(read_into.into()),
         }
     }
 

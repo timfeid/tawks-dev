@@ -1,147 +1,164 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { Crosshair, Minus, Plus, X } from '@lucide/svelte';
   import type { HeistGame } from '../../heist/heistGame';
+  import { drawMap, MAP_COLOURS, unproject, type Frame } from '../../heist/mapdraw';
   import type { DriveConnection } from '../../lib/net.svelte';
   import type { HeistView, PingKind } from '../../heist/protocol';
 
   let { conn, view, game, onclose }: { conn: DriveConnection; view: HeistView; game: HeistGame; onclose: () => void } = $props();
 
+  type Tool = 'waypoint' | PingKind;
   let canvas = $state<HTMLCanvasElement>();
-  let range = $state(1400);
-  let kind = $state<PingKind>('mark');
-  let timer: ReturnType<typeof setInterval> | null = null;
+  let range = $state(900);
+  let centre = $state<{ x: number; z: number } | null>(null);
+  let tool = $state<Tool>('waypoint');
+  let hasWaypoint = $state(!!game.nav.waypoint);
+  let raf = 0;
   const role = $derived(view.me?.role);
-  const COLORS: Record<string, string> = { mark: '#ffffff', pickup: '#3fd08f', danger: '#ff5b4a', radio: '#5aa0ff', witness: '#ffd24a', reader: '#ff7a2a', report: '#ff3b3b', flagged: '#ffd24a', seen: '#ff3b3b', alarm: '#ffb547' };
+  const tools = $derived<[Tool, string][]>(
+    role === 'cop'
+      ? [
+          ['waypoint', 'Waypoint'],
+          ['radio', 'Radio a spot'],
+        ]
+      : [
+          ['waypoint', 'Waypoint'],
+          ['mark', 'Mark'],
+          ['pickup', 'Pick up'],
+          ['danger', 'Danger'],
+        ],
+  );
+  const legend = $derived(
+    [
+      ['You', MAP_COLOURS.me],
+      ['Route', MAP_COLOURS.route],
+      ['Waypoint', MAP_COLOURS.waypoint],
+      ['Port gate', MAP_COLOURS.gate],
+      role === 'thief' ? ['Contract area', MAP_COLOURS.area] : null,
+      role === 'thief' ? ['Crew', MAP_COLOURS.crew] : ['Units', MAP_COLOURS.police],
+      role === 'thief' ? ['Police', MAP_COLOURS.police] : null,
+      ['Plate reader', MAP_COLOURS.reader],
+      ['Search area', MAP_COLOURS.search],
+    ].filter((x): x is string[] => !!x),
+  );
 
-  function centre() {
-    return { x: game.hud.x, z: game.hud.z };
-  }
+  let frame: Frame = { cx: 0, cz: 0, scale: 1, rot: 0, w: 1, h: 1 };
+  const pointers = new Map<number, { x: number; y: number }>();
+  let dragged = 0;
+  let pinch = 0;
 
-  function draw() {
+  function draw(now: number) {
+    raf = requestAnimationFrame(draw);
     const c = canvas;
     if (!c) return;
     const rect = c.getBoundingClientRect();
     const dpr = Math.min(2, devicePixelRatio || 1);
-    if (c.width !== Math.round(rect.width * dpr)) {
+    if (c.width !== Math.round(rect.width * dpr) || c.height !== Math.round(rect.height * dpr)) {
       c.width = Math.round(rect.width * dpr);
       c.height = Math.round(rect.height * dpr);
     }
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const w = rect.width;
-    const h = rect.height;
-    ctx.fillStyle = '#0b0f15';
-    ctx.fillRect(0, 0, w, h);
-    const { x: cx, z: cz } = centre();
-    const scale = Math.min(w, h) / 2 / range;
-    const sx = (x: number) => w / 2 + (x - cx) * scale;
-    const sz = (z: number) => h / 2 + (z - cz) * scale;
-    ctx.strokeStyle = 'rgba(200,210,225,0.55)';
-    ctx.lineCap = 'round';
-    game.world.index.forEachRoad(cx, cz, range * 1.5, (s, o, half) => {
-      ctx.lineWidth = Math.max(1, half * 2 * scale);
-      ctx.beginPath();
-      ctx.moveTo(sx(s[o]), sz(s[o + 1]));
-      ctx.lineTo(sx(s[o + 2]), sz(s[o + 3]));
-      ctx.stroke();
+    const me = game.hud;
+    const at = centre ?? { x: me.x, z: me.z };
+    frame = { cx: at.x, cz: at.z, scale: Math.min(rect.width, rect.height) / 2 / range, rot: 0, w: rect.width, h: rect.height };
+    drawMap(ctx, frame, {
+      game,
+      view,
+      world: conn.heistWorld,
+      me: { id: conn.me, x: me.x, z: me.z, h: me.h },
+      route: game.nav.ahead(me.x, me.z),
+      target: game.nav.target,
+      waypoint: game.nav.waypoint,
+      time: now / 1000,
+      mini: false,
     });
-    if (role === 'thief') {
-      for (const t of view.contract?.towns ?? []) {
-        ctx.strokeStyle = 'rgba(255,181,71,0.8)';
-        ctx.setLineDash([6, 6]);
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(sx(t.x), sz(t.z), t.r * scale, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#ffb547';
-        ctx.font = '600 12px Barlow, sans-serif';
-        ctx.fillText(t.name, sx(t.x) + 4, sz(t.z));
-      }
-    }
-    ctx.fillStyle = '#ff9d2e';
-    ctx.beginPath();
-    ctx.arc(sx(view.gate.x), sz(view.gate.z), 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillText('Port gate', sx(view.gate.x) + 8, sz(view.gate.z) + 4);
-    for (const r of conn.heistWorld?.readers ?? []) {
-      ctx.fillStyle = '#ff4040';
-      ctx.fillRect(sx(r.x) - 3, sz(r.z) - 3, 6, 6);
-    }
-    for (const p of view.pings) {
-      ctx.fillStyle = COLORS[p.kind] ?? '#fff';
-      ctx.globalAlpha = Math.max(0.3, 1 - p.age / 75);
-      if (role === 'cop' && ['witness', 'report', 'reader', 'flagged', 'seen', 'alarm'].includes(p.kind)) {
-        ctx.beginPath();
-        ctx.arc(sx(p.x), sz(p.z), Math.max(10, 180 * scale), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,80,60,0.18)';
-        ctx.fill();
-        ctx.fillStyle = COLORS[p.kind];
-      }
-      ctx.beginPath();
-      ctx.arc(sx(p.x), sz(p.z), 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillText(p.text, sx(p.x) + 7, sz(p.z) - 6);
-      ctx.globalAlpha = 1;
-    }
-    const data = game.mapData();
-    for (const [, d] of data.dyn) {
-      ctx.fillStyle = d.kind === 'cruiser' ? '#5aa0ff' : '#ffb547';
-      ctx.beginPath();
-      ctx.arc(sx(d.x), sz(d.z), 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (const d of data.ai.values()) {
-      ctx.fillStyle = '#5aa0ff';
-      ctx.beginPath();
-      ctx.arc(sx(d.x), sz(d.z), 3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(w / 2 + Math.sin(game.hud.h) * 9, h / 2 - Math.cos(game.hud.h) * 9);
-    ctx.lineTo(w / 2 + Math.sin(game.hud.h + 2.4) * 7, h / 2 - Math.cos(game.hud.h + 2.4) * 7);
-    ctx.lineTo(w / 2 + Math.sin(game.hud.h - 2.4) * 7, h / 2 - Math.cos(game.hud.h - 2.4) * 7);
-    ctx.fill();
   }
 
-  function click(e: MouseEvent) {
-    const c = canvas!;
-    const rect = c.getBoundingClientRect();
-    const scale = Math.min(rect.width, rect.height) / 2 / range;
-    const { x: cx, z: cz } = centre();
-    const x = cx + (e.clientX - rect.left - rect.width / 2) / scale;
-    const z = cz + (e.clientY - rect.top - rect.height / 2) / scale;
-    if (role === 'cop') conn.heistSend({ op: 'ping', kind: 'radio', x, z, text: 'Check here' });
-    else conn.heistSend({ op: 'ping', kind, x, z, text: kind === 'pickup' ? 'Pick up here' : kind === 'danger' ? 'Cops here' : 'Here' });
+  function zoom(k: number) {
+    range = Math.max(150, Math.min(12000, range * k));
+  }
+
+  function down(e: PointerEvent) {
+    canvas?.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    dragged = 0;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+  }
+
+  function move(e: PointerEvent) {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch > 0 && d > 0) zoom(pinch / d);
+      pinch = d;
+      dragged += 99;
+      return;
+    }
+    dragged += Math.abs(dx) + Math.abs(dy);
+    const at = centre ?? { x: game.hud.x, z: game.hud.z };
+    centre = { x: at.x - dx / frame.scale, z: at.z - dy / frame.scale };
+  }
+
+  function up(e: PointerEvent) {
+    const wasTap = pointers.size === 1 && dragged < 6;
+    pointers.delete(e.pointerId);
+    if (!wasTap || !canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const [x, z] = unproject(frame, e.clientX - rect.left, e.clientY - rect.top);
+    if (tool === 'waypoint') {
+      const w = game.nav.waypoint;
+      if (w && Math.hypot(w.x - x, w.z - z) < 12 / frame.scale) game.nav.clearWaypoint();
+      else game.nav.setWaypoint(x, z);
+      hasWaypoint = !!game.nav.waypoint;
+    } else if (tool === 'radio') conn.heistSend({ op: 'ping', kind: 'radio', x, z, text: 'Check here' });
+    else conn.heistSend({ op: 'ping', kind: tool, x, z, text: tool === 'pickup' ? 'Pick up here' : tool === 'danger' ? 'Cops here' : 'Here' });
+  }
+
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15);
   }
 
   onMount(() => {
-    timer = setInterval(draw, 150);
+    raf = requestAnimationFrame(draw);
   });
-  onDestroy(() => timer && clearInterval(timer));
+  onDestroy(() => cancelAnimationFrame(raf));
 </script>
 
 <div class="backdrop">
   <section class="panel map">
     <header>
-      <strong>{role === 'cop' ? 'Dispatch' : 'Crew map'}</strong>
-      {#if role === 'thief'}
-        <div class="kinds">
-          {#each [['mark', 'Mark'], ['pickup', 'Pick up'], ['danger', 'Danger']] as [k, label]}
-            <button class="ghost tiny" class:on={kind === k} onclick={() => (kind = k as PingKind)}>{label}</button>
-          {/each}
-        </div>
-      {/if}
-      <div class="kinds">
-        <button class="ghost tiny" onclick={() => (range = Math.max(300, range / 1.6))}>Closer</button>
-        <button class="ghost tiny" onclick={() => (range = Math.min(9000, range * 1.6))}>Wider</button>
+      <strong>{role === 'cop' ? 'Dispatch map' : 'Crew map'}</strong>
+      <div class="tools">
+        {#each tools as [k, label]}
+          <button class="ghost tiny" class:on={tool === k} onclick={() => (tool = k)}>{label}</button>
+        {/each}
+        {#if hasWaypoint}<button class="ghost tiny" onclick={() => (game.nav.clearWaypoint(), (hasWaypoint = false))}>Clear waypoint</button>{/if}
       </div>
-      <button class="chip icon" aria-label="Close the map" onclick={onclose}><X size={16} /></button>
+      <button class="chip icon close" aria-label="Close the map" onclick={onclose}><X size={16} /></button>
     </header>
-    <canvas bind:this={canvas} onclick={click}></canvas>
-    <p>Click to {role === 'cop' ? 'radio a spot to other units' : 'ping a spot for the crew'}.</p>
+    <div class="stage">
+      <canvas bind:this={canvas} onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={(e) => pointers.delete(e.pointerId)} onwheel={wheel}></canvas>
+      <div class="zoom">
+        <button class="chip icon" aria-label="Zoom in" onclick={() => zoom(1 / 1.5)}><Plus size={16} /></button>
+        <button class="chip icon" aria-label="Zoom out" onclick={() => zoom(1.5)}><Minus size={16} /></button>
+        <button class="chip icon" aria-label="Back to me" onclick={() => (centre = null)}><Crosshair size={16} /></button>
+      </div>
+      <ul class="legend">
+        {#each legend as [label, colour]}<li><i style:background={colour}></i>{label}</li>{/each}
+      </ul>
+    </div>
+    <p>{tool === 'waypoint' ? 'Tap to set a waypoint. The route follows it. Tap it again to clear.' : role === 'cop' ? 'Tap to radio a spot to other units.' : 'Tap to ping a spot for the crew.'} Drag to pan, scroll or pinch to zoom.</p>
   </section>
 </div>
 
@@ -152,12 +169,12 @@
     display: grid;
     place-items: center;
     padding: 16px;
-    background: rgba(5, 8, 14, 0.5);
+    background: rgba(5, 8, 14, 0.55);
     z-index: 15;
   }
   .map {
-    width: min(760px, 100%);
-    height: min(640px, calc(100dvh - 32px));
+    width: min(980px, 100%);
+    height: min(720px, calc(100dvh - 32px));
     padding: 12px;
     display: flex;
     flex-direction: column;
@@ -172,13 +189,15 @@
   header strong {
     font-family: var(--font-sign);
     text-transform: uppercase;
+    letter-spacing: 0.04em;
     font-size: 18px;
   }
-  .kinds {
+  .tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
   }
-  header .chip {
+  .close {
     margin-left: auto;
   }
   .tiny {
@@ -190,16 +209,66 @@
     border-color: var(--signal);
     color: var(--signal);
   }
-  canvas {
+  .stage {
+    position: relative;
     flex: 1;
     min-height: 0;
+  }
+  canvas {
     width: 100%;
+    height: 100%;
+    display: block;
     border-radius: var(--radius-small);
     cursor: crosshair;
+    touch-action: none;
+  }
+  .zoom {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .legend {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    margin: 0;
+    padding: 8px 10px;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+    gap: 4px 14px;
+    border-radius: var(--radius-small);
+    background: rgba(5, 8, 12, 0.82);
+    border: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--text-dim);
+    pointer-events: none;
+  }
+  .legend i {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 6px;
+    border-radius: 2px;
   }
   p {
     margin: 0;
     font-size: 12px;
     color: var(--text-faint);
+  }
+  @media (max-width: 640px) {
+    .backdrop {
+      padding: 8px;
+    }
+    .map {
+      height: calc(100dvh - 16px);
+    }
+    .legend {
+      grid-template-columns: repeat(3, auto);
+      font-size: 11px;
+    }
   }
 </style>

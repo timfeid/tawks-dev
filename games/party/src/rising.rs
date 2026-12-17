@@ -26,7 +26,7 @@ pub const CRUMBLE_SECONDS: f32 = 0.9;
 pub const REGROW_SECONDS: f32 = 5.0;
 /// Feet this far under the surface is under.
 pub const WADE: f32 = 0.5;
-pub const ROUND_SECONDS: f32 = 90.0;
+pub const ROUND_SECONDS: f32 = 210.0;
 const WATER_START: f32 = -2.0;
 const WATER_SPEED: f32 = 0.2;
 const WATER_ACCEL: f32 = 0.0022;

@@ -2,14 +2,14 @@
 // the view. made-simd drives it inside its QuickJS sandbox, and node tests
 // drive it directly. It is kit code, not game code.
 
-import { createView, seeded, BUTTONS } from './core.js';
+import { createView, seeded, BUTTONS, DIRECTIONS, MAX_PITCH, MAX_CHOICES } from './core.js';
 
 export const TICK_HZ = 60;
 export const FRAME_HZ = 20;
 export const DT = 1 / TICK_HZ;
 const MAX_EVENTS_PER_FRAME = 64;
 
-const IDLE = Object.freeze({ move: { x: 0, z: 0 }, aim: null, held: {}, presses: {} });
+const IDLE = Object.freeze({ move: { x: 0, z: 0 }, aim: null, held: {}, presses: {}, look: null, pick: null });
 
 function cleanStick(m) {
   if (!m || typeof m !== 'object') return { x: 0, z: 0 };
@@ -25,11 +25,25 @@ function cleanAim(a) {
   return { x: a.x, z: a.z };
 }
 
+function cleanLook(l) {
+  if (!l || typeof l !== 'object' || !Number.isFinite(l.yaw)) return null;
+  const pitch = Number.isFinite(l.pitch) ? Math.min(MAX_PITCH, Math.max(-MAX_PITCH, l.pitch)) : 0;
+  return { yaw: Math.atan2(Math.sin(l.yaw), Math.cos(l.yaw)), pitch };
+}
+
+const cleanPick = (p) => (Number.isInteger(p) && p >= 0 && p < MAX_CHOICES ? p : null);
+
+/** A stick direction counts as held past this much. */
+const TAP_AT = 0.5;
+const stickHeld = (move, d) =>
+  d === 'up' ? move.z < -TAP_AT : d === 'down' ? move.z > TAP_AT : d === 'left' ? move.x < -TAP_AT : move.x > TAP_AT;
+
 /**
  * `seats` is [{seat, name, bot, skill, body: {radius, mass, speed}}], skill
  * from 0 to 1. Human input arrives through `input(seat, raw)` as the
- * protocol's Input: {move: {x, z}, aim: {x, z} | null, held: {action, alt},
- * presses: {action, alt}} where presses count every press so far, so a tap
+ * protocol's Input: {move: {x, z}, aim: {x, z} | null, look: {yaw, pitch} |
+ * null, pick, held: {action, alt, jump, crouch}, presses: {...}} where
+ * presses count every press (and direction tap, and pick) so far, so a tap
  * shorter than a tick still registers.
  */
 export function createRunner(game, { seats, seed = 1 }) {
@@ -42,6 +56,7 @@ export function createRunner(game, { seats, seed = 1 }) {
   const raw = new Map();
   const last = new Map();
   const botOut = new Map();
+  const botPrev = new Map();
   const botActed = {};
   let events = [];
   let time = 0;
@@ -57,25 +72,36 @@ export function createRunner(game, { seats, seed = 1 }) {
     if (!s) return frameInput(IDLE, IDLE, false);
     if (s.bot) {
       const out = botOut.get(seat) || {};
+      const move = cleanStick(out.move);
+      const prevMove = cleanStick((botPrev.get(seat) || {}).move);
+      const pick = cleanPick(out.pick);
       return {
-        move: cleanStick(out.move),
+        move,
         aim: cleanAim(out.aim),
-        held: (a) => !!out[a],
-        pressed: (a) => !!out[a],
+        look: cleanLook(out.look),
+        held: (a) => (DIRECTIONS.includes(a) ? stickHeld(move, a) : !!out[a]),
+        pressed: (a) => (DIRECTIONS.includes(a) ? stickHeld(move, a) && !stickHeld(prevMove, a) : !!out[a]),
+        picked: () => pick,
       };
     }
     return frameInput(raw.get(seat) || IDLE, last.get(seat) || IDLE, true);
   };
 
   function frameInput(now, before, human) {
+    const move = cleanStick(now.move);
+    const prevMove = cleanStick(before.move);
+    const count = (input, a) => (input.presses && input.presses[a]) || 0;
     return {
-      move: cleanStick(now.move),
+      move,
       aim: cleanAim(now.aim),
-      held: (a) => !!(now.held && now.held[a]),
-      pressed: (a) =>
-        human &&
-        (((now.presses && now.presses[a]) || 0) > ((before.presses && before.presses[a]) || 0) ||
-          (!!(now.held && now.held[a]) && !(before.held && before.held[a]))),
+      look: cleanLook(now.look),
+      held: (a) => (DIRECTIONS.includes(a) ? stickHeld(move, a) : !!(now.held && now.held[a])),
+      pressed: (a) => {
+        if (!human) return false;
+        if (count(now, a) > count(before, a)) return true;
+        return DIRECTIONS.includes(a) ? stickHeld(move, a) && !stickHeld(prevMove, a) : !!(now.held && now.held[a]) && !(before.held && before.held[a]);
+      },
+      picked: () => (human && count(now, 'pick') > count(before, 'pick') ? cleanPick(now.pick) : null),
     };
   }
 
@@ -122,8 +148,10 @@ export function createRunner(game, { seats, seed = 1 }) {
       for (const s of seatList) {
         if (!s.bot) continue;
         const out = game.bot(state, s.seat, botCtx) || {};
+        botPrev.set(s.seat, botOut.get(s.seat) || {});
         botOut.set(s.seat, out);
-        if ((out.action || out.alt) && botActed[s.seat] === undefined) botActed[s.seat] = time;
+        const acted = out.action || out.alt || out.jump || out.crouch || cleanPick(out.pick) !== null;
+        if (acted && botActed[s.seat] === undefined) botActed[s.seat] = time;
       }
       game.tick(state, tickCtx);
       for (const s of seatList) if (!s.bot) last.set(s.seat, raw.get(s.seat) || IDLE);
