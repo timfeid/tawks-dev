@@ -457,13 +457,13 @@ style {
     }
 
     .label {
-        w: 56
+        max_w: 56
         h: 12
         size: 10
         weight: 500
         color: #a1a1aa
         overflow: clip
-        align: center
+        justify: center
 
         [active] { color: #ffffff }
     }
