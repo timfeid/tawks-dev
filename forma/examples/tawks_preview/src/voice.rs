@@ -2157,6 +2157,78 @@ static MIC_MUTED: AtomicBool = AtomicBool::new(false);
 static MIC_DEAFENED: AtomicBool = AtomicBool::new(false);
 static PTT_HELD: AtomicBool = AtomicBool::new(false);
 static VOICE_SETTINGS_HOLD: AtomicBool = AtomicBool::new(false);
+static SINGING_HOLD_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+static ACTIVITY_PITCH_ACTIVE: AtomicBool = AtomicBool::new(false);
+type ActivityPitchCallback = Arc<dyn Fn(&[f32], f32) + Send + Sync>;
+static ACTIVITY_PITCH_CB: OnceLock<Mutex<Option<ActivityPitchCallback>>> = OnceLock::new();
+
+fn epoch_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Holds the lobby voice mic muted while an activity (e.g. Encore) reports singing,
+/// without toggling the user's own mute button. Auto-expires after 4.5s if the heartbeat stops.
+pub fn set_singing_hold(on: bool) {
+    if on {
+        SINGING_HOLD_UNTIL_MS.store(epoch_ms_now().saturating_add(4_500), Ordering::Relaxed);
+    } else {
+        SINGING_HOLD_UNTIL_MS.store(0, Ordering::Relaxed);
+    }
+}
+
+pub fn is_singing_hold() -> bool {
+    let until = SINGING_HOLD_UNTIL_MS.load(Ordering::Relaxed);
+    until > 0 && epoch_ms_now() < until
+}
+
+/// Starts tapping raw 48 kHz mono microphone PCM for a hosted singing activity (e.g. Encore).
+/// Works even when the user's lobby mic is muted or they are not in a voice call.
+/// Returns `"on"` on success or `"denied"` if OS microphone permission is denied.
+pub fn start_activity_pitch(cb: ActivityPitchCallback) -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        if !cfg!(test) {
+            let perm = macos_hw_aec::request_mic_permission();
+            if perm <= 0 {
+                return "denied";
+            }
+        }
+    }
+    if let Ok(mut g) = ACTIVITY_PITCH_CB.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some(cb);
+    }
+    ACTIVITY_PITCH_ACTIVE.store(true, Ordering::SeqCst);
+    if !cfg!(test) {
+        start_mic_capture();
+        notify_mic_lifecycle();
+    }
+    "on"
+}
+
+pub fn stop_activity_pitch() {
+    ACTIVITY_PITCH_ACTIVE.store(false, Ordering::SeqCst);
+    if let Ok(mut g) = ACTIVITY_PITCH_CB.get_or_init(|| Mutex::new(None)).lock() {
+        *g = None;
+    }
+    notify_mic_lifecycle();
+}
+
+fn feed_activity_pitch(samples: &[f32], sample_rate: f32) {
+    if !ACTIVITY_PITCH_ACTIVE.load(Ordering::Relaxed) || samples.is_empty() {
+        return;
+    }
+    let cb = ACTIVITY_PITCH_CB
+        .get_or_init(|| Mutex::new(None))
+        .try_lock()
+        .ok()
+        .and_then(|g| g.clone());
+    if let Some(cb) = cb {
+        cb(samples, sample_rate);
+    }
+}
 
 pub fn is_ptt_held() -> bool {
     PTT_HELD.load(Ordering::Relaxed)
@@ -2206,6 +2278,7 @@ fn mic_is_needed() -> bool {
         || MIC_MONITOR_ACTIVE.load(Ordering::Relaxed)
         || HEAR_YOURSELF.load(Ordering::Relaxed)
         || CALIBRATION_ACTIVE.load(Ordering::Relaxed)
+        || ACTIVITY_PITCH_ACTIVE.load(Ordering::Relaxed)
 }
 
 pub fn set_mic_in_call(in_call: bool) {
@@ -3203,7 +3276,8 @@ mod macos_hw_aec {
                     || super::MIC_DEAFENED.load(Ordering::Relaxed))
                     && !super::HEAR_YOURSELF.load(Ordering::Relaxed)
                     && !super::MIC_MONITOR_ACTIVE.load(Ordering::Relaxed)
-                    && !super::CALIBRATION_ACTIVE.load(Ordering::Relaxed);
+                    && !super::CALIBRATION_ACTIVE.load(Ordering::Relaxed)
+                    && !super::ACTIVITY_PITCH_ACTIVE.load(Ordering::Relaxed);
                 if !muted_idle {
                     if let Some(th) = ctx.wake_thread.get() {
                         th.unpark();
@@ -3364,7 +3438,8 @@ pub fn start_mic_capture() {
                                         || MIC_DEAFENED.load(Ordering::Relaxed))
                                         && !HEAR_YOURSELF.load(Ordering::Relaxed)
                                         && !MIC_MONITOR_ACTIVE.load(Ordering::Relaxed)
-                                        && !CALIBRATION_ACTIVE.load(Ordering::Relaxed);
+                                        && !CALIBRATION_ACTIVE.load(Ordering::Relaxed)
+                                        && !ACTIVITY_PITCH_ACTIVE.load(Ordering::Relaxed);
                                     let avail = consumer.slots();
                                     if muted_idle {
                                         if avail > 0 {
@@ -3394,6 +3469,7 @@ pub fn start_mic_capture() {
                                     while raw_acc.len() >= 480 {
                                         work_48k.clear();
                                         work_48k.extend(raw_acc.drain(..480));
+                                        feed_activity_pitch(&work_48k, 48_000.0);
                                         let cur = load_settings_snapshot();
                                         let (status, rms) = dsp.process_block(&mut work_48k, &cur);
                                         MIC_RMS_BITS.store(rms.to_bits(), Ordering::Relaxed);
@@ -3409,7 +3485,8 @@ pub fn start_mic_capture() {
                                         let can_tx = REMOTE_LISTENERS_PRESENT.load(Ordering::Relaxed)
                                             && !MIC_MUTED.load(Ordering::Relaxed)
                                             && !MIC_DEAFENED.load(Ordering::Relaxed)
-                                            && !VOICE_SETTINGS_HOLD.load(Ordering::Relaxed);
+                                            && !VOICE_SETTINGS_HOLD.load(Ordering::Relaxed)
+                                            && !is_singing_hold();
                                         if can_tx {
                                             if rms > 1e-6 {
                                                 // Active speech: transmit and arm 120ms (12x10ms) DTX silence tail
@@ -3589,7 +3666,8 @@ pub fn start_mic_capture() {
                             || MIC_DEAFENED.load(Ordering::Relaxed))
                             && !HEAR_YOURSELF.load(Ordering::Relaxed)
                             && !MIC_MONITOR_ACTIVE.load(Ordering::Relaxed)
-                            && !CALIBRATION_ACTIVE.load(Ordering::Relaxed);
+                            && !CALIBRATION_ACTIVE.load(Ordering::Relaxed)
+                            && !ACTIVITY_PITCH_ACTIVE.load(Ordering::Relaxed);
                         let avail = consumer.slots();
                         if muted_idle {
                             if avail > 0 {
@@ -3635,13 +3713,15 @@ pub fn start_mic_capture() {
                                 || MIC_DEAFENED.load(Ordering::Relaxed))
                                 && !HEAR_YOURSELF.load(Ordering::Relaxed)
                                 && !MIC_MONITOR_ACTIVE.load(Ordering::Relaxed)
-                                && !CALIBRATION_ACTIVE.load(Ordering::Relaxed);
+                                && !CALIBRATION_ACTIVE.load(Ordering::Relaxed)
+                                && !ACTIVITY_PITCH_ACTIVE.load(Ordering::Relaxed);
                             if muted_idle {
                                 MIC_RMS_BITS.store(0, Ordering::Relaxed);
                                 rtc_batch.clear();
                                 dtx_tail_frames = 0;
                                 continue;
                             }
+                            feed_activity_pitch(&work_48k, 48_000.0);
                             let cur = load_settings_snapshot();
                             let (status, rms) = dsp.process_block(&mut work_48k, &cur);
                             MIC_RMS_BITS.store(rms.to_bits(), Ordering::Relaxed);
@@ -3657,7 +3737,8 @@ pub fn start_mic_capture() {
                             let can_tx = REMOTE_LISTENERS_PRESENT.load(Ordering::Relaxed)
                                 && !MIC_MUTED.load(Ordering::Relaxed)
                                 && !MIC_DEAFENED.load(Ordering::Relaxed)
-                                && !VOICE_SETTINGS_HOLD.load(Ordering::Relaxed);
+                                && !VOICE_SETTINGS_HOLD.load(Ordering::Relaxed)
+                                && !is_singing_hold();
                             if can_tx {
                                 if rms > 1e-6 {
                                     dtx_tail_frames = 12;

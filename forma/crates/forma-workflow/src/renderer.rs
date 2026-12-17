@@ -2263,15 +2263,21 @@ fn mount_display(
             let rt = interpolate_scope(scope, title);
             if *loading {
                 let (cls, _) = ensure_tailwind_class(
-                    "flex w-full items-center justify-center py-10 text-sm text-muted-foreground animate-pulse",
+                    "flex w-full items-center justify-center gap-2.5 py-16 text-sm text-muted-foreground animate-pulse",
                     true,
                 );
+                let (icls, _) = ensure_tailwind_class("size-4 text-primary animate-spin", false);
                 let box_node = el_row();
+                let ico = el_icon("loader-circle");
                 let txt = el_text(if rt.is_empty() { "Loading...".into() } else { rt });
                 with_ui(|ui| {
                     if let Some(c) = cls {
                         ui.add_class(box_node, c);
                     }
+                    if let Some(c) = icls {
+                        ui.add_class(ico, c);
+                    }
+                    ui.append_child(box_node, ico);
                     ui.append_child(box_node, txt);
                     ui.append_child(parent, box_node);
                 });

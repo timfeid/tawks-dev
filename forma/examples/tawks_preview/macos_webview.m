@@ -6,6 +6,7 @@
 // `@tawks/activity-sdk/protocol` v1 MessageChannel bridge from `activity-frame.svelte`.
 
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
 
@@ -87,6 +88,67 @@ static NSString *forma_base_shim_js(BOOL routeDomFullscreen) {
          "      });\n"
          "    }\n"
          "  } catch (e) {}\n"
+         "  try {\n"
+         "    let _plEl = null;\n"
+         "    function _emitPl() {\n"
+         "      try { document.dispatchEvent(new Event('pointerlockchange')); } catch (e) {}\n"
+         "      try { document.dispatchEvent(new Event('webkitpointerlockchange')); } catch (e) {}\n"
+         "    }\n"
+         "    function _notifyPl(on) {\n"
+         "      try {\n"
+         "        window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tawksPointerLock &&\n"
+         "          window.webkit.messageHandlers.tawksPointerLock.postMessage(on ? 'lock' : 'unlock');\n"
+         "      } catch (e) {}\n"
+         "    }\n"
+         "    const _reqPl = function() {\n"
+         "      if (_plEl === this) return Promise.resolve();\n"
+         "      _plEl = this || document.documentElement;\n"
+         "      _notifyPl(true);\n"
+         "      _emitPl();\n"
+         "      return Promise.resolve();\n"
+         "    };\n"
+         "    const _exitPl = function() {\n"
+         "      if (!_plEl) return;\n"
+         "      _plEl = null;\n"
+         "      _notifyPl(false);\n"
+         "      _emitPl();\n"
+         "    };\n"
+         "    Object.defineProperty(Element.prototype, 'requestPointerLock', { configurable: true, value: _reqPl });\n"
+         "    Object.defineProperty(Element.prototype, 'webkitRequestPointerLock', { configurable: true, value: _reqPl });\n"
+         "    Object.defineProperty(Document.prototype, 'exitPointerLock', { configurable: true, value: _exitPl });\n"
+         "    Object.defineProperty(Document.prototype, 'webkitExitPointerLock', { configurable: true, value: _exitPl });\n"
+         "    Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get: function() { return _plEl; } });\n"
+         "    Object.defineProperty(Document.prototype, 'webkitPointerLockElement', { configurable: true, get: function() { return _plEl; } });\n"
+         "    function _dispatchPlMove(dx, dy) {\n"
+         "      if (!_plEl) return;\n"
+         "      try {\n"
+         "        const ev = new MouseEvent('mousemove', { bubbles: true, cancelable: true, view: window });\n"
+         "        Object.defineProperty(ev, 'movementX', { value: dx });\n"
+         "        Object.defineProperty(ev, 'movementY', { value: dy });\n"
+         "        _plEl.dispatchEvent(ev);\n"
+         "      } catch (e) {}\n"
+         "    }\n"
+         "    window.__tawksPointerMove = function(dx, dy) {\n"
+         "      _dispatchPlMove(dx, dy);\n"
+         "      try {\n"
+         "        var f = document.getElementById('act');\n"
+         "        if (f && f.contentWindow) f.contentWindow.postMessage({ __tawksPL: 'move', dx: dx, dy: dy }, '*');\n"
+         "      } catch (e) {}\n"
+         "    };\n"
+         "    window.__tawksPointerUnlock = function() {\n"
+         "      if (_plEl) { _plEl = null; _emitPl(); }\n"
+         "      try {\n"
+         "        var f = document.getElementById('act');\n"
+         "        if (f && f.contentWindow) f.contentWindow.postMessage({ __tawksPL: 'unlock' }, '*');\n"
+         "      } catch (e) {}\n"
+         "    };\n"
+         "    window.addEventListener('message', function(e) {\n"
+         "      var d = e && e.data;\n"
+         "      if (!d || typeof d !== 'object') return;\n"
+         "      if (d.__tawksPL === 'move') _dispatchPlMove(d.dx || 0, d.dy || 0);\n"
+         "      else if (d.__tawksPL === 'unlock' && _plEl) { _plEl = null; _emitPl(); }\n"
+         "    });\n"
+         "  } catch (e) {}\n"
          "%@"
          "  function log(kind, msg) {\n"
          "    try {\n"
@@ -112,6 +174,9 @@ static NSString *forma_base_shim_js(BOOL routeDomFullscreen) {
 @property (nonatomic, assign) NSRect lastFrame;
 @property (nonatomic, assign) BOOL lastVisible;
 @property (nonatomic, assign) BOOL hasAppliedFrame;
+@property (nonatomic, assign) BOOL pointerLocked;
+@property (nonatomic, strong) id pointerEventMonitor;
+@property (nonatomic, strong) id windowResignObserver;
 @end
 
 @implementation FormaActivityHost
@@ -173,9 +238,69 @@ didFailNavigation:(WKNavigation *)navigation
     [self close];
 }
 
+- (void)setPointerLockedNative:(BOOL)lock notifyJS:(BOOL)notifyJS {
+    if (lock == self.pointerLocked) return;
+    if (lock) {
+        if (!self.webView || self.webView.hidden) return;
+        self.pointerLocked = YES;
+        CGAssociateMouseAndMouseCursorPosition(false);
+        [NSCursor hide];
+        __weak FormaActivityHost *weakSelf = self;
+        NSEventMask mask = NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged |
+                           NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDragged |
+                           NSEventMaskKeyDown;
+        self.pointerEventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *event) {
+            FormaActivityHost *strongSelf = weakSelf;
+            if (!strongSelf || !strongSelf.pointerLocked) return event;
+            if (event.type == NSEventTypeKeyDown) {
+                if (event.keyCode == 53) { // Escape
+                    [strongSelf setPointerLockedNative:NO notifyJS:YES];
+                    return nil;
+                }
+                return event;
+            }
+            CGFloat dx = event.deltaX;
+            CGFloat dy = event.deltaY;
+            if ((dx != 0.0 || dy != 0.0) && strongSelf.webView) {
+                NSString *js = [NSString stringWithFormat:@"window.__tawksPointerMove && window.__tawksPointerMove(%.3f, %.3f);", dx, dy];
+                [strongSelf.webView evaluateJavaScript:js completionHandler:nil];
+            }
+            return event;
+        }];
+        self.windowResignObserver = [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSWindowDidResignKeyNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification *note) {
+                        (void)note;
+                        [weakSelf setPointerLockedNative:NO notifyJS:YES];
+                    }];
+    } else {
+        self.pointerLocked = NO;
+        if (self.pointerEventMonitor) {
+            [NSEvent removeMonitor:self.pointerEventMonitor];
+            self.pointerEventMonitor = nil;
+        }
+        if (self.windowResignObserver) {
+            [[NSNotificationCenter defaultCenter] removeObserver:self.windowResignObserver];
+            self.windowResignObserver = nil;
+        }
+        CGAssociateMouseAndMouseCursorPosition(true);
+        [NSCursor unhide];
+        if (notifyJS && self.webView) {
+            [self.webView evaluateJavaScript:@"window.__tawksPointerUnlock && window.__tawksPointerUnlock();" completionHandler:nil];
+        }
+    }
+}
+
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
     (void)userContentController;
+    if ([message.name isEqualToString:@"tawksPointerLock"]) {
+        NSString *cmd = [message.body isKindOfClass:[NSString class]] ? (NSString *)message.body : @"";
+        [self setPointerLockedNative:[cmd isEqualToString:@"lock"] notifyJS:NO];
+        return;
+    }
     if ([message.name isEqualToString:@"tawksActivityLog"]) {
         NSString *txt = [message.body isKindOfClass:[NSString class]]
             ? (NSString *)message.body
@@ -247,7 +372,9 @@ didFailNavigation:(WKNavigation *)navigation
 "      sendNative({ type: 'fullscreen', on: msg.on === true });\n"
 "      postHost({ type: 'fullscreen', on: msg.on === true });\n"
 "    } else if (msg.type === 'microphone') {\n"
-"      postHost({ type: 'microphone', state: msg.on ? 'unavailable' : 'off' });\n"
+"      sendNative({ type: 'microphone', on: msg.on === true });\n"
+"    } else if (msg.type === 'singing') {\n"
+"      sendNative({ type: 'singing', on: msg.on === true });\n"
 "    } else if (msg.type === 'presence') {\n"
 "      sendNative({ type: 'presence', presence: msg.presence });\n"
 "    }\n"
@@ -289,6 +416,15 @@ didFailNavigation:(WKNavigation *)navigation
 "    latestSound = next;\n"
 "    postHost({ type: 'sound', sound: latestSound });\n"
 "  };\n"
+"  window.__tawksPushMicrophone = function(state){\n"
+"    postHost({ type: 'microphone', state: state || 'off' });\n"
+"  };\n"
+"  window.__tawksPushPitch = function(jsonStr){\n"
+"    try {\n"
+"      const samples = JSON.parse(jsonStr);\n"
+"      if (Array.isArray(samples) && samples.length) postHost({ type: 'pitch', samples: samples });\n"
+"    } catch(e) {}\n"
+"  };\n"
 "})();\n"
 "</script></body></html>",
     safeUrl, actLit, initLit];
@@ -319,6 +455,7 @@ didFailNavigation:(WKNavigation *)navigation
     WKUserContentController *ucc = [[WKUserContentController alloc] init];
     [ucc addScriptMessageHandler:self name:@"tawksActivity"];
     [ucc addScriptMessageHandler:self name:@"tawksActivityLog"];
+    [ucc addScriptMessageHandler:self name:@"tawksPointerLock"];
     // Guard sandboxed cross-origin iframe APIs (e.g. WebKit Permissions-Policy throwing
     // SecurityError on navigator.getGamepads() inside a sandboxed iframe, which kills
     // requestAnimationFrame game loops like Lampfoot!) and forward JS errors to stderr.
@@ -367,6 +504,7 @@ didFailNavigation:(WKNavigation *)navigation
     WKUserContentController *ucc = [[WKUserContentController alloc] init];
     [ucc addScriptMessageHandler:self name:@"tawksActivity"];
     [ucc addScriptMessageHandler:self name:@"tawksActivityLog"];
+    [ucc addScriptMessageHandler:self name:@"tawksPointerLock"];
     WKUserScript *shim = [[WKUserScript alloc] initWithSource:forma_base_shim_js(YES)
                                                 injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                              forMainFrameOnly:NO];
@@ -414,6 +552,7 @@ didFailNavigation:(WKNavigation *)navigation
     WKUserContentController *ucc = [[WKUserContentController alloc] init];
     [ucc addScriptMessageHandler:self name:@"tawksActivity"];
     [ucc addScriptMessageHandler:self name:@"tawksActivityLog"];
+    [ucc addScriptMessageHandler:self name:@"tawksPointerLock"];
     NSString *initLit = forma_json_string_literal(initJson ?: @"{}");
     NSString *initSrc = [NSString stringWithFormat:
         @"window.__TAWKS_POPOUT_NATIVE__ = true;\n"
@@ -480,6 +619,9 @@ didFailNavigation:(WKNavigation *)navigation
     if (!self.hasAppliedFrame || visible != self.lastVisible) {
         wv.hidden = !visible;
         self.lastVisible = visible;
+        if (!visible) {
+            [self setPointerLockedNative:NO notifyJS:YES];
+        }
         NSString *js = [NSString stringWithFormat:@"window.__tawksPushSound && window.__tawksPushSound(undefined, undefined, %@);", visible ? @"false" : @"true"];
         [wv evaluateJavaScript:js completionHandler:nil];
     }
@@ -518,7 +660,24 @@ didFailNavigation:(WKNavigation *)navigation
     [wv evaluateJavaScript:js completionHandler:nil];
 }
 
+- (void)pushMicrophoneState:(NSString *)state {
+    WKWebView *wv = self.webView;
+    if (!wv) return;
+    NSString *lit = forma_json_string_literal(state ?: @"off");
+    NSString *js = [NSString stringWithFormat:@"window.__tawksPushMicrophone && window.__tawksPushMicrophone(%@);", lit];
+    [wv evaluateJavaScript:js completionHandler:nil];
+}
+
+- (void)pushPitchJSON:(NSString *)samplesJson {
+    WKWebView *wv = self.webView;
+    if (!wv) return;
+    NSString *lit = forma_json_string_literal(samplesJson ?: @"[]");
+    NSString *js = [NSString stringWithFormat:@"window.__tawksPushPitch && window.__tawksPushPitch(%@);", lit];
+    [wv evaluateJavaScript:js completionHandler:nil];
+}
+
 - (void)close {
+    [self setPointerLockedNative:NO notifyJS:NO];
     WKWebView *wv = self.webView;
     if (wv) {
         // Immediately silence WebAudio / HTML5 media and rip out the sandboxed iframe
@@ -536,6 +695,7 @@ didFailNavigation:(WKNavigation *)navigation
         }
         [wv.configuration.userContentController removeScriptMessageHandlerForName:@"tawksActivity"];
         [wv.configuration.userContentController removeScriptMessageHandlerForName:@"tawksActivityLog"];
+        [wv.configuration.userContentController removeScriptMessageHandlerForName:@"tawksPointerLock"];
         [wv.configuration.userContentController removeAllUserScripts];
         wv.navigationDelegate = nil;
         [wv stopLoading];
@@ -625,6 +785,20 @@ void forma_webview_push_sound(float volume, int muted) {
     BOOL isMuted = muted != 0;
     forma_on_main(^{
         [[FormaActivityHost shared] pushSoundVolume:volume muted:isMuted];
+    });
+}
+
+void forma_webview_push_microphone(const char *state) {
+    NSString *sState = state ? [NSString stringWithUTF8String:state] : @"off";
+    forma_on_main(^{
+        [[FormaActivityHost shared] pushMicrophoneState:sState];
+    });
+}
+
+void forma_webview_push_pitch(const char *samples_json) {
+    NSString *sJson = samples_json ? [NSString stringWithUTF8String:samples_json] : @"[]";
+    forma_on_main(^{
+        [[FormaActivityHost shared] pushPitchJSON:sJson];
     });
 }
 

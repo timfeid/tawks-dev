@@ -1040,7 +1040,12 @@ pub fn rspc_query(proc_name: &str, input: Option<&Value>) -> Option<Value> {
 
 /// Execute an authenticated `rspc` POST mutation, returning `Ok(/result/data)` or `Err(server_message)`.
 pub fn rspc_mutation_result(proc_name: &str, input: &Value) -> Result<Value, String> {
-    if SUPPRESS_LIVE_MUTATIONS.load(std::sync::atomic::Ordering::SeqCst) {
+    // Allow read-only page-start (`workflow_start`) so automated E2E crawls can render
+    // built-in pages (Schedule, Builder, Medals, Trophies, Keepsakes, Notifications),
+    // while still blocking all real user-data mutations (chat, follows, store, settings, etc.).
+    if SUPPRESS_LIVE_MUTATIONS.load(std::sync::atomic::Ordering::SeqCst)
+        && proc_name != "workflow_start"
+    {
         return Ok(Value::Null);
     }
     let api = api_base_url().ok_or_else(|| "Not connected to API".to_string())?;

@@ -233,6 +233,9 @@ effect {
         mobile_sidebar_open = false;
         mobile_userlist_open = false;
     }
+    if ch != "Emulators" && ch != "Voice" && ch != "Watch Party" {
+        crate::emu_view::stop_active_emulator();
+    }
     if ch != "Emulators" && !is_arcade_channel(&hub, &ch) {
         forma_core::post_ui_task(|| {
             forma_core::focus_first_input();

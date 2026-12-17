@@ -913,13 +913,46 @@ pub(crate) fn sanitize_external_url(url: &str) -> Option<&str> {
     Some(trimmed)
 }
 
+#[cfg(test)]
+static TEST_EXTERNAL_URLS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+#[cfg(test)]
+static TEST_UNRESOLVED_HREFS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+
+#[cfg(test)]
+pub fn record_test_external_url(url: &str) {
+    if let Ok(mut g) = TEST_EXTERNAL_URLS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        g.push(url.to_string());
+    }
+}
+
+#[cfg(test)]
+pub fn take_test_external_urls() -> Vec<String> {
+    TEST_EXTERNAL_URLS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn take_test_unresolved_hrefs() -> Vec<String> {
+    TEST_UNRESOLVED_HREFS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|mut g| std::mem::take(&mut *g))
+        .unwrap_or_default()
+}
+
 pub fn open_external_url(url: &str) {
     let Some(safe) = sanitize_external_url(url) else {
         return;
     };
-    if cfg!(test) {
+    #[cfg(test)]
+    {
+        record_test_external_url(safe);
         return;
     }
+    #[cfg(not(test))]
     let _ = open::that_detached(safe);
 }
 
@@ -1184,41 +1217,28 @@ pub fn resolve_href_to_channel(href: &str) -> Option<(String, String)> {
         open_external_url(trimmed);
         return None;
     }
+    let resolved = resolve_href_to_channel_inner(trimmed);
+    #[cfg(test)]
+    if resolved.is_none() && !trimmed.is_empty() {
+        if let Ok(mut g) = TEST_UNRESOLVED_HREFS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+            g.push(href.to_string());
+        }
+    }
+    resolved
+}
+
+fn resolve_href_to_channel_inner(trimmed: &str) -> Option<(String, String)> {
     let path = trimmed.split(&['?', '#'][..]).next().unwrap_or(trimmed).trim();
     match path {
         "/store" => return Some(("app".into(), "Store".into())),
         "/customize" => return Some(("app".into(), "Customize".into())),
         "/profile" => return Some(("app".into(), "Profile".into())),
-        "/medals" | "/milestones" => {
-            if stack::is_live_api() {
-                set_pending_builtin_workflow_id("wf-medals-");
-                return Some(("app".into(), "BuiltinWf".into()));
-            }
-            return Some(("app".into(), "Medals".into()));
-        }
-        "/trophies" => {
-            if stack::is_live_api() {
-                set_pending_builtin_workflow_id("wf-trophies-");
-                return Some(("app".into(), "BuiltinWf".into()));
-            }
-            return Some(("app".into(), "Trophies".into()));
-        }
-        "/keepsakes" => {
-            if stack::is_live_api() {
-                set_pending_builtin_workflow_id("wf-keepsakes-");
-                return Some(("app".into(), "BuiltinWf".into()));
-            }
-            return Some(("app".into(), "Keepsakes".into()));
-        }
+        "/medals" | "/milestones" => return Some(("app".into(), "Medals".into())),
+        "/trophies" => return Some(("app".into(), "Trophies".into())),
+        "/keepsakes" => return Some(("app".into(), "Keepsakes".into())),
         "/schedule" => return Some(("app".into(), "Schedule".into())),
         "/requests" => return Some(("app".into(), "Requests".into())),
-        "/builder" => {
-            if stack::is_live_api() {
-                set_pending_builtin_workflow_id("wf-builder-hub-");
-                return Some(("app".into(), "BuiltinWf".into()));
-            }
-            return Some(("app".into(), "Builder".into()));
-        }
+        "/builder" => return Some(("app".into(), "Builder".into())),
         "/notes" | "/dms" => return Some(("notes".into(), "Notes".into())),
         "/voice" => return Some(("voice".into(), "Voice".into())),
         "/contracts" => {
@@ -1753,6 +1773,34 @@ pub struct BrowseChannelGroup {
     pub channels: Vec<BrowseChannelItem>,
 }
 
+fn is_removed_hub(slug: &str) -> bool {
+    slug.eq_ignore_ascii_case("kta") || slug.eq_ignore_ascii_case("dev")
+}
+
+fn is_removed_channel(hub_slug: &str, ch_id: &str, ch_name: &str, ch_type: &str) -> bool {
+    if is_removed_hub(hub_slug) {
+        return true;
+    }
+    if matches!(
+        ch_id,
+        "tawks-skyline"
+            | "tawks-drift"
+            | "tawks-gale"
+            | "tawks-lantern"
+            | "tawks-observatory"
+            | "tawks-foundry"
+    ) {
+        return true;
+    }
+    hub_slug.eq_ignore_ascii_case("tawks")
+        && (ch_type == "game"
+            || matches!(
+                ch_name,
+                "Skyline" | "Drift" | "Gale" | "Lantern" | "Observatory" | "Foundry"
+            ))
+        && ch_name != "Play Snowdrift"
+}
+
 /// Lists every listed channel in `hub_slug` grouped by category with Lucide icons and follow state,
 /// matching `apps/tawks/src/lib/components/app-layout/sidebar/niche-section.svelte` inline browse mode.
 pub fn browse_hub_groups_live(hub_slug: &str) -> Vec<BrowseChannelGroup> {
@@ -1797,7 +1845,7 @@ pub fn browse_hub_groups_live(hub_slug: &str) -> Vec<BrowseChannelGroup> {
                     }
                     let id = ch.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
                     let name = ch.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                    if id.is_empty() || name.is_empty() {
+                    if id.is_empty() || name.is_empty() || is_removed_channel(hub_slug, &id, &name, ch_type) {
                         continue;
                     }
                     let ch_slug = ch.get("slug").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -2009,6 +2057,9 @@ fn load_hubs_from_api() -> Option<Vec<HubDef>> {
 
     let mut hubs = Vec::new();
     for (niche_id, slug, logo_url) in niches {
+        if is_removed_hub(&slug) {
+            continue;
+        }
         sidebar_layout::register_hub_uuid(&slug, &niche_id);
         let Some(cat_resp) = stack::fetch_categories(&niche_id) else {
             continue;
@@ -2057,7 +2108,7 @@ fn load_hubs_from_api() -> Option<Vec<HubDef>> {
             for ch in ch_arr {
                 let listed = ch.get("listed").and_then(|v| v.as_bool()).unwrap_or(true);
                 let ch_type = ch.get("type").and_then(|v| v.as_str()).unwrap_or("chat");
-                if !listed || ch_type == "builder" {
+                if ch_type == "builder" {
                     continue;
                 }
                 let ch_id = ch
@@ -2070,7 +2121,7 @@ fn load_hubs_from_api() -> Option<Vec<HubDef>> {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                if ch_name.is_empty() {
+                if ch_name.is_empty() || is_removed_channel(&slug, &ch_id, &ch_name, ch_type) {
                     continue;
                 }
                 let ch_slug = ch
@@ -2118,13 +2169,14 @@ fn load_hubs_from_api() -> Option<Vec<HubDef>> {
                     },
                 );
 
-                let visible_in_sidebar = if is_guest {
-                    !guest_tagged_ids.contains(&ch_id)
-                } else {
-                    followed_ids
-                        .as_ref()
-                        .map_or(true, |set| set.contains(&ch_id))
-                };
+                let visible_in_sidebar = listed
+                    && if is_guest {
+                        !guest_tagged_ids.contains(&ch_id)
+                    } else {
+                        followed_ids
+                            .as_ref()
+                            .map_or(true, |set| set.contains(&ch_id))
+                    };
                 if visible_in_sidebar {
                     ch_defs.push(ChannelDef {
                         name: ch_name,
@@ -2164,6 +2216,21 @@ fn ensure_play_snowdrift_channel(hubs: &mut Vec<HubDef>) {
     if std::env::var_os("FORMA_PARITY_PORT").is_some() {
         return;
     }
+    register_channel_meta(
+        "Play Snowdrift".into(),
+        ChannelMeta {
+            channel_id: "tawks-play-snowdrift".into(),
+            niche_id: "tawks".into(),
+            slug: "play-snowdrift".into(),
+            ch_type: "game".into(),
+            workflow_id: None,
+            icon: "snowflake".into(),
+            chat_id: None,
+            is_dm: false,
+            accent_color: None,
+            accent_default: None,
+        },
+    );
     let ch = ChannelDef {
         name: "Play Snowdrift".into(),
         icon: "snowflake".into(),

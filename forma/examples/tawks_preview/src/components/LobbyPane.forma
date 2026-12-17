@@ -149,6 +149,13 @@ effect {
 }
 
 effect {
+    let in_emu = tab == "game" && rtc.active_game_id == crate::lobby_rtc::ONLINE_EMULATOR_ACTIVITY_ID;
+    if !in_emu {
+        crate::emu_view::stop_active_emulator();
+    }
+}
+
+effect {
     let mut ids: Vec<String> = shown_participants
         .iter()
         .filter(|p| !p.id.is_empty())

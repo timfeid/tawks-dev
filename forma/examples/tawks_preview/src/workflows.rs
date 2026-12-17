@@ -393,7 +393,7 @@ fn loading_workflow(channel: &str) -> WorkflowResource {
                         actions: Vec::new(),
                     },
                 }],
-                center: false,
+                center: true,
                 backdrop: forma_workflow::BackdropTone::Default,
                 typeface: None,
                 accent: None,
@@ -446,21 +446,115 @@ fn hydrate_attached_workflows(raw: &Value, res: &mut WorkflowResource) -> Option
     active_replacement
 }
 
+static LAST_REUSED_WORKFLOW: OnceLock<Mutex<Option<(String, String, String, Option<String>)>>> =
+    OnceLock::new();
+
+fn feed_title_of(res: &WorkflowResource) -> Option<String> {
+    res.inputs
+        .get("feed_title")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 fn load_live_resource_blocking(hub: &str, channel: &str) -> Option<WorkflowResource> {
+    load_live_resource_blocking_seq(hub, channel, None)
+}
+
+fn load_live_resource_blocking_seq(
+    hub: &str,
+    channel: &str,
+    expected_seq: Option<u64>,
+) -> Option<WorkflowResource> {
     let icon = titlebar_icon_for_channel(channel);
     let meta = crate::lookup_channel_meta_in_hub(hub, channel)?;
+    let prev_loaded = LAST_REUSED_WORKFLOW
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+
     // Web parity (`workflow.svelte:93`): ALWAYS start a fresh page workflow first for ALL
     // channel workflow types (`tiles`, `feed`, `post`) so Hockey/NHL channels never show stale
     // resumed instances from earlier days; `start_channel_page_workflow` falls back to
     // `start_channel_workflow` automatically if needed.
-    let val = crate::stack::start_channel_page_workflow(&meta.channel_id)?;
+    let mut val = crate::stack::start_channel_page_workflow(&meta.channel_id)?;
     let mut res: WorkflowResource = serde_json::from_value(val.clone()).ok()?;
+
+    // Singleton channel workflows (e.g. `wf-feed-bot` shared across `news/All news`, `news/World`,
+    // `news/Politics`, `kta/*`) reuse the same `instance_id` and update `responses` asynchronously
+    // via a bot server action (~300-1200ms). Detect stale responses from the previous channel and
+    // keep the Loading state visible while polling until the new channel's data lands!
+    let init_updated = res.updated_at.clone();
+    let init_title = feed_title_of(&res);
+    let reused_other_channel = prev_loaded.as_ref().is_some_and(|(piid, pch, pupd, ptitle)| {
+        *piid == res.instance_id
+            && *pch != meta.channel_id
+            && (res.updated_at == *pupd || (init_title.is_some() && init_title == *ptitle))
+    });
+    let title_mismatch_stale = init_title.as_deref().is_some_and(|ft| {
+        let fl = ft.to_ascii_lowercase();
+        let cl = channel.to_ascii_lowercase();
+        fl != cl && fl != "news" && !cl.contains(&fl) && !fl.contains(&cl)
+    });
+    let needs_settle =
+        res.visuals.is_empty() || reused_other_channel || title_mismatch_stale;
+
+    if needs_settle && !res.instance_id.is_empty() {
+        let iid = res.instance_id.clone();
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_millis(5_000) {
+            if let Some(seq) = expected_seq {
+                if REQ_SEQ.load(Ordering::Relaxed) != seq {
+                    return None;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let Some(polled_val) = crate::stack::find_workflow(&iid) else {
+                continue;
+            };
+            let Ok(polled_res) = serde_json::from_value::<WorkflowResource>(polled_val.clone())
+            else {
+                continue;
+            };
+            let polled_title = feed_title_of(&polled_res);
+            let updated_changed =
+                !polled_res.updated_at.is_empty() && polled_res.updated_at != init_updated;
+            let title_changed = polled_title != init_title && polled_title.is_some();
+            let title_matches = polled_title.as_deref().is_some_and(|ft| {
+                let fl = ft.to_ascii_lowercase();
+                let cl = channel.to_ascii_lowercase();
+                fl == cl || cl.contains(&fl) || fl.contains(&cl)
+            });
+            val = polled_val;
+            res = polled_res;
+            if title_matches || (updated_changed && (res.waiting || title_changed)) {
+                break;
+            }
+        }
+    }
+
+    if let Ok(mut g) = LAST_REUSED_WORKFLOW.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some((
+            res.instance_id.clone(),
+            meta.channel_id.clone(),
+            res.updated_at.clone(),
+            feed_title_of(&res),
+        ));
+    }
+
     if let Some(mut active_child) = hydrate_attached_workflows(&val, &mut res) {
         active_child.host_title = Some((icon, channel.to_string()));
         return Some(active_child);
     }
     res.host_title = Some((icon, channel.to_string()));
     Some(res)
+}
+
+fn clear_active_instance() {
+    if let Ok(mut g) = ACTIVE_INSTANCE_TRACKER.get_or_init(|| Mutex::new(None)).lock() {
+        *g = None;
+    }
 }
 
 fn track_active_instance(res: &WorkflowResource) {
@@ -688,13 +782,29 @@ impl WorkflowHost {
             }));
         }
 
-        let initial_hub = props.active_hub.get();
-        let initial_ch = props.active_channel.get();
-        let state_cell = Rc::new(RefCell::new(ActiveWorkflowState::for_channel(
-            &initial_hub,
-            &initial_ch,
-        )));
-        let wf_sig = create_signal(state_cell.borrow().build_resource());
+        let initial_hub = props.active_hub.get_untracked();
+        let initial_ch = props.active_channel.get_untracked();
+        let (state_cell, wf_sig) = if is_sync_mode() {
+            let st = ActiveWorkflowState::for_channel(&initial_hub, &initial_ch);
+            let res = st.build_resource();
+            (Rc::new(RefCell::new(st)), create_signal(res))
+        } else {
+            // Never block the UI thread on mount: show the Loading state immediately and let
+            // the channel-load effect below fetch the live workflow on a background thread!
+            clear_active_instance();
+            let st = ActiveWorkflowState {
+                hub: String::new(),
+                channel: String::new(),
+                live_resource: None,
+                fallback: None,
+                node_id: String::new(),
+                responses: HashMap::new(),
+            };
+            (
+                Rc::new(RefCell::new(st)),
+                create_signal(loading_workflow(&initial_ch)),
+            )
+        };
 
         // Wire live WebSocket `/events` push updates (`workflow_updated`, `tile_update`) straight to `wf_sig`!
         let latest_pushed: Arc<Mutex<Option<WorkflowResource>>> = Arc::new(Mutex::new(None));
@@ -858,13 +968,17 @@ impl WorkflowHost {
                         Some(meta.channel_id),
                     );
                 }
+                clear_active_instance();
                 wf_sig.set(loading_workflow(&ch));
                 let slot = pending_for_ch.clone();
                 forma_core::spawn_bg(move || {
-                    let res = load_live_resource_blocking(&hub, &ch).unwrap_or_else(|| {
+                    let res = load_live_resource_blocking_seq(&hub, &ch, Some(seq)).unwrap_or_else(|| {
                         let st = ActiveWorkflowState::for_channel(&hub, &ch);
                         st.build_resource()
                     });
+                    if REQ_SEQ.load(Ordering::Relaxed) != seq {
+                        return;
+                    }
                     if let Ok(mut g) = slot.lock() {
                         *g = Some((seq, hub, ch, res));
                     }

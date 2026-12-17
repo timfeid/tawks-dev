@@ -330,7 +330,7 @@ pub struct ImageAtlas {
     anim_gifs: HashMap<String, AnimatedGif>,
     canvas_slots: HashMap<String, (u64, u32, u32, u32, u32, CachedImage)>,
     direct_uploads: HashMap<String, DirectCanvasUpload>,
-    active_canvases: Vec<(String, bool, u32, u32)>,
+    active_canvases: Vec<(String, bool, u32, u32, u32)>,
     pending_yuv: Option<forma_core::YuvFrame>,
     pub dirty: bool,
     needs_clear: bool,
@@ -497,16 +497,23 @@ impl ImageAtlas {
     }
 
     pub fn record_yuv_canvas(&mut self, key: &str, frame: forma_core::YuvFrame) {
+        let aspect_bits = forma_core::read_canvas_display_aspect(key)
+            .unwrap_or(0.0)
+            .to_bits();
         self.active_canvases
-            .push((key.to_string(), true, frame.w, frame.h));
+            .push((key.to_string(), true, frame.w, frame.h, aspect_bits));
         self.pending_yuv = Some(frame);
     }
 
     pub fn record_rgba_canvas(&mut self, key: &str, w: u32, h: u32) {
-        self.active_canvases.push((key.to_string(), false, w, h));
+        let aspect_bits = forma_core::read_canvas_display_aspect(key)
+            .unwrap_or(0.0)
+            .to_bits();
+        self.active_canvases
+            .push((key.to_string(), false, w, h, aspect_bits));
     }
 
-    pub fn active_canvases(&self) -> &[(String, bool, u32, u32)] {
+    pub fn active_canvases(&self) -> &[(String, bool, u32, u32, u32)] {
         &self.active_canvases
     }
 

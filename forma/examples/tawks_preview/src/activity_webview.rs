@@ -37,6 +37,8 @@ extern "C" {
     fn forma_webview_push_state(state_json: *const std::ffi::c_char);
     fn forma_webview_push_result(req_id: i64, ok: i32, err_utf8: *const std::ffi::c_char);
     fn forma_webview_push_sound(volume: f32, muted: i32);
+    fn forma_webview_push_microphone(state: *const std::ffi::c_char);
+    fn forma_webview_push_pitch(samples_json: *const std::ffi::c_char);
     fn forma_webview_close();
     fn forma_webview_is_open() -> i32;
 }
@@ -463,8 +465,165 @@ extern "C" fn on_native_webview_message(json_ptr: *const std::ffi::c_char) {
             let down = msg.get("down").and_then(|v| v.as_bool()).unwrap_or(false);
             crate::voice::set_ptt_held(down);
         }
+        "microphone" => {
+            let on = msg.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+            if on {
+                let state = start_native_pitch_tracker();
+                push_microphone_state(state);
+            } else {
+                crate::voice::stop_activity_pitch();
+                push_microphone_state("off");
+            }
+        }
+        "singing" => {
+            let on = msg.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+            crate::voice::set_singing_hold(on);
+        }
         _ => {}
     }
+}
+
+#[cfg(target_os = "macos")]
+fn push_microphone_state(state: &str) {
+    if let Ok(c_state) = std::ffi::CString::new(state) {
+        unsafe {
+            forma_webview_push_microphone(c_state.as_ptr());
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
+fn push_microphone_state(_state: &str) {}
+
+#[cfg(target_os = "macos")]
+fn push_pitch_samples(samples_json: &str) {
+    if let Ok(c_json) = std::ffi::CString::new(samples_json) {
+        unsafe {
+            forma_webview_push_pitch(c_json.as_ptr());
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
+fn push_pitch_samples(_samples_json: &str) {}
+
+/// Exact Rust port of `@tawks/activity-sdk/pitch` (de Cheveigné & Kawahara YIN).
+/// Runs on raw 48 kHz mono mic frames and batches `{ t, hz, level }` samples every ~33 ms.
+fn yin_pitch(buf: &[f32], rate: f32) -> Option<f32> {
+    const WINDOW: usize = 1024;
+    const MIN_HZ: f32 = 70.0;
+    const MAX_HZ: f32 = 1100.0;
+    const THRESHOLD: f32 = 0.15;
+    if buf.len() < WINDOW * 2 || rate <= 0.0 {
+        return None;
+    }
+    let min_tau = (rate / MAX_HZ).floor().max(2.0) as usize;
+    let max_tau = (WINDOW - 1).min((rate / MIN_HZ).ceil() as usize);
+    if max_tau <= min_tau {
+        return None;
+    }
+    let mut diff = vec![0.0f32; max_tau + 1];
+    for tau in 1..=max_tau {
+        let mut sum = 0.0f32;
+        for i in 0..WINDOW {
+            let d = buf[i] - buf[i + tau];
+            sum += d * d;
+        }
+        diff[tau] = sum;
+    }
+    let mut running = 0.0f32;
+    for tau in 1..=max_tau {
+        running += diff[tau];
+        diff[tau] = if running == 0.0 {
+            1.0
+        } else {
+            (diff[tau] * tau as f32) / running
+        };
+    }
+    let mut tau = min_tau;
+    while tau <= max_tau {
+        if diff[tau] < THRESHOLD {
+            while tau + 1 <= max_tau && diff[tau + 1] < diff[tau] {
+                tau += 1;
+            }
+            let better = if tau > 1 && tau < max_tau {
+                let a = diff[tau - 1];
+                let b = diff[tau];
+                let c = diff[tau + 1];
+                let denom = 2.0 * (a - 2.0 * b + c);
+                let shift = if denom.abs() > 1e-12 { (a - c) / denom } else { 0.0 };
+                if shift.is_finite() {
+                    tau as f32 + shift
+                } else {
+                    tau as f32
+                }
+            } else {
+                tau as f32
+            };
+            return if better > 0.0 { Some(rate / better) } else { None };
+        }
+        tau += 1;
+    }
+    None
+}
+
+fn start_native_pitch_tracker() -> &'static str {
+    struct PitchState {
+        ring: std::collections::VecDeque<f32>,
+        since_eval: usize,
+        pending: Vec<Value>,
+        last_sent: std::time::Instant,
+    }
+    let state = std::sync::Arc::new(Mutex::new(PitchState {
+        ring: std::collections::VecDeque::with_capacity(2048 + 480),
+        since_eval: 0,
+        pending: Vec::with_capacity(8),
+        last_sent: std::time::Instant::now(),
+    }));
+    let cb = std::sync::Arc::new(move |samples: &[f32], rate: f32| {
+        const FFT_SIZE: usize = 2048;
+        const EVAL_STEP: usize = 768; // ~16ms at 48 kHz
+        const SILENCE: f32 = 0.008;
+        let Ok(mut st) = state.lock() else {
+            return;
+        };
+        for &s in samples {
+            st.ring.push_back(s);
+        }
+        while st.ring.len() > FFT_SIZE {
+            st.ring.pop_front();
+        }
+        st.since_eval += samples.len();
+        if st.ring.len() >= FFT_SIZE && st.since_eval >= EVAL_STEP {
+            st.since_eval = 0;
+            let buf: Vec<f32> = st.ring.iter().copied().collect();
+            let rms = (buf.iter().map(|x| x * x).sum::<f32>() / buf.len() as f32).sqrt();
+            let hz = if rms < SILENCE { None } else { yin_pitch(&buf, rate) };
+            let centre_ms = ((FFT_SIZE as f64 / 2.0) / rate.max(1.0) as f64 * 1000.0).round() as i64;
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            let t = now_ms - centre_ms;
+            let level = ((rms * 1000.0).round() / 1000.0) as f64;
+            let hz_val = match hz {
+                Some(h) if h.is_finite() => json!(((h * 10.0).round() / 10.0) as f64),
+                _ => Value::Null,
+            };
+            st.pending.push(json!({ "t": t, "hz": hz_val, "level": level }));
+        }
+        if !st.pending.is_empty() && st.last_sent.elapsed() >= std::time::Duration::from_millis(33) {
+            st.last_sent = std::time::Instant::now();
+            let batch = std::mem::take(&mut st.pending);
+            drop(st);
+            if let Ok(encoded) = serde_json::to_string(&batch) {
+                push_pitch_samples(&encoded);
+            }
+        }
+    });
+    crate::voice::start_activity_pitch(cb)
 }
 
 #[cfg(target_os = "macos")]
@@ -1127,6 +1286,8 @@ pub fn open_or_update_popout(host_node: NodeId, wf: &WorkflowResource, kind: &st
 
 /// Immediately close any active embedded `WKWebView` (e.g. on End Activity / Leave Lobby).
 pub fn close_active() {
+    crate::voice::stop_activity_pitch();
+    crate::voice::set_singing_hold(false);
     SESSION_GEN.fetch_add(1, Ordering::AcqRel);
     let mut was_fs = false;
     if let Ok(mut st) = active().lock() {
@@ -1154,20 +1315,25 @@ pub fn close_active() {
 
 /// Open an external URL using the OS-native browser launcher (`open` on macOS, `xdg-open` on Linux).
 pub fn open_external_url(url: &str) {
-    if cfg!(test) {
+    #[cfg(test)]
+    {
+        crate::record_test_external_url(url);
         return;
     }
-    let target = url.to_string();
-    forma_core::spawn_bg(move || {
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(&target).spawn();
-        #[cfg(target_os = "linux")]
-        let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
-        #[cfg(target_os = "windows")]
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &target])
-            .spawn();
-    });
+    #[cfg(not(test))]
+    {
+        let target = url.to_string();
+        forma_core::spawn_bg(move || {
+            #[cfg(target_os = "macos")]
+            let _ = std::process::Command::new("open").arg(&target).spawn();
+            #[cfg(target_os = "linux")]
+            let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+            #[cfg(target_os = "windows")]
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &target])
+                .spawn();
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1205,6 +1371,27 @@ mod tests {
         assert!(key.starts_with("party-m-123-"));
         assert_eq!(party_popout_key("m-123", "u-456"), key);
         assert_ne!(party_popout_key("m-123", "u-457"), key);
+    }
+
+    #[test]
+    fn yin_pitch_tracks_440hz_and_singing_hold_gates_lobby_mic() {
+        let rate = 48_000.0f32;
+        let freq = 440.0f32;
+        let sine: Vec<f32> = (0..2048)
+            .map(|i| 0.25 * (2.0 * std::f32::consts::PI * freq * i as f32 / rate).sin())
+            .collect();
+        let detected = yin_pitch(&sine, rate).expect("440 Hz sine must be detected");
+        assert!(
+            (detected - 440.0).abs() < 1.5,
+            "expected ~440 Hz, got {detected:.2} Hz"
+        );
+        let silence = vec![0.0f32; 2048];
+        assert!(yin_pitch(&silence, rate).is_none());
+
+        crate::voice::set_singing_hold(true);
+        assert!(crate::voice::is_singing_hold());
+        crate::voice::set_singing_hold(false);
+        assert!(!crate::voice::is_singing_hold());
     }
 
     #[test]

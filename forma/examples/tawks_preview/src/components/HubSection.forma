@@ -604,7 +604,7 @@ style {
     }
 
     .header_actions {
-        gap: 4; align: center
+        gap: 2; align: center
         animate: 140ms
         [subtle] { opacity: 0.45 }
         :hover { opacity: 1.0 }
@@ -675,7 +675,7 @@ style {
 
     .group_block {
         w: fill
-        gap: 0
+        gap: 1
     }
 
     .cat_row {
@@ -704,11 +704,11 @@ style {
     .row_wrap { w: fill; gap: 0 }
     .drop_line {
         w: fill
-        h: 2
+        h: 0
         radius: 999
         bg: transparent
 
-        [active] { bg: @tawks.primary }
+        [active] { h: 2; bg: @tawks.primary }
     }
     .row {
         w: fill

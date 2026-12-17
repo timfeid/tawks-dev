@@ -27,6 +27,8 @@ const RETRO_ENVIRONMENT_GET_LIBRETRO_PATH: c_uint = 19;
 const RETRO_ENVIRONMENT_GET_LOG_INTERFACE: c_uint = 27;
 const RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY: c_uint = 30;
 const RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: c_uint = 31;
+const RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: c_uint = 32;
+const RETRO_ENVIRONMENT_SET_GEOMETRY: c_uint = 37;
 
 #[repr(C)]
 struct RetroLogCallback {
@@ -108,6 +110,7 @@ struct CallbackState {
     pixel_format: c_uint,
     width: u32,
     height: u32,
+    aspect_ratio: f32,
     fb_rgba: Vec<u8>,
     audio_pcm: Vec<i16>,
     pads: [PadState; 4],
@@ -123,6 +126,7 @@ impl Default for CallbackState {
             pixel_format: RETRO_PIXEL_FORMAT_0RGB1555,
             width: 256,
             height: 224,
+            aspect_ratio: 0.0,
             fb_rgba: vec![0u8; 256 * 224 * 4],
             audio_pcm: Vec::new(),
             pads: [PadState::default(); 4],
@@ -218,6 +222,31 @@ unsafe extern "C" fn cb_environment(cmd: c_uint, data: *mut c_void) -> bool {
                     unsafe { *(data as *mut bool) = false };
                 }
                 true
+            }
+            RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO => {
+                if !data.is_null() {
+                    let av = unsafe { &*(data as *const RetroSystemAvInfo) };
+                    if av.geometry.aspect_ratio.is_finite() && av.geometry.aspect_ratio > 0.1 {
+                        st.aspect_ratio = av.geometry.aspect_ratio;
+                    } else if av.geometry.base_width > 0 && av.geometry.base_height > 0 {
+                        st.aspect_ratio =
+                            av.geometry.base_width as f32 / av.geometry.base_height as f32;
+                    }
+                    return true;
+                }
+                false
+            }
+            RETRO_ENVIRONMENT_SET_GEOMETRY => {
+                if !data.is_null() {
+                    let geom = unsafe { &*(data as *const RetroGameGeometry) };
+                    if geom.aspect_ratio.is_finite() && geom.aspect_ratio > 0.1 {
+                        st.aspect_ratio = geom.aspect_ratio;
+                    } else if geom.base_width > 0 && geom.base_height > 0 {
+                        st.aspect_ratio = geom.base_width as f32 / geom.base_height as f32;
+                    }
+                    return true;
+                }
+                false
             }
             _ => false,
     })
@@ -388,6 +417,7 @@ pub struct LibretroCore {
     _rom_path_c: CString,
     width: u32,
     height: u32,
+    aspect_ratio: f32,
     fps: f64,
     sample_rate: u32,
     fb_copy: Vec<u8>,
@@ -615,6 +645,7 @@ impl LibretroCore {
             st.core_path_c = CString::new(core_path.to_string_lossy().as_bytes())
                 .unwrap_or_else(|_| CString::new(".").unwrap());
             st.audio_pcm.clear();
+            st.aspect_ratio = 0.0;
         });
 
         let lib = load_core_library(core_path)?;
@@ -696,6 +727,20 @@ impl LibretroCore {
             retro_get_av(&mut av);
             let w = av.geometry.base_width.max(160);
             let h = av.geometry.base_height.max(120);
+            let aspect_ratio = if av.geometry.aspect_ratio.is_finite() && av.geometry.aspect_ratio > 0.1 {
+                av.geometry.aspect_ratio
+            } else {
+                let raw = w as f32 / h as f32;
+                // Non-square console framebuffers (e.g. N64 Angrylion 640x240, SNES/PS1 hi-res 512x224)
+                if raw > 2.0 && h <= 288 {
+                    4.0 / 3.0
+                } else {
+                    raw
+                }
+            };
+            with_cb_state(|st| {
+                st.aspect_ratio = aspect_ratio;
+            });
             let fps = if av.timing.fps > 10.0 { av.timing.fps } else { 60.0 };
             let sample_rate = if av.timing.sample_rate > 8_000.0 {
                 av.timing.sample_rate.round() as u32
@@ -715,6 +760,7 @@ impl LibretroCore {
                 _rom_path_c: rom_path_c,
                 width: w,
                 height: h,
+                aspect_ratio,
                 fps,
                 sample_rate,
                 fb_copy: vec![0u8; (w * h * 4) as usize],
@@ -765,6 +811,22 @@ impl EmuCore for LibretroCore {
     fn height(&self) -> u32 {
         self.height
     }
+    fn aspect_ratio(&self) -> f32 {
+        if self.aspect_ratio.is_finite() && self.aspect_ratio > 0.1 {
+            // Guard against cores reporting non-square 640x240 as 2.67 aspect ratio
+            if self.aspect_ratio > 2.0 && self.height <= 288 {
+                return 4.0 / 3.0;
+            }
+            self.aspect_ratio
+        } else {
+            let raw = self.width.max(1) as f32 / self.height.max(1) as f32;
+            if raw > 2.0 && self.height <= 288 {
+                4.0 / 3.0
+            } else {
+                raw
+            }
+        }
+    }
     fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
@@ -786,6 +848,9 @@ impl EmuCore for LibretroCore {
             with_cb_state(|st| {
                 self.width = st.width;
                 self.height = st.height;
+                if st.aspect_ratio.is_finite() && st.aspect_ratio > 0.1 {
+                    self.aspect_ratio = st.aspect_ratio;
+                }
                 if self.fb_copy.len() != st.fb_rgba.len() {
                     self.fb_copy.resize(st.fb_rgba.len(), 255);
                 }

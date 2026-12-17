@@ -214,6 +214,11 @@ pub fn toast_error(msg: &str) {
     crate::toasts::push_toast(crate::toasts::ToastKind::Error, msg);
 }
 
+#[cfg(test)]
+pub fn take_toasts() -> Vec<String> {
+    STATE.with(|s| std::mem::take(&mut s.borrow_mut().toasts))
+}
+
 pub fn seed_typing_users() -> HashMap<String, TypingUser> {
     // Only show real typing indicators when connected to a live stack (no fake users!).
     if crate::stack::is_live_api() {

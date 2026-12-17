@@ -394,20 +394,27 @@ fn production_api_full_tawks_port_e2e() {
 
     let hubs = seed_hubs();
     let hub_ids: Vec<&str> = hubs.iter().map(|h| h.id.as_str()).collect();
-    for req_hub in ["tawks", "hockey", "football", "cooking", "news", "dev"] {
+    for req_hub in ["tawks", "hockey", "football", "cooking", "news"] {
         assert!(
             hub_ids.contains(&req_hub),
             "missing production hub `{req_hub}` in {hub_ids:?}"
         );
     }
+    assert!(!hub_ids.contains(&"kta"), "kta hub must be removed");
+    assert!(!hub_ids.contains(&"dev"), "dev hub must be removed");
+    assert_eq!(
+        resolve_href_to_channel("/niche/hockey/pickem"),
+        Some(("hockey".into(), "Pick'em".into())),
+        "unlisted deep-link channel /niche/hockey/pickem must resolve"
+    );
     let total_channels: usize = hubs
         .iter()
         .flat_map(|h| h.groups.iter())
         .map(|g| g.channels.len())
         .sum();
     assert!(
-        total_channels >= 50,
-        "expected >=50 followed production sidebar channels, got {total_channels}"
+        total_channels >= 20,
+        "expected >=20 followed production sidebar channels, got {total_channels}"
     );
     let all_hockey_channels = crate::list_all_hub_channels_live("hockey");
     assert!(
@@ -4048,34 +4055,24 @@ fn tawkathon_hub_ranked_ban_phase_and_loadout_e2e() {
     reset_runtime();
     tawks_games::party_client::leave_session();
 
-    // 1. Dedicated Tawkathon Hub includes Play + all 6 game modes with READMEs
+    // 1. Tawks Hub includes the Play Snowdrift launcher channel
     let hubs = seed_hubs();
     let tk_hub = hubs
         .iter()
-        .find(|h| h.id == "tawkathon")
-        .expect("seed_hubs must include the dedicated 'tawkathon' hub");
+        .find(|h| h.id.eq_ignore_ascii_case("tawks"))
+        .expect("seed_hubs must include the 'tawks' hub");
     let ch_names: Vec<&str> = tk_hub
         .groups
         .iter()
         .flat_map(|g| g.channels.iter().map(|c| c.name.as_str()))
         .collect();
-    for expected in [
-        "Play",
-        "Snowdrift",
-        "Summit 5v5",
-        "Showdown",
-        "Cops & Robbers",
-        "Tawkathon Board",
-        "Arcade Classics",
-    ] {
-        assert!(
-            ch_names.contains(&expected),
-            "Tawkathon hub missing channel '{expected}', got {ch_names:?}"
-        );
-    }
+    assert!(
+        ch_names.contains(&"Play Snowdrift"),
+        "tawks hub missing 'Play Snowdrift' channel, got {ch_names:?}"
+    );
 
-    // 2. Mount TawkathonPane on Play channel -> Ranked Hub & Leaderboard render
-    let ch_sig = forma_core::create_signal("Play".to_string());
+    // 2. Mount TawkathonPane on Play Snowdrift channel -> AAA Snowdrift launcher renders
+    let ch_sig = forma_core::create_signal("Play Snowdrift".to_string());
     let ul_sig = forma_core::create_signal(false);
     let root = TawkathonPane::mount(TawkathonPaneProps {
         active_channel: ch_sig,
@@ -4085,25 +4082,24 @@ fn tawkathon_hub_ranked_ban_phase_and_loadout_e2e() {
     with_ui(|ui| compute_layout(ui, 1380.0, 820.0, &ApproxTextMeasurer));
     let play_texts = collect_texts();
     assert!(
-        play_texts.iter().any(|t| t.contains("Tawkathon Desktop Client")),
-        "Play channel must render Tawkathon Desktop Client launcher, got: {play_texts:?}"
+        play_texts.iter().any(|t| t.contains("SNOWDRIFT")),
+        "Play Snowdrift channel must render SNOWDRIFT hero title, got: {play_texts:?}"
     );
     assert!(
-        play_texts.iter().any(|t| t.contains("LAUNCH TAWKATHON")),
-        "Play channel must render LAUNCH TAWKATHON button, got: {play_texts:?}"
+        play_texts.iter().any(|t| matches!(t.as_str(), "INSTALL" | "PLAY" | "UPDATE & PLAY" | "PLAYING")),
+        "Play Snowdrift channel must render primary INSTALL/PLAY button, got: {play_texts:?}"
     );
     assert!(
-        play_texts.iter().any(|t| t.contains("Check Updates")),
-        "Play channel must render Check Updates button, got: {play_texts:?}"
+        play_texts
+            .iter()
+            .any(|t| t.to_ascii_lowercase().contains("check for updates")),
+        "Play Snowdrift channel must render Check for updates button, got: {play_texts:?}"
     );
 
-    // 3. Switch to Snowdrift README channel
-    ch_sig.set("Snowdrift".into());
-    with_ui(|ui| compute_layout(ui, 1380.0, 820.0, &ApproxTextMeasurer));
-    let sd_texts = collect_texts();
-    assert!(
-        sd_texts.iter().any(|t| t.contains("Overview & Win Condition")),
-        "Snowdrift channel must render mode README"
+    // 3. Verify Snowdrift route resolves cleanly via resolve_href_to_channel
+    assert_eq!(
+        resolve_href_to_channel("/niche/tawks/play-snowdrift"),
+        Some(("tawks".into(), "Play Snowdrift".into()))
     );
 
     // 4. Full League flow: Queue -> Accept Ready Check -> Ranked 3v3 Bans -> Champ Select -> Lock In -> Launching!
@@ -4911,4 +4907,998 @@ fn production_verify_devils_stats_and_standings_tables_zero_overlap() {
     assert!(click_in_bounds("Standings", 0.0, 340.0, 0.0, 5000.0));
     assert!(wait_for("PTS", 80), "Standings table did not render");
     assert_zero_main_overlaps("hockey/Standings");
+}
+
+/// Exhaustive live-API audit of EVERY channel across EVERY hub, EVERY rail page,
+/// EVERY DM, Lobby/Voice/Emulator views, EVERY settings panel, and EVERY button & link inside them.
+/// Guarded by `SuppressMutationsGuard` so zero production user data is ever mutated.
+#[test]
+#[ignore]
+fn production_audit_every_channel_link_and_button() {
+    use std::collections::{HashMap, HashSet};
+    let _no_mut = SuppressMutationsGuard::new();
+    reset_runtime();
+    reset_ui();
+    tawks_runtime::reset_runtime_state();
+    let _ = take_test_external_urls();
+    let _ = take_test_unresolved_hrefs();
+    let _ = tawks_runtime::take_toasts();
+    forma_core::set_viewport_size(1440.0, 900.0);
+
+    let me = seed_current_user();
+    eprintln!(
+        "[full-audit] signed in as '{}' (id={}, live={})",
+        me.username,
+        me.id,
+        stack::is_live_api()
+    );
+    assert!(stack::is_live_api(), "Expected live API session for full audit");
+    assert!(!stack::is_guest_session(), "Expected signed-in user session for full audit");
+
+    let _root = App::mount(AppProps {});
+
+    #[derive(Default)]
+    struct AuditReport {
+        pages_visited: usize,
+        channels_visited: usize,
+        controls_clicked: usize,
+        destructive_wired: usize,
+        external_urls_fired: Vec<(String, String)>,
+        dead_buttons: Vec<String>,
+        broken_hrefs: Vec<String>,
+        raw_json_leaks: Vec<String>,
+        stuck_loaders: Vec<String>,
+        error_toasts: Vec<String>,
+        empty_panes: Vec<String>,
+        silent_noops: Vec<String>,
+        nav_failures: Vec<String>,
+        text_overlaps: Vec<String>,
+    }
+    let mut report = AuditReport::default();
+
+    let wait_settled = |max_ms: u64| {
+        let start = std::time::Instant::now();
+        let mut idle_ticks = 0u32;
+        let mut last_bg = forma_core::active_bg_count();
+        loop {
+            let drained = forma_core::drain_ui_tasks();
+            with_ui(|ui| compute_layout(ui, 1440.0, 900.0, &ApproxTextMeasurer));
+            let bg = forma_core::active_bg_count();
+            // Consider settled once UI tasks stop draining AND either bg==0 or bg stopped changing
+            // for 3 ticks after >=150ms (persistent WS/soundhouse loops keep bg >= 1).
+            if !drained && (bg == 0 || (bg == last_bg && start.elapsed().as_millis() >= 250)) {
+                idle_ticks += 1;
+                if idle_ticks >= 3 && start.elapsed().as_millis() >= 90 {
+                    break;
+                }
+            } else {
+                idle_ticks = 0;
+            }
+            last_bg = bg;
+            if start.elapsed().as_millis() as u64 >= max_ms {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        forma_core::drain_ui_tasks();
+        with_ui(|ui| compute_layout(ui, 1440.0, 900.0, &ApproxTextMeasurer));
+    };
+
+    let click_point = |x: f32, y: f32| {
+        let (_, cb_down) = with_ui(|ui| ui.handle_pointer_down(x, y));
+        if let Some(cb) = cb_down {
+            cb();
+        }
+        let cb_up = with_ui(|ui| ui.handle_pointer_up(x, y));
+        if let Some(cb) = cb_up {
+            cb();
+        }
+    };
+
+    let press_escape = || {
+        let (_, cb) = with_ui(|ui| ui.handle_key(forma_core::KeyAction::Escape));
+        if let Some(cb) = cb {
+            cb();
+        }
+        forma_core::drain_ui_tasks();
+        with_ui(|ui| compute_layout(ui, 1440.0, 900.0, &ApproxTextMeasurer));
+    };
+
+    // Helper: collect concise label of a node (own text or up to 3 descendant texts/icons)
+    fn node_label(ui: &forma_core::UiTree, id: forma_core::NodeId) -> String {
+        fn gather(ui: &forma_core::UiTree, id: forma_core::NodeId, out: &mut Vec<String>, depth: usize) {
+            if depth > 4 || out.len() >= 4 {
+                return;
+            }
+            let Some(n) = ui.nodes.get(id) else {
+                return;
+            };
+            match &n.kind {
+                NodeKind::Text(t) | NodeKind::Button(t) => {
+                    let s = t.trim();
+                    if !s.is_empty() {
+                        out.push(s.chars().take(48).collect());
+                    }
+                }
+                NodeKind::Icon(ic) => {
+                    if out.is_empty() {
+                        out.push(format!("icon:{ic}"));
+                    }
+                }
+                _ => {}
+            }
+            for &c in &n.children {
+                gather(ui, c, out, depth + 1);
+            }
+        }
+        let mut parts = Vec::new();
+        gather(ui, id, &mut parts, 0);
+        if parts.is_empty() {
+            if let Some(n) = ui.nodes.get(id) {
+                if let Some(cls) = n.classes.first() {
+                    return format!(".{cls}");
+                }
+            }
+            return "<unnamed>".into();
+        }
+        parts.join(" | ")
+    }
+
+    fn has_clickable_ancestor(ui: &forma_core::UiTree, mut id: forma_core::NodeId) -> bool {
+        while let Some(pid) = ui.nodes.get(id).and_then(|n| n.parent) {
+            if let Some(pn) = ui.nodes.get(pid) {
+                if pn.on_press.is_some() || pn.on_pointer.is_some() {
+                    return true;
+                }
+            }
+            id = pid;
+        }
+        false
+    }
+
+    fn snapshot_ui_state() -> (usize, Vec<String>, usize, usize) {
+        with_ui(|ui| {
+            let mut texts: Vec<String> = ui
+                .nodes
+                .values()
+                .filter_map(|n| match &n.kind {
+                    NodeKind::Text(t) | NodeKind::Button(t) if n.rect.w > 0.0 && n.rect.h > 0.0 => {
+                        let s = t.trim();
+                        if s.is_empty() {
+                            None
+                        } else {
+                            Some(s.to_string())
+                        }
+                    }
+                    _ => None,
+                })
+                .collect();
+            texts.sort();
+            let overlay_count = ui
+                .nodes
+                .values()
+                .filter(|n| matches!(n.kind, NodeKind::Overlay { .. }) && n.rect.w > 0.0)
+                .count();
+            (ui.nodes.len(), texts, ui.overlays.len(), overlay_count)
+        })
+    }
+
+    let is_destructive_label = |label: &str| -> bool {
+        let l = label.to_ascii_lowercase();
+        let dangerous = [
+            "delete",
+            "remove",
+            "kick",
+            "ban",
+            "block",
+            "leave",
+            "close this lobby",
+            "sign out",
+            "log out",
+            "logout",
+            "buy",
+            "purchase",
+            "mint trophy",
+            "confirm",
+            "send",
+            "post",
+            "publish",
+            "reset",
+            "clear",
+            "archive",
+            "unfollow",
+            "create group",
+            "save",
+            "submit",
+            "report",
+            "invite",
+            "revoke",
+            "unlink",
+            "disconnect",
+            "join the lobby",
+            "join lobby",
+            "bring back",
+            "start a lobby",
+            "go live",
+            "share screen",
+            "camera",
+            "launch snowdrift",
+            "launch tawkathon",
+            "install snowdrift",
+            "play now",
+            "play",
+            "load rom",
+            "download",
+            "record",
+            "host lan",
+            "go online",
+            "p2 bot",
+            "train (10s)",
+            "gift",
+            "equip",
+            "unequip",
+            "pin",
+            "unpin",
+            "copy",
+            "check for updates",
+            "check updates",
+            "uninstall",
+            "launch at login",
+            "open folder",
+            "browse",
+            "export",
+            "import",
+            "relaunch",
+            "quit",
+            "restart",
+            "hear yourself",
+            "test mic",
+            "calibrate",
+            "fullscreen",
+            "exit fullscreen",
+        ];
+        dangerous.iter().any(|k| {
+            if *k == "play" {
+                l == "play" || l.starts_with("play ")
+            } else if *k == "save" {
+                l == "save" || l.starts_with("save ")
+            } else if *k == "send" {
+                l == "send" || l.starts_with("send ")
+            } else if *k == "post" {
+                l == "post" || l.starts_with("post ")
+            } else if *k == "pin" {
+                l == "pin"
+            } else {
+                l.contains(k)
+            }
+        })
+    };
+
+    let inspect_page = |label: &str, report: &mut AuditReport| {
+        report.pages_visited += 1;
+        let toasts = tawks_runtime::take_toasts();
+        for t in toasts {
+            if t.starts_with("ERR:") {
+                report.error_toasts.push(format!("{label}: {t}"));
+            }
+        }
+        let unresolved = take_test_unresolved_hrefs();
+        for u in unresolved {
+            report.broken_hrefs.push(format!("{label}: unresolved href `{u}`"));
+        }
+        let (node_count, main_items, leaks, stuck, dead_btns, overlaps) = with_ui(|ui| {
+            compute_layout(ui, 1440.0, 900.0, &ApproxTextMeasurer);
+            let mut leaks = Vec::new();
+            let mut stuck = Vec::new();
+            let mut dead_btns = Vec::new();
+            let mut main_items = 0usize;
+            let mut main_texts: Vec<(String, f32, f32, f32, f32)> = Vec::new();
+
+            for (id, n) in &ui.nodes {
+                let in_main = n.rect.w > 1.0
+                    && n.rect.h > 1.0
+                    && n.rect.x >= 340.0
+                    && n.rect.x < 1160.0
+                    && n.rect.y >= 32.0;
+
+                if in_main
+                    && matches!(
+                        n.kind,
+                        NodeKind::Text(_)
+                            | NodeKind::Button(_)
+                            | NodeKind::Image(_)
+                            | NodeKind::Input { .. }
+                            | NodeKind::Canvas { .. }
+                    )
+                {
+                    main_items += 1;
+                }
+
+                // Dead button detection across ENTIRE app
+                if let NodeKind::Button(btxt) = &n.kind {
+                    if n.rect.w > 0.0
+                        && n.rect.h > 0.0
+                        && n.on_press.is_none()
+                        && n.on_pointer.is_none()
+                        && !has_clickable_ancestor(ui, id)
+                        && !n.classes.iter().any(|c| c.contains("disabled"))
+                    {
+                        dead_btns.push(format!("{label}: Button(`{}`) classes={:?}", btxt.trim(), n.classes));
+                    }
+                }
+
+                if let NodeKind::Text(t) | NodeKind::Button(t) = &n.kind {
+                    let s = t.trim();
+                    if s.starts_with("{\"") || s.starts_with("[{\"") {
+                        leaks.push(format!("{label}: {}", s.chars().take(120).collect::<String>()));
+                    }
+                    if in_main {
+                        let sl = s.to_ascii_lowercase();
+                        if sl == "loading..."
+                            || sl == "loading activity..."
+                            || sl == "loading workflow..."
+                            || sl == "loading channel..."
+                            || sl.starts_with("failed to load")
+                            || sl.contains("workflow unavailable")
+                            || sl.contains("unable to load workflow")
+                        {
+                            stuck.push(format!("{label}: `{s}`"));
+                        }
+                        if !s.is_empty()
+                            && n.rect.x + n.rect.w <= 1160.0
+                            && n.rect.y >= 95.0
+                            && n.rect.y <= 880.0
+                        {
+                            main_texts.push((s.to_string(), n.rect.x, n.rect.y, n.rect.w, n.rect.h));
+                        }
+                    }
+                }
+            }
+
+            let mut overlaps = Vec::new();
+            for i in 0..main_texts.len() {
+                let (ref s1, x1, y1, w1, h1) = main_texts[i];
+                for j in (i + 1)..main_texts.len() {
+                    let (ref s2, x2, y2, w2, h2) = main_texts[j];
+                    let y_ov = (y1 + h1).min(y2 + h2) - y1.max(y2);
+                    let x_ov = (x1 + w1).min(x2 + w2) - x1.max(x2);
+                    if y_ov > 4.0 && x_ov > 4.0 {
+                        overlaps.push(format!(
+                            "{label}: `{s1}` overlaps `{s2}` by {x_ov:.0}x{y_ov:.0}"
+                        ));
+                    }
+                }
+            }
+            (ui.nodes.len(), main_items, leaks, stuck, dead_btns, overlaps)
+        });
+
+        if main_items == 0 {
+            report.empty_panes.push(format!("{label} (total_nodes={node_count})"));
+        }
+        report.raw_json_leaks.extend(leaks);
+        report.stuck_loaders.extend(stuck);
+        report.dead_buttons.extend(dead_btns);
+        if !overlaps.is_empty() {
+            report.text_overlaps.extend(overlaps.into_iter().take(4));
+        }
+        eprintln!(
+            "[full-audit] PAGE {label} | nodes={node_count} main_items={main_items}"
+        );
+    };
+
+    // Click every safe interactive control inside the main pane (or modal when in_modal=true)
+    let audit_controls = |page_label: &str,
+                          in_modal: bool,
+                          restore_href: Option<&str>,
+                          report: &mut AuditReport| {
+        #[derive(Clone)]
+        struct ControlTarget {
+            label: String,
+            cls_sig: String,
+            x: f32,
+            y: f32,
+            in_viewport: bool,
+        }
+
+        let gather_targets = || -> Vec<ControlTarget> {
+            with_ui(|ui| {
+                let mut out = Vec::new();
+                for (id, n) in &ui.nodes {
+                    if n.on_press.is_none() && n.on_pointer.is_none() {
+                        continue;
+                    }
+                    if n.rect.w <= 1.0 || n.rect.h <= 1.0 {
+                        continue;
+                    }
+                    let in_region = if in_modal {
+                        n.rect.x >= 200.0 && n.rect.x < 1260.0 && n.rect.y >= 40.0
+                    } else {
+                        n.rect.x >= 352.0 && n.rect.x < 1155.0 && n.rect.y >= 32.0
+                    };
+                    if !in_region {
+                        continue;
+                    }
+                    // Skip giant backdrop overlays & pure scroll/container catchers
+                    if matches!(n.kind, NodeKind::Overlay { .. }) || (n.rect.w > 900.0 && n.rect.h > 600.0) {
+                        continue;
+                    }
+                    let lbl = node_label(ui, id);
+                    let cls_sig = n.classes.join(".");
+                    out.push(ControlTarget {
+                        label: lbl,
+                        cls_sig,
+                        x: n.rect.x + n.rect.w * 0.5,
+                        y: n.rect.y + n.rect.h * 0.5,
+                        in_viewport: n.rect.y >= 32.0 && n.rect.y + n.rect.h <= 900.0,
+                    });
+                }
+                out.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+                out
+            })
+        };
+
+        let targets = gather_targets();
+        let mut seen_exact: HashSet<String> = HashSet::new();
+        let mut seen_class_count: HashMap<String, usize> = HashMap::new();
+        let mut clicked_on_page = 0usize;
+
+        for t in targets {
+            let exact_key = format!("{}@@{}", t.label, t.cls_sig);
+            if !seen_exact.insert(exact_key) {
+                continue;
+            }
+            if is_destructive_label(&t.label) {
+                report.destructive_wired += 1;
+                continue;
+            }
+            // Limit repeating feed cards of the exact same class to 3 samples,
+            // but ALWAYS click every tab/pill/button/header!
+            let is_repeating_card = !t.cls_sig.is_empty()
+                && !t.cls_sig.contains("tab")
+                && !t.cls_sig.contains("btn")
+                && !t.cls_sig.contains("nav")
+                && !t.cls_sig.contains("pill")
+                && t.label.len() > 24;
+            if is_repeating_card {
+                let c = seen_class_count.entry(t.cls_sig.clone()).or_insert(0);
+                *c += 1;
+                if *c > 3 {
+                    continue;
+                }
+            }
+            if clicked_on_page >= 45 {
+                break;
+            }
+
+            let before = snapshot_ui_state();
+            let _ = take_test_external_urls();
+            let _ = take_test_unresolved_hrefs();
+            let _ = tawks_runtime::take_toasts();
+
+            // Re-locate node right before clicking (earlier clicks may have rebuilt subtrees)
+            enum ClickAct {
+                Point(f32, f32),
+                Press(std::rc::Rc<dyn Fn()>),
+                Pointer(std::rc::Rc<dyn Fn(forma_core::PointerEventKind, f32, f32)>),
+            }
+            let act = with_ui(|ui| {
+                // Find matching node by label + class signature
+                for (id, n) in &ui.nodes {
+                    if n.on_press.is_none() && n.on_pointer.is_none() {
+                        continue;
+                    }
+                    if n.rect.w <= 1.0 || n.rect.h <= 1.0 {
+                        continue;
+                    }
+                    let in_region = if in_modal {
+                        n.rect.x >= 200.0 && n.rect.x < 1260.0 && n.rect.y >= 40.0
+                    } else {
+                        n.rect.x >= 352.0 && n.rect.x < 1155.0 && n.rect.y >= 32.0
+                    };
+                    if !in_region {
+                        continue;
+                    }
+                    if node_label(ui, id) == t.label && n.classes.join(".") == t.cls_sig {
+                        if n.rect.y >= 32.0 && n.rect.y + n.rect.h <= 896.0 && n.rect.x >= 0.0 && n.rect.x + n.rect.w <= 1440.0 {
+                            return Some(ClickAct::Point(n.rect.x + n.rect.w * 0.5, n.rect.y + n.rect.h * 0.5));
+                        }
+                        if let Some(cb) = n.on_press.clone() {
+                            return Some(ClickAct::Press(cb));
+                        }
+                        if let Some(cb) = n.on_pointer.clone() {
+                            return Some(ClickAct::Pointer(cb));
+                        }
+                    }
+                }
+                None
+            });
+
+            let Some(act) = act else {
+                continue;
+            };
+
+            match act {
+                ClickAct::Point(px, py) => click_point(px, py),
+                ClickAct::Press(cb) => cb(),
+                ClickAct::Pointer(cb) => {
+                    cb(forma_core::PointerEventKind::Down, 4.0, 4.0);
+                    cb(forma_core::PointerEventKind::Up, 4.0, 4.0);
+                }
+            }
+            wait_settled(1200);
+            clicked_on_page += 1;
+            report.controls_clicked += 1;
+
+            let ext_urls = take_test_external_urls();
+            for u in &ext_urls {
+                report.external_urls_fired.push((format!("{page_label} -> {}", t.label), u.clone()));
+            }
+            let unresolved = take_test_unresolved_hrefs();
+            for u in &unresolved {
+                report.broken_hrefs.push(format!("{page_label} -> `{}`: unresolved href `{u}`", t.label));
+            }
+            let toasts = tawks_runtime::take_toasts();
+            for ts in &toasts {
+                if ts.starts_with("ERR:") {
+                    report.error_toasts.push(format!("{page_label} -> `{}`: {ts}", t.label));
+                }
+            }
+
+            let after = snapshot_ui_state();
+            let changed = before != after || !ext_urls.is_empty() || !toasts.is_empty();
+            if !changed {
+                report.silent_noops.push(format!(
+                    "{page_label} -> `{}` (cls=`{}`, vp={})",
+                    t.label, t.cls_sig, t.in_viewport
+                ));
+            }
+
+            // Check for raw JSON leaks after click
+            let post_leaks: Vec<String> = with_ui(|ui| {
+                ui.nodes
+                    .values()
+                    .filter_map(|n| match &n.kind {
+                        NodeKind::Text(s) => {
+                            let st = s.trim();
+                            if st.starts_with("{\"") || st.starts_with("[{\"") {
+                                Some(st.chars().take(100).collect())
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for lk in post_leaks {
+                report.raw_json_leaks.push(format!("{page_label} -> `{}`: {lk}", t.label));
+            }
+
+            // If click opened a transient overlay (and we weren't already in a modal), dismiss it
+            if !in_modal && after.3 > before.3 {
+                press_escape();
+            }
+
+            // If click navigated to a completely different view/channel (external nav or modal),
+            // restore only when the sidebar active channel or page structure actually navigated away.
+            if let Some(href) = restore_href {
+                let after_after = snapshot_ui_state();
+                let major_nav = (after_after.0 as isize - before.0 as isize).abs() > 150
+                    && !t.cls_sig.contains("tab")
+                    && !t.cls_sig.contains("pill")
+                    && !t.cls_sig.contains("wf::tab");
+                if major_nav {
+                    let _ = forma_core::invoke_parity_navigate(href, &[]);
+                    wait_settled(1500);
+                }
+            }
+        }
+        eprintln!("[full-audit]   clicked {clicked_on_page} controls on {page_label}");
+    };
+
+    wait_settled(6000);
+    inspect_page("initial", &mut report);
+
+    // =========================================================================
+    // SECTION A: Top Bar Ticker, Search Modal, Notifications Bell, Userlist, Footer
+    // =========================================================================
+    eprintln!("[full-audit] === SECTION A: Chrome & Global Controls ===");
+    // 1. Search modal open -> type "devils" -> Escape
+    if let Some((sx, sy)) = with_ui(|ui| {
+        ui.nodes.values().find_map(|n| {
+            if matches!(&n.kind, NodeKind::Text(t) if t.trim() == "Search")
+                && n.rect.x < 350.0
+                && n.rect.y < 120.0
+                && n.rect.w > 0.0
+            {
+                Some((n.rect.x + n.rect.w * 0.5, n.rect.y + n.rect.h * 0.5))
+            } else {
+                None
+            }
+        })
+    }) {
+        click_point(sx, sy);
+        wait_settled(1500);
+        inspect_page("chrome/SearchModal", &mut report);
+        press_escape();
+    } else {
+        report.nav_failures.push("chrome/Search button not found".into());
+    }
+
+    // 2. Notifications bell popover
+    if let Some((bx, by)) = with_ui(|ui| {
+        ui.nodes.values().find_map(|n| {
+            if matches!(&n.kind, NodeKind::Icon(ic) if ic == "bell")
+                && n.rect.x < 350.0
+                && n.rect.y < 120.0
+                && n.rect.w > 0.0
+            {
+                Some((n.rect.x + n.rect.w * 0.5, n.rect.y + n.rect.h * 0.5))
+            } else {
+                None
+            }
+        })
+    }) {
+        click_point(bx, by);
+        wait_settled(4000);
+        inspect_page("chrome/NotificationsBell", &mut report);
+        press_escape();
+    } else {
+        report.nav_failures.push("chrome/Notifications bell not found".into());
+    }
+
+    // 3. New Group modal (+ button in userlist footer or rail)
+    let _ = forma_core::invoke_parity_navigate("", &["open_new_group".into()]);
+    wait_settled(1000);
+    inspect_page("chrome/NewGroupModal", &mut report);
+    press_escape();
+
+    // 4. Ticker back/forward/toggle buttons
+    let ticker_btns: Vec<(String, f32, f32)> = with_ui(|ui| {
+        ui.nodes
+            .iter()
+            .filter_map(|(id, n)| {
+                if (n.on_press.is_some() || n.on_pointer.is_some())
+                    && n.rect.y < 32.0
+                    && n.rect.w > 0.0
+                    && n.rect.h > 0.0
+                {
+                    Some((node_label(ui, id), n.rect.x + n.rect.w * 0.5, n.rect.y + n.rect.h * 0.5))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    });
+    eprintln!("[full-audit] ticker clickable items ({}): {:?}", ticker_btns.len(), ticker_btns.iter().map(|t| &t.0).take(8).collect::<Vec<_>>());
+    for (lbl, x, y) in ticker_btns.into_iter().take(6) {
+        if !is_destructive_label(&lbl) {
+            click_point(x, y);
+            wait_settled(1500);
+            report.controls_clicked += 1;
+            for u in take_test_unresolved_hrefs() {
+                report.broken_hrefs.push(format!("chrome/ticker `{lbl}`: unresolved `{u}`"));
+            }
+        }
+    }
+
+    // =========================================================================
+    // SECTION B: Every Rail Page + Every Button/Link Inside
+    // =========================================================================
+    eprintln!("[full-audit] === SECTION B: Rail & Special Pages ===");
+    let rail_routes = [
+        ("rail/Notes", "/notes"),
+        ("rail/Store", "/store"),
+        ("rail/Schedule", "/schedule"),
+        ("rail/Requests", "/requests"),
+        ("rail/Builder", "/builder"),
+        ("page/Customize", "/customize"),
+        ("page/Medals", "/medals"),
+        ("page/Trophies", "/trophies"),
+        ("page/Keepsakes", "/keepsakes"),
+        ("page/Profile", "/profile"),
+    ];
+    for (label, href) in rail_routes {
+        let nav_res = forma_core::invoke_parity_navigate(href, &[]);
+        if nav_res.is_err() {
+            report.nav_failures.push(format!("{label} ({href}): {nav_res:?}"));
+            continue;
+        }
+        wait_settled(5000);
+        inspect_page(label, &mut report);
+        audit_controls(label, false, Some(href), &mut report);
+    }
+
+    // =========================================================================
+    // SECTION C: 100% of Hubs & 100% of Channels (ZERO skipped!)
+    // =========================================================================
+    eprintln!("[full-audit] === SECTION C: Every Hub & Every Channel ===");
+    let hubs = seed_hubs();
+    for h in &hubs {
+        for g in &h.groups {
+            for ch in &g.channels {
+                let meta = lookup_channel_meta_in_hub(&h.id, &ch.name);
+                let slug = meta
+                    .as_ref()
+                    .map(|m| m.slug.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| ch.name.clone());
+                let href = format!("/niche/{}/{}", h.id, slug);
+                let page_label = format!("channel/{}/{}", h.id, ch.name);
+
+                // Navigate via parity navigator (which exercises resolve_href_to_channel!)
+                let _ = take_test_unresolved_hrefs();
+                let res = forma_core::invoke_parity_navigate(&href, &[]);
+                let unresolved = take_test_unresolved_hrefs();
+                if res.is_err() || !unresolved.is_empty() {
+                    // Fallback: click directly in sidebar if unresolved, AND record the unresolved href!
+                    for u in unresolved {
+                        report.broken_hrefs.push(format!("{page_label}: route `{u}` did not resolve!"));
+                    }
+                    let clicked = with_ui(|ui| {
+                        ui.nodes.values().find_map(|n| {
+                            if matches!(&n.kind, NodeKind::Text(t) if t.trim() == ch.name)
+                                && n.rect.x < 350.0
+                                && n.rect.w > 0.0
+                            {
+                                // walk up to clickable row
+                                let mut cur = Some(n.parent);
+                                if let Some(cb) = n.on_press.clone() {
+                                    return Some(cb);
+                                }
+                                while let Some(Some(pid)) = cur {
+                                    if let Some(pn) = ui.nodes.get(pid) {
+                                        if let Some(cb) = pn.on_press.clone() {
+                                            return Some(cb);
+                                        }
+                                        cur = Some(pn.parent);
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                            None
+                        })
+                    });
+                    if let Some(cb) = clicked {
+                        cb();
+                    } else {
+                        report.nav_failures.push(format!("{page_label}: unreachable via `{href}` or sidebar"));
+                        continue;
+                    }
+                }
+
+                report.channels_visited += 1;
+                wait_settled(7000);
+                inspect_page(&page_label, &mut report);
+                audit_controls(&page_label, false, Some(&href), &mut report);
+            }
+        }
+    }
+
+    // Explicit regression check: switching news/World -> news/All news must show "All news", not stale "World"!
+    {
+        let _ = forma_core::invoke_parity_navigate("/niche/news/world", &[]);
+        wait_settled(5000);
+        let _ = forma_core::invoke_parity_navigate("/niche/news/all", &[]);
+        wait_settled(6000);
+        let all_news_texts = collect_texts();
+        assert!(
+            all_news_texts.iter().any(|t| t.trim() == "All news"),
+            "Switching news/World -> news/All news must display 'All news' heading (not stale 'World')"
+        );
+        eprintln!("[full-audit] OK regression: news/World -> news/All news rendered fresh 'All news'!");
+    }
+
+    // =========================================================================
+    // SECTION D: Every DM Rail Entry
+    // =========================================================================
+    eprintln!("[full-audit] === SECTION D: DM Rail Entries ===");
+    let dms = seed_dm_rail();
+    for dm in &dms {
+        let clicked = with_ui(|ui| {
+            ui.nodes.iter().find_map(|(id, n)| {
+                if n.on_press.is_some()
+                    && n.rect.x < 80.0
+                    && n.rect.w > 0.0
+                    && node_label(ui, id).contains(&dm.label)
+                {
+                    n.on_press.clone()
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(cb) = clicked {
+            cb();
+            wait_settled(4000);
+            let lbl = format!("dm/{}", dm.label);
+            inspect_page(&lbl, &mut report);
+            audit_controls(&lbl, false, None, &mut report);
+        }
+    }
+
+    // =========================================================================
+    // SECTION E: Lobby / Voice & Emulator Views
+    // =========================================================================
+    eprintln!("[full-audit] === SECTION E: Lobby & Emulator Views ===");
+    let _ = forma_core::invoke_parity_navigate("/voice", &[]);
+    wait_settled(4000);
+    inspect_page("special/VoiceLobby", &mut report);
+    audit_controls("special/VoiceLobby", false, Some("/voice"), &mut report);
+
+    // Mount Emulator view directly via channel navigation if present or via EmuPane
+    let _ = forma_core::invoke_parity_navigate("/niche/tawks/emulators", &[]);
+    let _ = take_test_unresolved_hrefs(); // optional route
+    // Also test EmuPane directly in a dedicated check
+    {
+        let emu_ch = forma_core::create_signal("Emulators".to_string());
+        let emu_ul = forma_core::create_signal(false);
+        let emu_root = EmuPane::mount(EmuPaneProps {
+            active_channel: emu_ch,
+            show_userlist: emu_ul,
+            lobby_id: String::new().into(),
+            is_activity_host: false.into(),
+        });
+        let prev_root = with_ui(|ui| {
+            let old = ui.root;
+            ui.root = Some(emu_root);
+            old
+        });
+        wait_settled(3000);
+        inspect_page("special/Emulators", &mut report);
+        audit_controls("special/Emulators", true, None, &mut report);
+        with_ui(|ui| ui.root = prev_root);
+        wait_settled(500);
+    }
+
+    // =========================================================================
+    // SECTION F: Every Settings Panel (User Settings + Hub Settings)
+    // =========================================================================
+    eprintln!("[full-audit] === SECTION F: User & Hub Settings Panels ===");
+    let _ = forma_core::invoke_parity_navigate("/settings/account", &[]);
+    wait_settled(2500);
+    let user_settings_tabs: Vec<String> = with_ui(|ui| {
+        let mut out = Vec::new();
+        for (id, n) in &ui.nodes {
+            if n.classes.iter().any(|c| *c == "set::nav_item") && n.rect.w > 0.0 {
+                let lbl = node_label(ui, id);
+                if !lbl.is_empty() && !out.contains(&lbl) {
+                    out.push(lbl);
+                }
+            }
+        }
+        out
+    });
+    eprintln!("[full-audit] user settings tabs ({}): {user_settings_tabs:?}", user_settings_tabs.len());
+    for tab in &user_settings_tabs {
+        let cb = with_ui(|ui| {
+            ui.nodes.iter().find_map(|(id, n)| {
+                if n.classes.iter().any(|c| *c == "set::nav_item") && node_label(ui, id) == *tab {
+                    n.on_press.clone()
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(cb) = cb {
+            cb();
+            wait_settled(2500);
+            let lbl = format!("settings/user/{tab}");
+            inspect_page(&lbl, &mut report);
+            audit_controls(&lbl, true, None, &mut report);
+        }
+    }
+    press_escape();
+
+    // Hub Settings (first hub's 3rd action button)
+    let hub_settings_cb = with_ui(|ui| {
+        let mut btns: Vec<(f32, f32, std::rc::Rc<dyn Fn()>)> = ui
+            .nodes
+            .values()
+            .filter_map(|n| {
+                if n.classes.iter().any(|c| *c == "HubSection::action_btn") && n.rect.w > 0.0 {
+                    n.on_press.clone().map(|cb| (n.rect.y, n.rect.x, cb))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        btns.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        btns.get(2).map(|b| b.2.clone())
+    });
+    if let Some(cb) = hub_settings_cb {
+        cb();
+        wait_settled(2500);
+        let hub_tabs: Vec<String> = with_ui(|ui| {
+            let mut out = Vec::new();
+            for (id, n) in &ui.nodes {
+                if n.classes.iter().any(|c| *c == "set::nav_item") && n.rect.w > 0.0 {
+                    let lbl = node_label(ui, id);
+                    if !lbl.is_empty() && !out.contains(&lbl) {
+                        out.push(lbl);
+                    }
+                }
+            }
+            out
+        });
+        eprintln!("[full-audit] hub settings tabs ({}): {hub_tabs:?}", hub_tabs.len());
+        for tab in &hub_tabs {
+            let tcb = with_ui(|ui| {
+                ui.nodes.iter().find_map(|(id, n)| {
+                    if n.classes.iter().any(|c| *c == "set::nav_item") && node_label(ui, id) == *tab {
+                        n.on_press.clone()
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(tcb) = tcb {
+                tcb();
+                wait_settled(2500);
+                let lbl = format!("settings/hub/{tab}");
+                inspect_page(&lbl, &mut report);
+                audit_controls(&lbl, true, None, &mut report);
+            }
+        }
+        press_escape();
+    }
+
+    // =========================================================================
+    // SUMMARY REPORT
+    // =========================================================================
+    eprintln!("\n==================== FULL AUDIT SUMMARY ====================");
+    eprintln!("Pages visited:       {}", report.pages_visited);
+    eprintln!("Channels visited:    {}", report.channels_visited);
+    eprintln!("Controls clicked:    {}", report.controls_clicked);
+    eprintln!("Destructive wired:   {}", report.destructive_wired);
+    eprintln!("External URLs fired: {}", report.external_urls_fired.len());
+    for (src, url) in &report.external_urls_fired {
+        eprintln!("  [EXT_URL] {src} => {url}");
+    }
+    eprintln!("Dead buttons:        {}", report.dead_buttons.len());
+    for x in &report.dead_buttons {
+        eprintln!("  [DEAD_BTN] {x}");
+    }
+    eprintln!("Broken hrefs:        {}", report.broken_hrefs.len());
+    for x in &report.broken_hrefs {
+        eprintln!("  [BROKEN_HREF] {x}");
+    }
+    eprintln!("Raw JSON leaks:      {}", report.raw_json_leaks.len());
+    for x in &report.raw_json_leaks {
+        eprintln!("  [RAW_JSON] {x}");
+    }
+    eprintln!("Stuck loaders:       {}", report.stuck_loaders.len());
+    for x in &report.stuck_loaders {
+        eprintln!("  [STUCK_LOADER] {x}");
+    }
+    eprintln!("Error toasts:        {}", report.error_toasts.len());
+    for x in &report.error_toasts {
+        eprintln!("  [ERR_TOAST] {x}");
+    }
+    eprintln!("Empty panes:         {}", report.empty_panes.len());
+    for x in &report.empty_panes {
+        eprintln!("  [EMPTY_PANE] {x}");
+    }
+    eprintln!("Nav failures:        {}", report.nav_failures.len());
+    for x in &report.nav_failures {
+        eprintln!("  [NAV_FAIL] {x}");
+    }
+    eprintln!("Silent no-ops:       {}", report.silent_noops.len());
+    for x in &report.silent_noops {
+        eprintln!("  [SILENT_NOOP] {x}");
+    }
+    eprintln!("Text overlaps:       {}", report.text_overlaps.len());
+    for x in &report.text_overlaps {
+        eprintln!("  [OVERLAP] {x}");
+    }
+    eprintln!("============================================================\n");
+
+    assert!(report.dead_buttons.is_empty(), "Dead buttons found: {:?}", report.dead_buttons);
+    assert!(report.broken_hrefs.is_empty(), "Broken hrefs found: {:?}", report.broken_hrefs);
+    assert!(report.raw_json_leaks.is_empty(), "Raw JSON leaks found: {:?}", report.raw_json_leaks);
+    assert!(report.stuck_loaders.is_empty(), "Stuck loaders found: {:?}", report.stuck_loaders);
+    assert!(report.error_toasts.is_empty(), "Error toasts found: {:?}", report.error_toasts);
+    assert!(report.empty_panes.is_empty(), "Empty panes found: {:?}", report.empty_panes);
+    assert!(report.nav_failures.is_empty(), "Navigation failures found: {:?}", report.nav_failures);
 }

@@ -57,6 +57,11 @@ pub trait EmuCore: Send {
     fn core_sha256(&self) -> &str;
     fn width(&self) -> u32;
     fn height(&self) -> u32;
+    /// Display aspect ratio (width / height) for rendering non-square console framebuffers
+    /// (e.g. N64 Angrylion 640x240 -> 4:3, SNES 512x224 -> 4:3, PS1 640x240 -> 4:3).
+    fn aspect_ratio(&self) -> f32 {
+        self.width().max(1) as f32 / self.height().max(1) as f32
+    }
     fn sample_rate(&self) -> u32;
     fn fps(&self) -> f64 {
         60.0
@@ -111,6 +116,9 @@ impl EmuCore for Box<dyn EmuCore> {
     }
     fn height(&self) -> u32 {
         (**self).height()
+    }
+    fn aspect_ratio(&self) -> f32 {
+        (**self).aspect_ratio()
     }
     fn sample_rate(&self) -> u32 {
         (**self).sample_rate()

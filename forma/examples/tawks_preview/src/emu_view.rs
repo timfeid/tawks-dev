@@ -5,10 +5,10 @@ use crate::emu_rtc::{connect_webrtc_transport, EmuRtcHandle};
 use crate::game_controls;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use forma_core::{
-    create_effect, create_signal, el_button, el_canvas, el_col, el_icon, el_input, el_row,
-    el_scroll, el_text, is_physical_key_held, is_text_input_focused, on_cleanup, post_ui_task,
-    update_canvas_rgba, with_ui, write_clipboard, Align, Color, Corners, Edges, Justify, NodeId,
-    Overflow, Signal, Size, StylePatch, StyleRule, StyleSheet,
+    create_effect, create_signal, el_button, el_canvas, el_col, el_icon, el_input, el_overlay,
+    el_row, el_scroll, el_stack, el_text, is_physical_key_held, is_text_input_focused, on_cleanup,
+    post_ui_task, update_canvas_rgba, with_ui, write_clipboard, Align, Color, Corners, Edges,
+    Justify, NodeId, Overflow, Signal, Size, StylePatch, StyleRule, StyleSheet,
 };
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -27,6 +27,13 @@ use tawks_emu::trophies::{TrophyUnlock, TrophyWatcher};
 use tawks_emu::{EmuCore, PadState};
 
 const EMU_CANVAS_KEY: &str = "tawks-emu-stage";
+static ACTIVE_EMU_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Immediately stop and silence any background emulator thread + audio stream
+/// (called when closing or navigating away from the Emulator activity/channel).
+pub fn stop_active_emulator() {
+    ACTIVE_EMU_GEN.store(0, Ordering::SeqCst);
+}
 
 #[derive(Clone)]
 pub struct EmuPaneProps {
@@ -69,6 +76,7 @@ enum EmuCmd {
     SaveCloudSlot(u8),
     LoadCloudSlot(u8),
     // Deterministic Tiny Replays (`.temu`)
+    #[allow(dead_code)]
     ToggleRecordReplay,
     PlayReplay(ReplayFile, String),
     ReplayTogglePause,
@@ -94,6 +102,7 @@ struct EmuUiSnapshot {
     active_drive_name: String,
     trophies_unlocked: usize,
     last_trophy: String,
+    #[allow(dead_code)]
     recording_frames: Option<u64>,
     replay_label: Option<String>,
     replay_cursor: u64,
@@ -439,6 +448,82 @@ fn ensure_emu_styles() {
                     base: StylePatch {
                         w: Some(Size::Fill),
                         h: Some(Size::Fill),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "emu::fs_overlay",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Fill),
+                        bg: Some(Color::rgb(0, 0, 0)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "emu::fs_stage",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Fill),
+                        bg: Some(Color::rgb(0, 0, 0)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "emu::fs_hud",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::all(14.0)),
+                        justify: Some(Justify::End),
+                        align: Some(Align::Center),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "emu::fs_exit_btn",
+                    base: StylePatch {
+                        pad: Some(Edges::xy(7.0, 10.0)),
+                        gap: Some(6.0),
+                        radius: Some(Corners::all(8.0)),
+                        bg: Some(Color::rgba(14, 14, 18, 170)),
+                        border_color: Some(Color::rgba(255, 255, 255, 36)),
+                        border_width: Some(1.0),
+                        align: Some(Align::Center),
+                        opacity: Some(0.35),
+                        ..Default::default()
+                    },
+                    hover: Some(StylePatch {
+                        bg: Some(Color::rgba(24, 24, 30, 235)),
+                        border_color: Some(Color::rgba(255, 255, 255, 72)),
+                        opacity: Some(1.0),
+                        ..Default::default()
+                    }),
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "emu::fs_exit_lbl",
+                    base: StylePatch {
+                        font_size: Some(12.0),
+                        font_weight: Some(600),
+                        color: Some(Color::rgb(250, 250, 250)),
                         ..Default::default()
                     },
                     hover: None,
@@ -1085,6 +1170,7 @@ fn poll_local_pads() -> (PadState, PadState) {
 fn spawn_emu_audio_stream(
     ring: Arc<Mutex<VecDeque<f32>>>,
     muted: Arc<AtomicBool>,
+    gen_id: u64,
 ) -> (Option<cpal::Stream>, u32) {
     let host = cpal::default_host();
     let Some(device) = host.default_output_device() else {
@@ -1099,7 +1185,8 @@ fn spawn_emu_audio_stream(
     let Ok(stream) = device.build_output_stream(
         &stream_cfg,
         move |data: &mut [f32], _| {
-            let is_muted = muted.load(Ordering::Relaxed);
+            let is_muted =
+                muted.load(Ordering::Relaxed) || ACTIVE_EMU_GEN.load(Ordering::Relaxed) != gen_id;
             let mut q = match ring.lock() {
                 Ok(g) => g,
                 Err(_) => {
@@ -1256,7 +1343,8 @@ impl EmuPane {
             .unwrap_or(false);
         let alive = Arc::new(AtomicBool::new(true));
         let muted = Arc::new(AtomicBool::new(initial_muted));
-        let gen_id = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
+        let gen_id = NEXT_GEN.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
+        ACTIVE_EMU_GEN.store(gen_id, Ordering::SeqCst);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<EmuCmd>();
         let cmd_tx = Arc::new(Mutex::new(cmd_tx));
 
@@ -1378,12 +1466,14 @@ impl EmuPane {
             "Solo"
         });
         let h_right = el_row();
-        let rec_btn = el_button("Record");
         let reset_btn = el_button("Reset");
         let mute_btn = el_button(if initial_muted { "Muted" } else { "Sound" });
         let panel_btn = el_button("Library");
-        let members_btn = el_row();
-        let members_ico = el_icon("users");
+        let fs_btn = el_row();
+        let fs_ico = el_icon("maximize");
+        let fs_sig = create_signal(false);
+        let fs_overlay_slot = el_col();
+        let _ = show_userlist;
 
         with_ui(|ui| {
             ui.add_class(header, "emu::header");
@@ -1393,33 +1483,25 @@ impl EmuPane {
             ui.add_class(h_title, "emu::title");
             ui.add_class(role_badge, "emu::badge_dim");
             ui.add_class(h_right, "emu::header_right");
-            ui.add_class(rec_btn, "emu::ghost_btn");
             ui.add_class(reset_btn, "emu::ghost_btn");
             ui.add_class(mute_btn, "emu::ghost_btn");
             ui.add_class(panel_btn, "emu::ghost_btn_active");
-            ui.add_class(members_btn, "emu::icon_btn");
-            ui.add_class(members_ico, "emu::icon_btn_ico");
+            ui.add_class(fs_btn, "emu::icon_btn");
+            ui.add_class(fs_ico, "emu::icon_btn_ico");
 
             ui.append_child(h_left, h_ico);
             ui.append_child(h_left, h_title);
             ui.append_child(h_left, role_badge);
-            ui.append_child(members_btn, members_ico);
-            ui.append_child(h_right, rec_btn);
+            ui.append_child(fs_btn, fs_ico);
             ui.append_child(h_right, reset_btn);
             ui.append_child(h_right, mute_btn);
             ui.append_child(h_right, panel_btn);
-            ui.append_child(h_right, members_btn);
+            ui.append_child(h_right, fs_btn);
             ui.append_child(header, h_left);
             ui.append_child(header, h_right);
             ui.append_child(root, header);
             ui.append_child(root, h_divider);
 
-            let tx_rec = cmd_tx.clone();
-            ui.set_on_press(rec_btn, move || {
-                if let Ok(g) = tx_rec.lock() {
-                    let _ = g.send(EmuCmd::ToggleRecordReplay);
-                }
-            });
             let tx = cmd_tx.clone();
             ui.set_on_press(reset_btn, move || {
                 if let Ok(g) = tx.lock() {
@@ -1435,8 +1517,10 @@ impl EmuPane {
             ui.set_on_press(panel_btn, move || {
                 panel_open_sig.set(!panel_open_sig.get_untracked());
             });
-            ui.set_on_press(members_btn, move || {
-                show_userlist.set(!show_userlist.get_untracked());
+            ui.set_on_press(fs_btn, move || {
+                let next = !fs_sig.get_untracked();
+                fs_sig.set(next);
+                forma_core::set_window_fullscreen(next);
             });
         });
 
@@ -1747,6 +1831,7 @@ impl EmuPane {
             ui.append_child(body, body_side_slot);
             ui.append_child(root, body);
             ui.append_child(root, controls_overlay_slot);
+            ui.append_child(root, fs_overlay_slot);
 
             // Wire tab & stage toolbar controls
             ui.set_on_press(tab_games_btn, move || side_tab_sig.set(0));
@@ -2038,6 +2123,49 @@ impl EmuPane {
             }
         });
 
+        create_effect(move || {
+            let fs = fs_sig.get();
+            with_ui(|ui| {
+                ui.clear_children(fs_overlay_slot);
+            });
+            if fs {
+                on_cleanup(|| {
+                    forma_core::set_window_fullscreen(false);
+                });
+                let ov = el_overlay();
+                let stack = el_stack();
+                let fs_canvas = el_canvas(EMU_CANVAS_KEY, 640, 480);
+                let hud = el_row();
+                let exit_btn = el_row();
+                let exit_ico = el_icon("minimize");
+                let exit_lbl = el_text("Exit fullscreen");
+                with_ui(|ui| {
+                    ui.add_class(ov, "emu::fs_overlay");
+                    ui.add_class(stack, "emu::fs_stage");
+                    ui.add_class(fs_canvas, "emu::canvas");
+                    ui.add_class(hud, "emu::fs_hud");
+                    ui.add_class(exit_btn, "emu::fs_exit_btn");
+                    ui.add_class(exit_ico, "emu::icon_btn_ico");
+                    ui.add_class(exit_lbl, "emu::fs_exit_lbl");
+                    ui.set_on_dismiss(ov, move || {
+                        fs_sig.set(false);
+                        forma_core::set_window_fullscreen(false);
+                    });
+                    ui.set_on_press(exit_btn, move || {
+                        fs_sig.set(false);
+                        forma_core::set_window_fullscreen(false);
+                    });
+                    ui.append_child(exit_btn, exit_ico);
+                    ui.append_child(exit_btn, exit_lbl);
+                    ui.append_child(hud, exit_btn);
+                    ui.append_child(stack, fs_canvas);
+                    ui.append_child(stack, hud);
+                    ui.append_child(ov, stack);
+                    ui.append_child(fs_overlay_slot, ov);
+                });
+            }
+        });
+
         // Reactive UI updates
         create_effect(move || {
             let s = snap_sig.get();
@@ -2073,16 +2201,6 @@ impl EmuPane {
                 ui.set_text(bar_game_title, s.rom_title.clone());
                 ui.set_text(bar_port_badge, format!("P{}", s.stats.local_port + 1));
 
-                let is_rec = s.recording_frames.is_some();
-                ui.toggle_class(rec_btn, "emu::btn_rec_live", is_rec);
-                ui.toggle_class(rec_btn, "emu::ghost_btn", !is_rec);
-                ui.set_text(
-                    rec_btn,
-                    match s.recording_frames {
-                        Some(f) => format!("Stop ({:.1}s)", f as f32 / 60.0),
-                        None => "Record".into(),
-                    },
-                );
                 ui.set_text(
                     mute_btn,
                     if is_muted { "Muted".into() } else { "Sound".into() },
@@ -2581,7 +2699,9 @@ impl EmuPane {
                     let lib = EmuLibrary::default();
                     let mut joined_sig: Option<(String, String)> = None;
                     let mut cached_cat: Option<RemoteCatalog> = None;
-                    while alive_follow.load(Ordering::Relaxed) {
+                    while alive_follow.load(Ordering::Relaxed)
+                        && ACTIVE_EMU_GEN.load(Ordering::Relaxed) == gen_id
+                    {
                         let tok = crate::stack::access_token();
                         if let Ok(rooms) = lib.fetch_remote_rooms(&api_follow, tok.as_deref()) {
                             if let Some(rm) = rooms.into_iter().find(|r| r.id == target_room_id) {
@@ -2667,8 +2787,8 @@ impl EmuPane {
                 let lib = EmuLibrary::default();
                 let audio_ring: Arc<Mutex<VecDeque<f32>>> =
                     Arc::new(Mutex::new(VecDeque::with_capacity(16384)));
-                let (_audio_stream, out_sample_rate) =
-                    spawn_emu_audio_stream(audio_ring.clone(), muted_bg);
+                let (audio_stream, out_sample_rate) =
+                    spawn_emu_audio_stream(audio_ring.clone(), muted_bg, gen_id);
 
                 let mut session: RollbackSession<Box<dyn EmuCore>> =
                     RollbackSession::new_solo(Box::new(HyperPuckCore::new()));
@@ -2845,7 +2965,9 @@ impl EmuPane {
                 let mut next_tick = Instant::now();
                 let mut ui_counter: u64 = 0;
 
-                while alive_bg.load(Ordering::Relaxed) {
+                while alive_bg.load(Ordering::Relaxed)
+                    && ACTIVE_EMU_GEN.load(Ordering::Relaxed) == gen_id
+                {
                     while let Ok(cmd) = cmd_rx.try_recv() {
                         match cmd {
                             EmuCmd::LoadBuiltin => {
@@ -3437,6 +3559,10 @@ impl EmuPane {
                         *g = polled;
                     }
                     if !rgba.is_empty() && w > 0 && h > 0 {
+                        forma_core::set_canvas_display_aspect(
+                            EMU_CANVAS_KEY,
+                            session.core.aspect_ratio(),
+                        );
                         update_canvas_rgba(EMU_CANVAS_KEY, w, h, rgba);
                     }
                     if let Some(s) = ui_snap {
@@ -3460,6 +3586,12 @@ impl EmuPane {
                     }
                 }
 
+                // Silence & drop OS audio stream immediately BEFORE any blocking network cleanup.
+                if let Ok(mut q) = audio_ring.lock() {
+                    q.clear();
+                }
+                drop(audio_stream);
+
                 if let Some(s) = bot_stop.take() {
                     s.store(true, Ordering::Relaxed);
                 }
@@ -3477,6 +3609,7 @@ impl EmuPane {
         on_cleanup(move || {
             muted_cleanup.store(true, Ordering::Relaxed);
             alive.store(false, Ordering::Relaxed);
+            let _ = ACTIVE_EMU_GEN.compare_exchange(gen_id, 0, Ordering::SeqCst, Ordering::Relaxed);
         });
 
         root

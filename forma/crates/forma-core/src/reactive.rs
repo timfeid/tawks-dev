@@ -333,7 +333,7 @@ impl<T: 'static> Signal<T> {
     pub fn try_with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         let cell = RT.with(|rt| rt.borrow().values.get(self.id).cloned())?;
         let borrow = cell.borrow();
-        let val = borrow.downcast_ref::<T>().expect("Signal type mismatch");
+        let val = borrow.downcast_ref::<T>()?;
         Some(f(val))
     }
 
@@ -354,7 +354,9 @@ impl<T: 'static> Signal<T> {
         };
         {
             let mut borrow = cell.borrow_mut();
-            let val = borrow.downcast_mut::<T>().expect("Signal type mismatch");
+            let Some(val) = borrow.downcast_mut::<T>() else {
+                return;
+            };
             f(val);
         }
         notify_signal(self.id);

@@ -40,6 +40,8 @@ type WakerFn = Arc<dyn Fn() + Send + Sync + 'static>;
 static UI_QUEUE: OnceLock<Mutex<VecDeque<UiTask>>> = OnceLock::new();
 static UI_WAKER: OnceLock<Mutex<Option<WakerFn>>> = OnceLock::new();
 static CLIPBOARD_MEM: OnceLock<Mutex<String>> = OnceLock::new();
+static CANVAS_ASPECTS: OnceLock<Mutex<std::collections::HashMap<String, f32>>> = OnceLock::new();
+
 static CANVAS_BUFFERS: OnceLock<
     Mutex<std::collections::HashMap<String, (u64, u32, u32, Arc<Vec<u8>>)>>,
 > = OnceLock::new();
@@ -606,6 +608,24 @@ pub fn update_canvas_rgba(key: impl Into<String>, w: u32, h: u32, rgba: Vec<u8>)
             }
         }
     }
+}
+
+/// Override the display aspect ratio (width / height) of a named GPU `Canvas` surface.
+/// Used for non-square pixel framebuffers (e.g. N64 640x240 displayed at 4:3).
+pub fn set_canvas_display_aspect(key: impl Into<String>, aspect: f32) {
+    if !aspect.is_finite() || aspect <= 0.1 {
+        return;
+    }
+    let map = CANVAS_ASPECTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut g) = map.lock() {
+        g.insert(key.into(), aspect);
+    }
+}
+
+/// Read any explicit display aspect ratio override for a named GPU `Canvas` surface.
+pub fn read_canvas_display_aspect(key: &str) -> Option<f32> {
+    let map = CANVAS_ASPECTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    map.lock().ok()?.get(key).copied()
 }
 
 /// Zero-copy read of the latest `(version, width, height, Arc<Vec<u8>>)` for a named GPU `Canvas` surface.

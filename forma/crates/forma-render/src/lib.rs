@@ -1943,7 +1943,9 @@ impl App {
                 pip.bound_video_dim = gpu.video_dim;
             }
             let (qx, qy, qw, qh) = if cw > 0 && ch > 0 {
-                let tex_aspect = cw as f32 / ch as f32;
+                let tex_aspect = forma_core::read_canvas_display_aspect(&pip.canvas_key)
+                    .filter(|&a| a.is_finite() && a > 0.1)
+                    .unwrap_or_else(|| cw as f32 / ch as f32);
                 let box_aspect = sw / sh;
                 if box_aspect > tex_aspect {
                     let w_fit = sh * tex_aspect;
@@ -1996,7 +1998,9 @@ impl App {
                     forma_core::recycle_canvas_buffer(up.data);
                 }
                 let (qx, qy, qw, qh) = if cw > 0 && ch > 0 {
-                    let tex_aspect = cw as f32 / ch as f32;
+                    let tex_aspect = forma_core::read_canvas_display_aspect(&pip.canvas_key)
+                        .filter(|&a| a.is_finite() && a > 0.1)
+                        .unwrap_or_else(|| cw as f32 / ch as f32);
                     let box_aspect = sw / sh;
                     if box_aspect > tex_aspect {
                         let w_fit = sh * tex_aspect;
@@ -3166,7 +3170,7 @@ impl ApplicationHandler<()> for App {
                     .images
                     .active_canvases()
                     .iter()
-                    .any(|(k, _, _, _)| k != &pip.canvas_key);
+                    .any(|(k, _, _, _, _)| k != &pip.canvas_key);
                 if !other_active {
                     pip_owns_all = true;
                 }
@@ -4221,10 +4225,17 @@ impl App {
         {
             let mut all_ok = true;
             let mut yuv_to_upload: Option<forma_core::YuvFrame> = None;
-            let active_list: Vec<(String, bool, u32, u32)> =
+            let active_list: Vec<(String, bool, u32, u32, u32)> =
                 self.images.active_canvases().to_vec();
-            for (key, was_yuv, prev_w, prev_h) in &active_list {
+            for (key, was_yuv, prev_w, prev_h, prev_aspect_bits) in &active_list {
                 forma_core::mark_canvas_visible(key);
+                let cur_aspect_bits = forma_core::read_canvas_display_aspect(key)
+                    .unwrap_or(0.0)
+                    .to_bits();
+                if cur_aspect_bits != *prev_aspect_bits {
+                    all_ok = false;
+                    break;
+                }
                 if *was_yuv {
                     if let Some(frame) = forma_core::read_canvas_yuv(key) {
                         if frame.w == *prev_w && frame.h == *prev_h {
@@ -5368,7 +5379,9 @@ fn emit_node(
                             && cw > 0
                             && ch > 0
                         {
-                            let tex_aspect = cw as f32 / ch as f32;
+                            let tex_aspect = forma_core::read_canvas_display_aspect(key)
+                                .filter(|&a| a.is_finite() && a > 0.1)
+                                .unwrap_or_else(|| cw as f32 / ch as f32);
                             let box_aspect = sw / sh;
                             if box_aspect > tex_aspect {
                                 let w_fit = sh * tex_aspect;
@@ -5403,7 +5416,9 @@ fn emit_node(
                                 && cw > 0
                                 && ch > 0
                             {
-                                let tex_aspect = cw as f32 / ch as f32;
+                                let tex_aspect = forma_core::read_canvas_display_aspect(key)
+                                    .filter(|&a| a.is_finite() && a > 0.1)
+                                    .unwrap_or_else(|| cw as f32 / ch as f32);
                                 let box_aspect = sw / sh;
                                 if box_aspect > tex_aspect {
                                     let w_fit = sh * tex_aspect;
