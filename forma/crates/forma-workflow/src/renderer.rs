@@ -5841,6 +5841,12 @@ fn mount_fun_loader(parent: NodeId, icon: Option<&str>, raw_label: &str) {
         raw_label.trim().to_string()
     };
 
+    let txt_node = if clean_label.is_empty() {
+        None
+    } else {
+        Some(el_text(clean_label))
+    };
+
     with_ui(|ui| {
         if let Some(c) = wrap_cls { ui.add_class(wrap, c); }
         if let Some(c) = stage_cls { ui.add_class(stage, c); }
@@ -5860,8 +5866,7 @@ fn mount_fun_loader(parent: NodeId, icon: Option<&str>, raw_label: &str) {
         ui.append_child(dots, d2);
         ui.append_child(wrap, stage);
         ui.append_child(wrap, dots);
-        if !clean_label.is_empty() {
-            let txt = el_text(clean_label);
+        if let Some(txt) = txt_node {
             if let Some(c) = txt_cls { ui.add_class(txt, c); }
             ui.append_child(wrap, txt);
         }
