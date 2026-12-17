@@ -31,7 +31,7 @@
 On Ubuntu/Debian, install the native audio, windowing, and tray headers:
 ```sh
 sudo apt-get install -y \
-  pkg-config libssl-dev libasound2-dev \
+  pkg-config libssl-dev libasound2-dev libudev-dev libxdo-dev \
   libx11-dev libxi-dev libxrandr-dev libxcursor-dev \
   libxkbcommon-dev libxkbcommon-x11-dev \
   libgtk-3-dev libayatana-appindicator3-dev

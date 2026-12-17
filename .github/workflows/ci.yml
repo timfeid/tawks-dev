@@ -66,6 +66,8 @@ jobs:
             pkg-config \
             libssl-dev \
             libasound2-dev \
+            libudev-dev \
+            libxdo-dev \
             libx11-dev \
             libxi-dev \
             libxrandr-dev \
