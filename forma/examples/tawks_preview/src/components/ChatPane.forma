@@ -1098,7 +1098,7 @@ view {
                     }
                 }
 
-                if is_mobile || cfg!(test) {
+                if cfg!(test) {
                     Row .toolbar_right {
                         Row(on_press: || show_userlist = !show_userlist) .ghost_icon_btn [active: show_userlist] {
                             Icon("users") .btn_icon
@@ -2151,7 +2151,7 @@ view {
                 } else {
                 Row .composer [mobile: is_mobile] [no_userlist: !show_userlist && !is_mobile] {
                     Row(on_press: pick_attachments) .ghost_icon_btn {
-                        Icon("paperclip") .btn_icon
+                        Icon(if is_mobile { "plus" } else { "paperclip" }) .btn_icon
                     }
                     Input(
                         bind value: draft,
@@ -2164,6 +2164,7 @@ view {
                             Icon("send") .mob_send_ico
                         }
                     }
+                    if !is_mobile {
                     Row .composer_right {
                         Col .pop_anchor {
                             Row(on_press: || {
@@ -2266,6 +2267,7 @@ view {
                                 Icon("gamepad-2") .btn_icon
                             }
                         }
+                    }
                     }
                 }
                 }
@@ -2583,11 +2585,12 @@ style {
     // Exact `message-head.svelte` (`pt-2 gap-4 items-start`) + `message-row.ts` (`px-2 pt-1 hover:bg-white/[0.04]`)
     .msg_wrap { w: fill }
     .msg_row_head {
-        w: fill; pad: (10, 8, 4, 8); gap: 16; radius: 6; align: start; animate: 120ms
+        w: fill; pad: (12, 8, 10, 8); gap: 16; radius: 6; align: start; animate: 120ms
         :hover { bg: #ffffff0a }
         [compact] { pad: (4, 8, 1, 8) }
-        [mobile] { pad: (10, 8, 4, 8) }
-        [bubble] { bg: #141922aa; border: 1 #38bdf833; radius: 10 }
+        [mobile] { pad: (12, 8, 10, 8) }
+        // Resting messages stay clean like Tauri (`chat-bubble-*` animates only on arrival)
+        [bubble] { bg: transparent }
     }
     .msg_row_cont {
         w: fill; pad: (2, 8, 2, 8); gap: 16; radius: 6; align: center; animate: 120ms

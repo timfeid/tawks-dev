@@ -263,10 +263,10 @@ style {
 
     .stack {
         w: fill
-        gap: 4
+        gap: 8
         align: center
 
-        [peek] { gap: 2; align: start }
+        [peek] { gap: 4; align: start; opacity: 0.55 }
     }
 
     .pinned {
@@ -457,10 +457,13 @@ style {
     }
 
     .label {
+        w: 56
         h: 12
         size: 10
         weight: 500
         color: #a1a1aa
+        overflow: clip
+        align: center
 
         [active] { color: #ffffff }
     }

@@ -499,6 +499,9 @@ fn is_taggable_mention(mention_with_at: &str) -> bool {
     if me.username.eq_ignore_ascii_case(&handle) || me.display_name.eq_ignore_ascii_case(&handle) {
         return true;
     }
+    if crate::is_known_mention_handle(&handle) {
+        return true;
+    }
     matches!(handle.as_str(), "tawks" | "hockey" | "pucklab" | "everyone" | "here")
 }
 
@@ -977,12 +980,11 @@ fn ensure_rich_styles() {
                 StyleRule {
                     class: "cr::code_card",
                     base: StylePatch {
-                        w: Some(Size::Fill),
+                        w: Some(Size::Fit),
                         max_w: Some(680.0),
-                        radius: Some(Corners::all(6.0)),
-                        bg: Some(Color::rgba(39, 39, 42, 205)),
-                        border_width: Some(1.0),
-                        border_color: Some(Color::rgba(255, 255, 255, 18)),
+                        pad: Some(Edges::xy(8.0, 12.0)),
+                        radius: Some(Corners::all(4.0)),
+                        bg: Some(Color::rgba(39, 39, 42, 204)),
                         overflow: Some(Overflow::Clip),
                         ..Default::default()
                     },
@@ -1067,8 +1069,7 @@ fn ensure_rich_styles() {
                 StyleRule {
                     class: "cr::code_body",
                     base: StylePatch {
-                        w: Some(Size::Fill),
-                        pad: Some(Edges::xy(10.0, 12.0)),
+                        w: Some(Size::Fit),
                         font_family: Some(FontFamily::Mono),
                         font_size: Some(13.0),
                         line_height: Some(19.0),
@@ -1803,35 +1804,24 @@ impl ChatMessageBody {
                     }
                 }
                 RichBlock::CodeBlock { lang, code } => {
+                    // Match Tauri `chat-markdown.ts:11`: compact rounded `<pre><code>` without a tall header bar.
                     let card = el_col();
-                    let hdr = el_row();
-                    let lang_lbl = el_text(if lang.is_empty() {
-                        "CODE".to_string()
+                    let full_code = if lang.is_empty() {
+                        code.clone()
+                    } else if code.is_empty() {
+                        lang.clone()
                     } else {
-                        lang.to_ascii_uppercase()
-                    });
-                    let copy_btn = el_row();
-                    let copy_ico = el_icon("copy");
-                    let copy_txt = el_text("Copy");
-                    let body = el_text(code.clone());
+                        format!("{lang}\n{code}")
+                    };
+                    let body = el_text(full_code);
                     let code_copy = code.clone();
                     with_ui(|ui| {
                         ui.add_class(card, "cr::code_card");
-                        ui.add_class(hdr, "cr::code_hdr");
-                        ui.add_class(lang_lbl, "cr::code_lang");
-                        ui.add_class(copy_btn, "cr::copy_btn");
-                        ui.add_class(copy_ico, "cr::copy_ico");
-                        ui.add_class(copy_txt, "cr::copy_txt");
                         ui.add_class(body, "cr::code_body");
-                        ui.set_on_press(copy_btn, move || {
+                        ui.set_on_press(card, move || {
                             forma_core::write_clipboard(&code_copy);
                             crate::tawks_runtime::toast_info("Copied code block");
                         });
-                        ui.append_child(copy_btn, copy_ico);
-                        ui.append_child(copy_btn, copy_txt);
-                        ui.append_child(hdr, lang_lbl);
-                        ui.append_child(hdr, copy_btn);
-                        ui.append_child(card, hdr);
                         ui.append_child(card, body);
                         ui.append_child(root, card);
                     });

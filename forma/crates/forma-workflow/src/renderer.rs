@@ -391,6 +391,7 @@ struct MountCtx {
     uppercase: bool,
     parent_is_col: bool,
     in_inline_row: bool,
+    in_between_row: bool,
     text_align: Option<forma_core::Justify>,
     clip_top_radius: f32,
     inherit_text_color: Option<&'static str>,
@@ -823,6 +824,7 @@ pub fn mount_workflow(
         uppercase: false,
         parent_is_col: true,
         in_inline_row: false,
+        in_between_row: false,
         text_align: None,
         clip_top_radius: 0.0,
         inherit_text_color: None,
@@ -984,10 +986,19 @@ fn mount_display(
             };
             let is_col = matches!(direction, FlexDirection::Col);
             let wrap_cls = if *wrap { "flex-wrap" } else { "" };
-            let fill_row = matches!(direction, FlexDirection::Row) && (ctx.parent_is_col || *wrap);
-            // A Column inside a Row (e.g. poster + text metadata in Now Playing) MUST fill remaining
-            // horizontal width (`flex-1 min-w-0`) so long text wraps inside the card instead of overflowing!
-            let fill_col_in_row = is_col && !ctx.parent_is_col;
+            let fill_row = matches!(direction, FlexDirection::Row)
+                && (ctx.parent_is_col || (*wrap && !ctx.in_between_row));
+            let is_inline_select_col = is_col
+                && !ctx.parent_is_col
+                && content.len() == 1
+                && matches!(
+                    &content[0].r#type,
+                    DisplayType::Input { input, .. } if input.get("type").and_then(|t| t.get("Select")).is_some()
+                );
+            // A Column inside a Row (e.g. poster + text metadata in Now Playing) fills remaining
+            // horizontal width (`flex-1 min-w-0`), EXCEPT a compact single-Select wrapper inside a
+            // wrapping filter toolbar (`All topics` / `All sources` in News).
+            let fill_col_in_row = is_col && !ctx.parent_is_col && !is_inline_select_col;
             let fill_col = is_col && (ctx.parent_is_col || fill_col_in_row);
             let w_cls = if fill_row {
                 "w-full"
@@ -1013,7 +1024,8 @@ fn mount_display(
             let cctx = MountCtx {
                 uppercase: ctx.uppercase || hint.uppercase,
                 parent_is_col: is_col,
-                in_inline_row: !is_col,
+                in_inline_row: !is_col || is_inline_select_col,
+                in_between_row: !is_col && matches!(justify, Justify::Between),
                 text_align: ctx.text_align,
                 clip_top_radius: 0.0,
                 inherit_text_color: ctx.inherit_text_color,
@@ -1171,7 +1183,7 @@ fn mount_display(
                     }
                 }
             } else {
-                let (cell_cls, _) = ensure_tailwind_class("flex flex-1 min-w-0 h-full flex-col", true);
+                let (cell_cls, _) = ensure_tailwind_class("flex flex-1 min-w-0 flex-col", true);
                 for child in content {
                     if let DisplayType::Condition { condition, .. } = &child.r#type {
                         if !evaluate_condition_scope(condition, scope) {
@@ -1292,7 +1304,7 @@ fn mount_display(
             }
             if !actions.is_empty() {
                 let (acls, _) =
-                    ensure_tailwind_class("flex flex-wrap items-center gap-3 pt-1", false);
+                    ensure_tailwind_class("flex w-full flex-wrap items-center gap-3 pt-1", true);
                 let arow = el_row();
                 with_ui(|ui| {
                     if let Some(c) = acls {
@@ -1314,15 +1326,9 @@ fn mount_display(
             open,
             ..
         } => {
-            let has_prev = with_ui(|ui| !ui.nodes[parent].children.is_empty());
+            // Exact `look.ts:518-521`: no extra `mt-6`/`mt-4` beyond Page's own gap!
             let sec_cls = if *open {
-                if has_prev {
-                    "flex w-full min-w-0 flex-col gap-4 mt-4 pt-2"
-                } else {
-                    "flex w-full min-w-0 flex-col gap-4 pt-2"
-                }
-            } else if has_prev {
-                "flex w-full min-w-0 flex-col gap-5 mt-6 border-t border-foreground/10 pt-6"
+                "flex w-full min-w-0 flex-col gap-4 pt-2"
             } else {
                 "flex w-full min-w-0 flex-col gap-5 border-t border-foreground/10 pt-6"
             };
@@ -1909,10 +1915,8 @@ fn mount_display(
                 })
                 .count();
             let has_tall_trail = trail_action_count > 0;
-            // When a row carries 2+ trailing action/link buttons (e.g. Notification Inbox rows
-            // inside a ~384px popover), stack the full-width text above a compact right-aligned
-            // action bar so the text column never gets crushed into a narrow vertical strip!
-            let stack_trail_below = trail_action_count >= 2;
+            // Exact `row.svelte:19-42`: Row always keeps title/meta on the left and trail actions inline on the right.
+            let stack_trail_below = false;
             let py_cls = if has_tall_trail {
                 "pt-3 pb-2.5"
             } else if meta.is_some() {
@@ -2520,9 +2524,15 @@ fn mount_display(
             rail,
         } => {
             let is_rail = rail.unwrap_or(false);
+            let (vw, _) = forma_core::viewport_size();
             let mobile = forma_core::is_mobile_viewport();
+            // Match `split.svelte:15` (`hidden @2xl:flex` where @2xl = 672px main pane width, i.e. viewport >= 1340px with sidebars)
+            // and `split.svelte:22` (`flex-col @xl:flex-row` where @xl = 576px main pane width).
+            let show_rail = !is_rail || (!mobile && vw >= 1340.0);
+            let stack_non_rail = !is_rail && (mobile || vw < 1240.0);
+            let is_col_split = if is_rail { false } else { stack_non_rail };
             let (rcls, _) = ensure_tailwind_class(
-                if mobile {
+                if is_col_split {
                     "flex w-full flex-col items-stretch gap-5"
                 } else {
                     "flex w-full items-start gap-6"
@@ -2530,22 +2540,22 @@ fn mount_display(
                 true,
             );
             let (mcls, _) = ensure_tailwind_class(
-                if mobile {
+                if is_col_split {
                     "flex w-full min-w-0 flex-col gap-4"
                 } else {
-                    "flex min-w-0 flex-1 flex-col gap-4"
+                    "flex min-w-0 flex-1 flex-col gap-5"
                 },
                 true,
             );
             let (scls, _) = ensure_tailwind_class(
-                if mobile {
+                if is_col_split {
                     "flex w-full min-w-0 flex-col gap-4"
                 } else {
-                    "flex w-56 shrink-0 flex-col gap-4"
+                    "flex w-56 shrink-0 flex-col gap-5"
                 },
-                mobile,
+                is_col_split,
             );
-            let row = if mobile { el_col() } else { el_row() };
+            let row = if is_col_split { el_col() } else { el_row() };
             let main_col = el_col();
             let side_col = el_col();
             with_ui(|ui| {
@@ -2567,10 +2577,12 @@ fn mount_display(
             for ch in content {
                 mount_display(main_col, ch, scope, on_action, cctx);
             }
-            for ch in media {
-                mount_display(side_col, ch, scope, on_action, cctx);
+            if show_rail {
+                for ch in media {
+                    mount_display(side_col, ch, scope, on_action, cctx);
+                }
             }
-            let has_side = with_ui(|ui| !ui.nodes[side_col].children.is_empty());
+            let has_side = show_rail && with_ui(|ui| !ui.nodes[side_col].children.is_empty());
             with_ui(|ui| {
                 if has_side {
                     if is_rail {
@@ -3787,6 +3799,7 @@ fn mount_display(
                 uppercase: ctx.uppercase || hint.uppercase,
                 parent_is_col: is_col,
                 in_inline_row: false,
+                in_between_row: false,
                 text_align: hint.text_align.or(ctx.text_align),
                 clip_top_radius: 0.0,
                 inherit_text_color: ctx.inherit_text_color,
@@ -3829,6 +3842,7 @@ fn mount_display(
                 uppercase: ctx.uppercase || hint.uppercase,
                 parent_is_col: !is_row,
                 in_inline_row: false,
+                in_between_row: false,
                 text_align: hint.text_align.or(ctx.text_align),
                 clip_top_radius: 0.0,
                 inherit_text_color: ctx.inherit_text_color,
@@ -4164,6 +4178,7 @@ fn mount_display(
                 uppercase: ctx.uppercase || hint.uppercase,
                 parent_is_col: hint.is_col,
                 in_inline_row: false,
+                in_between_row: false,
                 text_align: hint.text_align,
                 clip_top_radius: 0.0,
                 inherit_text_color: ctx.inherit_text_color,
@@ -4230,6 +4245,7 @@ fn mount_display(
                     uppercase: ctx.uppercase || hint.uppercase,
                     parent_is_col: true,
                     in_inline_row: false,
+                    in_between_row: false,
                     text_align: hint.text_align.or(ctx.text_align),
                     clip_top_radius: 0.0,
                     inherit_text_color: ctx.inherit_text_color,
@@ -4299,6 +4315,7 @@ fn mount_display(
                 uppercase: ctx.uppercase || hint.uppercase,
                 parent_is_col: is_col,
                 in_inline_row: false,
+                in_between_row: false,
                 text_align: hint.text_align.or(ctx.text_align),
                 clip_top_radius: 0.0,
                 inherit_text_color: ctx.inherit_text_color,
@@ -4329,6 +4346,8 @@ fn mount_display(
             section_key,
             section,
             cards,
+            row_state,
+            row_accent,
             row_link,
             ..
         } => {
@@ -4482,9 +4501,36 @@ fn mount_display(
                         .as_deref()
                         .map(|tpl| interpolate_scope(&child_scope, tpl))
                         .filter(|u| !u.is_empty() && !u.contains('{'));
+                    let row_accent_hex = row_accent
+                        .as_deref()
+                        .map(|a| interpolate_scope(&child_scope, a))
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| s.starts_with('#') && (s.len() == 4 || s.len() == 7));
+                    let row_st = row_state
+                        .as_deref()
+                        .map(|s| look::resolve_state(s, &child_scope))
+                        .unwrap_or_else(|| "Default".into());
+                    let effective_rcls = if row_accent_hex.is_some() || row_st != "Default" {
+                        let accent_cls = if let Some(ref hx) = row_accent_hex {
+                            format!("bg-[{hx}]/16 border-l-[3px] border-l-[{hx}]")
+                        } else {
+                            String::new()
+                        };
+                        let st_cls = if row_st != "Default" {
+                            look::row_state_cls(&row_st)
+                        } else {
+                            ""
+                        };
+                        let custom_str = format!(
+                            "flex w-full items-center {col_gap} border-b border-white/[0.06] px-3 py-2 text-sm text-zinc-200 {st_cls} {accent_cls}"
+                        );
+                        ensure_tailwind_class(&custom_str, true).0
+                    } else {
+                        rcls
+                    };
                     let handler_row = on_action.clone();
                     with_ui(|ui| {
-                        if let Some(c) = rcls {
+                        if let Some(c) = effective_rcls {
                             ui.add_class(rnode, c);
                         }
                         if let Some(href_val) = resolved_row_href {
@@ -4506,7 +4552,7 @@ fn mount_display(
                                 .filter(|u| !u.is_empty() && !u.contains('{'))
                                 .map(|url| {
                                     let (icls, _) = ensure_tailwind_class(
-                                        "size-5 shrink-0 object-contain mr-1.5",
+                                        "size-6 shrink-0 object-contain mr-1.5",
                                         false,
                                     );
                                     (icls, el_image(url))
@@ -4669,6 +4715,7 @@ fn mount_display(
                     uppercase: ctx.uppercase || hint.uppercase,
                     parent_is_col: !is_row,
                     in_inline_row: false,
+                    in_between_row: false,
                     text_align: hint.text_align.or(ctx.text_align),
                     clip_top_radius: 0.0,
                     inherit_text_color: match style {
@@ -5918,6 +5965,224 @@ fn mount_table_cards(
     let Some(Value::Array(items)) = scope.get_nested(items_key) else {
         return;
     };
+    if cards.look == CardsLook::Cards {
+        // Exact `table-cards.svelte` + `look.ts:47-80` responsive card grid:
+        // 2 cols on mobile, 3 cols on 1280px desktop (`@md`), 4 cols on wide (`@2xl`).
+        let (vw, _) = forma_core::viewport_size();
+        let cols: usize = if forma_core::is_mobile_viewport() {
+            2
+        } else if vw >= 1480.0 {
+            4
+        } else {
+            3
+        };
+        let (outer_cls, _) = ensure_tailwind_class("flex w-full flex-col gap-3", true);
+        let (row_cls, _) = ensure_tailwind_class("flex w-full flex-row items-stretch gap-3", true);
+        let (card_cls, _) = ensure_tailwind_class(
+            "flex flex-1 min-w-0 flex-col items-center gap-3 rounded-xl border border-foreground/10 bg-foreground/[0.03] px-3 pt-5 pb-4 text-center",
+            true,
+        );
+        let (spacer_cls, _) = ensure_tailwind_class("flex flex-1 min-w-0 flex-col", true);
+        let container = el_col();
+        with_ui(|ui| {
+            if let Some(c) = outer_cls {
+                ui.add_class(container, c);
+            }
+            ui.append_child(parent, container);
+        });
+
+        let mut cur_row: Option<NodeId> = None;
+        let mut cur_count: usize = 0;
+        let flush_row = |cur_row: &mut Option<NodeId>, cur_count: &mut usize| {
+            if let Some(r) = cur_row.take() {
+                while *cur_count < cols {
+                    let sp = el_col();
+                    with_ui(|ui| {
+                        if let Some(c) = spacer_cls {
+                            ui.add_class(sp, c);
+                        }
+                        ui.append_child(r, sp);
+                    });
+                    *cur_count += 1;
+                }
+            }
+            *cur_count = 0;
+        };
+
+        for (idx, item) in items.iter().enumerate() {
+            let cscope = EvalScope::Bind {
+                key: as_name,
+                val: item,
+                index: Some(idx),
+                parent: scope,
+            };
+            if let Some(sk) = section_key {
+                let sv = interpolate_scope(&cscope, sk);
+                if !sv.is_empty() && !section.is_empty() {
+                    flush_row(&mut cur_row, &mut cur_count);
+                    let sec_wrap = el_col();
+                    let (sw_cls, _) = ensure_tailwind_class("w-full pt-2", true);
+                    with_ui(|ui| {
+                        if let Some(c) = sw_cls {
+                            ui.add_class(sec_wrap, c);
+                        }
+                        ui.append_child(container, sec_wrap);
+                    });
+                    for sch in section {
+                        mount_display(sec_wrap, sch, &cscope, on_action, MountCtx::default());
+                    }
+                    continue;
+                }
+            }
+            if cur_row.is_none() || cur_count >= cols {
+                let r = el_row();
+                with_ui(|ui| {
+                    if let Some(c) = row_cls {
+                        ui.add_class(r, c);
+                    }
+                    ui.append_child(container, r);
+                });
+                cur_row = Some(r);
+                cur_count = 0;
+            }
+            let r_parent = cur_row.unwrap();
+            cur_count += 1;
+
+            let cnode = el_col();
+            with_ui(|ui| {
+                if let Some(c) = card_cls {
+                    ui.add_class(cnode, c);
+                }
+                if let Some(lnk) = &cards.link {
+                    let h = interpolate_scope(&cscope, lnk);
+                    if !h.is_empty() {
+                        let handler = on_action.clone();
+                        ui.set_on_press(cnode, move || {
+                            let mut m = HashMap::new();
+                            m.insert("href".into(), Value::String(h.clone()));
+                            handler("__link".into(), m);
+                        });
+                    }
+                }
+                ui.append_child(r_parent, cnode);
+            });
+
+            let title = interpolate_scope(&cscope, &cards.title);
+            if let Some(ph) = &cards.photo {
+                let src = interpolate_scope(&cscope, ph);
+                let url = if src.starts_with("http") {
+                    src
+                } else {
+                    format!("avatar://{title}")
+                };
+                let (pcls, _) = ensure_tailwind_class(
+                    "size-20 shrink-0 rounded-full object-cover overflow-hidden bg-foreground/[0.06]",
+                    false,
+                );
+                let img = el_image(url);
+                with_ui(|ui| {
+                    if let Some(c) = pcls {
+                        ui.add_class(img, c);
+                    }
+                    ui.append_child(cnode, img);
+                });
+            }
+
+            let (wcls, _) = ensure_tailwind_class("flex w-full min-w-0 flex-col items-center gap-0.5", true);
+            let words = el_col();
+            let (tcls, _) = ensure_tailwind_class("text-sm font-semibold text-foreground text-center", false);
+            let tn = el_text(title);
+            with_ui(|ui| {
+                if let Some(c) = wcls {
+                    ui.add_class(words, c);
+                }
+                if let Some(c) = tcls {
+                    ui.add_class(tn, c);
+                }
+                ui.append_child(words, tn);
+                ui.append_child(cnode, words);
+            });
+
+            let logo_url = cards
+                .image
+                .as_ref()
+                .map(|l| interpolate_scope(&cscope, l))
+                .filter(|u| u.starts_with("http"));
+            let sub_text = cards
+                .subtitle
+                .as_ref()
+                .map(|sub| interpolate_scope(&cscope, sub))
+                .filter(|s| !s.is_empty());
+            if logo_url.is_some() || sub_text.is_some() {
+                let (sr_cls, _) = ensure_tailwind_class("flex items-center justify-center gap-1.5", false);
+                let srow = el_row();
+                let logo_pair = logo_url.map(|u| {
+                    let (lcls, _) = ensure_tailwind_class("size-4 shrink-0 object-contain", false);
+                    (lcls, el_image(u))
+                });
+                let sub_pair = sub_text.map(|s| {
+                    let (scls, _) = ensure_tailwind_class("text-xs text-muted-foreground", false);
+                    (scls, el_text(s))
+                });
+                with_ui(|ui| {
+                    if let Some(c) = sr_cls {
+                        ui.add_class(srow, c);
+                    }
+                    if let Some((lcls, limg)) = logo_pair {
+                        if let Some(c) = lcls {
+                            ui.add_class(limg, c);
+                        }
+                        ui.append_child(srow, limg);
+                    }
+                    if let Some((scls, sn)) = sub_pair {
+                        if let Some(c) = scls {
+                            ui.add_class(sn, c);
+                        }
+                        ui.append_child(srow, sn);
+                    }
+                    ui.append_child(words, srow);
+                });
+            }
+
+            if !cards.stats.is_empty() {
+                let (sc_cls, _) = ensure_tailwind_class("flex items-start justify-center gap-4", false);
+                let srow = el_row();
+                with_ui(|ui| {
+                    if let Some(c) = sc_cls {
+                        ui.add_class(srow, c);
+                    }
+                    ui.append_child(cnode, srow);
+                });
+                for st in &cards.stats {
+                    let col = el_col();
+                    let (ccls, _) = ensure_tailwind_class("flex flex-col items-center", false);
+                    let (vcls, _) = ensure_tailwind_class("text-xl font-bold text-foreground", false);
+                    let (lcls, _) = ensure_tailwind_class(
+                        "text-[10px] font-semibold tracking-wider text-muted-foreground uppercase",
+                        false,
+                    );
+                    let vn = el_text(interpolate_scope(&cscope, &st.value));
+                    let ln = el_text(interpolate_scope(&cscope, &st.label).to_uppercase());
+                    with_ui(|ui| {
+                        if let Some(c) = ccls {
+                            ui.add_class(col, c);
+                        }
+                        if let Some(c) = vcls {
+                            ui.add_class(vn, c);
+                        }
+                        if let Some(c) = lcls {
+                            ui.add_class(ln, c);
+                        }
+                        ui.append_child(col, vn);
+                        ui.append_child(col, ln);
+                        ui.append_child(srow, col);
+                    });
+                }
+            }
+        }
+        flush_row(&mut cur_row, &mut cur_count);
+        return;
+    }
     let (list_cls, _) = ensure_tailwind_class("flex w-full flex-col gap-2", true);
     let container = el_col();
     with_ui(|ui| {
@@ -6198,9 +6463,9 @@ fn compute_table_col_classes(headers: &[TableHeader], col_widths_px: &[f32]) -> 
         if let Some(w) = &h.width {
             widths.push(format!("w-[{w}] shrink-0"));
         } else if explicit_rank || empty_tiny_rank {
-            widths.push("w-8 shrink-0".into());
+            widths.push("w-6 shrink-0".into());
         } else if is_stat {
-            let needed_px = (est_px + 12.0).clamp(32.0, 180.0).ceil() as u32;
+            let needed_px = (est_px + 8.0).clamp(26.0, 180.0).ceil() as u32;
             widths.push(format!("w-[{needed_px}px] shrink-0"));
         } else {
             flex_flags[idx] = true;
@@ -6662,7 +6927,7 @@ fn mount_select_input(
     let select_cls = if !inline_picker {
         "flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1.5 text-sm text-foreground hover:bg-foreground/[0.06]"
     } else {
-        "inline-flex shrink-0 items-center justify-between gap-2 rounded-full border border-foreground/10 bg-foreground/[0.03] px-3 py-1.5 text-sm font-medium text-foreground hover:border-foreground/25 hover:bg-foreground/[0.06]"
+        "inline-flex shrink-0 items-center justify-between gap-2 rounded-lg border border-foreground/10 bg-foreground/[0.03] px-3 py-1.5 text-sm font-medium text-foreground hover:border-foreground/25 hover:bg-foreground/[0.06]"
     };
     let (cls, _) = ensure_tailwind_class(select_cls, !inline_picker);
     let pill = el_row();

@@ -261,7 +261,7 @@ view {
                             Icon("audio-lines") .lobbies_ico
                         }
                         Text("lobbies") .lobbies_title
-                        Text("from hubs + friends") .lobbies_sub
+                        Text("from friends") .lobbies_sub
                     }
                     Col .lobby_body {
                         if offers_start {
@@ -285,7 +285,7 @@ view {
                                             lobby_set_owned = true;
                                             lobby_set_open = true;
                                         }
-                                    }) .sb_settings_btn {
+                                    }) .sb_settings_btn [subtle: true] {
                                         Icon("settings") .sb_settings_ico
                                     }
                                 }
@@ -745,7 +745,7 @@ style {
     .bell_badge_txt { size: 10; weight: 700; color: @tawks.primary_fg }
 
     .notif_popover {
-        w: 400; max_h: 520; pad: 12; gap: 6; radius: 10; overflow: clip
+        w: 360; max_h: 520; pad: 12; gap: 6; radius: 10; overflow: clip
         bg: #09090b; border: 1 #ffffff1a
     }
     .notif_scroll { w: fill; max_h: 496 }
@@ -787,7 +787,7 @@ style {
     }
     .lobbies_box { w: fill; pad: (6, 0, 6, 0); gap: 4 }
     .lobbies_head { w: fill; h: 40; gap: 0; align: center }
-    .lobbies_indent { w: 20; h: 40 }
+    .lobbies_indent { w: 22; h: 40 }
     .lobbies_ico_box { w: 28; h: 28; align: center; justify: center }
     .lobbies_ico { w: 20; h: 20; color: #e4e4e7 }
     .lobbies_title {
@@ -823,7 +823,8 @@ style {
     .sb_lobby_main { w: fill; h: fill; gap: 10; align: center; overflow: clip }
     .sb_settings_btn {
         w: 24; h: 24; radius: 5; align: center; justify: center; animate: 120ms
-        :hover { bg: #ffffff1a }
+        [subtle] { opacity: 0.0 }
+        :hover { bg: #ffffff1a; opacity: 1.0 }
     }
     .sb_settings_ico { w: 14; h: 14; color: #a1a1aa }
     .lobby_set_popover {

@@ -390,6 +390,44 @@ pub fn detect_mention_query(text: &str, caret_chars: usize) -> Option<(usize, us
 }
 
 /// Collect real `@mention` candidates (friends, hub members, bots, roles) matching `query` (up to 8).
+/// Fast non-blocking check whether `@handle` matches any known friend, DM member, or cached hub user.
+/// Mirrors `message-content.svelte:68-76` (`taggable`).
+pub fn is_known_mention_handle(handle_lower: &str) -> bool {
+    if let Some(m) = DM_BANNER_CACHE.get() {
+        if let Ok(g) = m.lock() {
+            for (k, info) in g.iter() {
+                if k.eq_ignore_ascii_case(handle_lower)
+                    || info.display_name.eq_ignore_ascii_case(handle_lower)
+                {
+                    return true;
+                }
+                if info
+                    .members
+                    .iter()
+                    .any(|mb| mb.name.eq_ignore_ascii_case(handle_lower))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(m) = LIVE_USERLIST_CACHE.get() {
+        if let Ok(g) = m.lock() {
+            for groups in g.values() {
+                for grp in groups {
+                    if grp.users.iter().any(|u| {
+                        u.username.eq_ignore_ascii_case(handle_lower)
+                            || u.display_name.eq_ignore_ascii_case(handle_lower)
+                    }) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn filter_mention_candidates(
     hub: &str,
     channel: &str,
@@ -2806,13 +2844,9 @@ pub fn seed_dm_rail() -> Vec<RailItem> {
                         .unwrap_or("Group")
                         .to_string()
                 };
-                let short: String = label
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or(&label)
-                    .chars()
-                    .take(11)
-                    .collect();
+                // Match Tauri `dm-rail.svelte` (`social.groupLabel`): keep the full label and
+                // let the rail label truncate cleanly at 56px rather than chopping at 11 chars.
+                let short: String = label.clone();
                 let real_avatar = if let Some((ref uid, ref uname, ref av)) = other_members.first() {
                     shell_data::resolve_avatar_url_for_user(av.as_deref(), uid, uname)
                 } else {
@@ -2999,8 +3033,7 @@ pub fn seed_dm_rail() -> Vec<RailItem> {
                 *g = non_direct_count;
             }
             let unread_map = fetch_initial_unread_counts();
-            // Direct messages first, then friend groups
-            items.sort_by_key(|(is_direct, _, _, _, _, _, _)| !*is_direct);
+            // Preserve Tauri server order (recent DMs and groups interleaved) before applying saved pin/DM order.
             if !items.is_empty() {
                 let mut out: Vec<RailItem> = items
                     .into_iter()
@@ -3950,7 +3983,7 @@ fn format_iso_time(ts: &str) -> String {
             12 => (12, "PM"),
             _ => (h24 - 12, "PM"),
         };
-        return format!("{h12}:{min:02} {ampm}");
+        return format!("{h12:02}:{min:02} {ampm}");
     }
     // Convert RFC3339 `"2026-11-23T17:12:04.123Z"` -> `"17:12"`
     if let Some((_, time_part)) = ts.split_once('T') {

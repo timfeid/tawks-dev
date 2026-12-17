@@ -1092,7 +1092,7 @@ pub fn classify_cosmetic_color_key(id_or_name: &str) -> String {
         "cyan".into()
     } else if s.contains("purple") || s.contains("violet") || s.contains("lilac") || s.contains("prism") || s.contains("holo") || s.contains("aurora") || s.contains("nebula") {
         "purple".into()
-    } else if s.contains("neon") || s.contains("emerald") || s.contains("mint") || s.contains("clover") || s.contains("matrix") || s.contains("green") {
+    } else if s.contains("neon") || s.contains("emerald") || s.contains("mint") || s.contains("clover") || s.contains("matrix") || s.contains("green") || s.contains("shimmer") {
         "emerald".into()
     } else {
         "cyan".into()
@@ -1200,7 +1200,11 @@ pub fn prefetch_cosmetics_loadouts_bg(
         let catalog = ensure_cosmetics_catalog_map();
         let mut updated_any = false;
         if let Some(resp) = stack::fetch_cosmetics_loadouts(&missing, None) {
-            let people = resp
+            let people_arr = resp
+                .get("people")
+                .or_else(|| resp.get("users"))
+                .and_then(|v| v.as_array());
+            let people_obj = resp
                 .get("people")
                 .or_else(|| resp.get("users"))
                 .and_then(|v| v.as_object())
@@ -1208,9 +1212,17 @@ pub fn prefetch_cosmetics_loadouts_bg(
             if let Ok(mut cg) = cache.lock() {
                 for uid in &missing {
                     let mut slots = HashMap::new();
-                    if let Some(p_obj) = people.and_then(|m| m.get(uid)) {
+                    let entry = people_arr
+                        .and_then(|arr| {
+                            arr.iter().find(|p| {
+                                p.get("id").and_then(|v| v.as_str()) == Some(uid.as_str())
+                            })
+                        })
+                        .or_else(|| people_obj.and_then(|m| m.get(uid)));
+                    if let Some(p_obj) = entry {
                         if let Some(sl_obj) = p_obj
-                            .get("slots")
+                            .get("s")
+                            .or_else(|| p_obj.get("slots"))
                             .or_else(|| p_obj.get("equipped"))
                             .and_then(|v| v.as_object())
                         {

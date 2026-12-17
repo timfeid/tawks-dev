@@ -226,7 +226,7 @@ view {
                                     Row .ico_box_accent {
                                         Icon("diamond-plus") .ico_accent
                                     }
-                                    Text("Start a lobby") .item_title
+                                    Text(crate::lobby_rtc::sidebar_comeback(&crate::lobby_rtc::snapshot()).map(|c| format!("Bring back {}", c.name)).unwrap_or_else(|| "Start a lobby".into())) .item_title
                                 }
                                 if selected_idx == 0 {
                                     Icon("corner-down-left") .enter_ico

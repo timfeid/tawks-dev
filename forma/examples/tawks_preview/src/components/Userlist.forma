@@ -389,6 +389,13 @@ view {
                                 if ctx_user_id == u.id {
                                     Popover(side: "cursor", on_dismiss: || ctx_user_id = String::new()) .ctx_menu {
                                         Row(on_press: || {
+                                            selected_id = u.id.clone();
+                                            ctx_user_id = String::new();
+                                        }) .ctx_item {
+                                            Icon("user") .ctx_ico
+                                            Text("Player card") .ctx_lbl
+                                        }
+                                        Row(on_press: || {
                                             crate::set_profile_target_user(&u.username);
                                             active_hub = "app".into();
                                             active_channel = "Profile".into();

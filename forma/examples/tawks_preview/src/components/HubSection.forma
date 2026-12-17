@@ -133,7 +133,7 @@ view {
             }, on_context_menu: || {
                 hub_ctx_open = true;
             }) .header_left {
-                Col .indicator [active: (!open || arranging_hubs) && active_hub == hub_id]
+                Col .indicator [active: active_hub == hub_id]
                 Row .chev_wrap {
                     Icon("chevron-right") .chev_icon [open: open && !arranging_hubs]
                 }
@@ -586,7 +586,7 @@ style {
         [active] { bg: @tawks.primary }
     }
 
-    .chev_wrap { w: 15; h: 40; align: center; justify: center }
+    .chev_wrap { w: 19; h: 40; align: center; justify: center }
     .chev_icon {
         w: 14; h: 14; color: #52525b
         rotate: 0deg
@@ -609,7 +609,7 @@ style {
     .header_actions {
         gap: 2; align: center
         animate: 140ms
-        [subtle] { opacity: 0.45 }
+        [subtle] { opacity: 0.0 }
         :hover { opacity: 1.0 }
     }
     .action_btn {

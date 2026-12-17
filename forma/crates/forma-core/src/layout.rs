@@ -357,16 +357,18 @@ pub fn compute_layout(
                         (x, y)
                     }
                     crate::tree::PopoverSide::Cursor => {
-                        // Radix/Floating-UI shift semantics: clamp horizontally inside viewport
-                        // padding instead of jumping far left, and flip cleanly above cursor if needed.
+                        // Radix/Floating-UI shift semantics: clamp inside viewport padding; only
+                        // flip above the cursor when the full menu fits above without clipping.
                         let (cx, cy) = cursor_pos
                             .or(tree.last_context_menu_pos)
                             .unwrap_or((anchor.x + anchor.w * 0.5, anchor.y + anchor.h * 0.5));
                         let x = cx.clamp(PAD, (viewport_w - pop_w - PAD).max(PAD));
-                        let y = if cy + pop_h <= viewport_h - 4.0 {
-                            cy.max(1.5)
+                        let y = if cy + pop_h <= viewport_h - PAD {
+                            cy.max(PAD)
+                        } else if cy - pop_h - 4.0 >= PAD {
+                            cy - pop_h - 4.0
                         } else {
-                            (cy - pop_h - 10.0).clamp(1.5, (viewport_h - pop_h - 4.0).max(1.5))
+                            cy.clamp(PAD, (viewport_h - pop_h - PAD).max(PAD))
                         };
                         (x, y)
                     }
@@ -377,10 +379,12 @@ pub fn compute_layout(
                     .or(tree.last_context_menu_pos)
                     .unwrap_or(((viewport_w - pop_w) * 0.5, (viewport_h - pop_h) * 0.5));
                 let x = cx.clamp(PAD, (viewport_w - pop_w - PAD).max(PAD));
-                let y = if cy + pop_h <= viewport_h - 4.0 {
-                    cy.max(1.5)
+                let y = if cy + pop_h <= viewport_h - PAD {
+                    cy.max(PAD)
+                } else if cy - pop_h - 4.0 >= PAD {
+                    cy - pop_h - 4.0
                 } else {
-                    (cy - pop_h - 10.0).clamp(1.5, (viewport_h - pop_h - 4.0).max(1.5))
+                    cy.clamp(PAD, (viewport_h - pop_h - PAD).max(PAD))
                 };
                 (x, y)
             } else {
