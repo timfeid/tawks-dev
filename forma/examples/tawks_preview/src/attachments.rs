@@ -1,9 +1,12 @@
 //! Native OS file picker, drag-and-drop & clipboard attachment bridge, and async Tawks uploader.
 
 use crate::stack::{self, UploadedAttachment};
+#[cfg(target_os = "macos")]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(target_os = "macos")]
 use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "macos")]
@@ -15,9 +18,12 @@ unsafe extern "C" {
     fn forma_read_clipboard_file(out_buf: *mut std::ffi::c_char, out_cap: i32) -> i32;
 }
 
+#[cfg(target_os = "macos")]
 type PickCallback = Box<dyn FnOnce(Vec<PathBuf>) + Send + 'static>;
 
+#[cfg(target_os = "macos")]
 static PICK_SEQ: AtomicU64 = AtomicU64::new(1);
+#[cfg(target_os = "macos")]
 static PICK_PENDING: OnceLock<Mutex<HashMap<u64, PickCallback>>> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
