@@ -648,6 +648,7 @@ fn handle_soundhouse_incoming(v: &Value) {
         }
         "removed_from_lobby" => {
             let msg_lid = v.get("lobby_id").and_then(|x| x.as_str()).unwrap_or("");
+            let banned = v.get("banned").and_then(|x| x.as_bool()).unwrap_or(false);
             let reason = v
                 .get("reason")
                 .or_else(|| v.get("message"))
@@ -656,8 +657,60 @@ fn handle_soundhouse_incoming(v: &Value) {
                 .to_string();
             eprintln!("[soundhouse] removed_from_lobby lobby_id='{msg_lid}' reason='{reason}'");
             let cur = snapshot();
+            let reason_lower = reason.to_ascii_lowercase();
+            let unavailable = !banned
+                && (reason_lower.contains("isn't available")
+                    || reason_lower.contains("closed"));
+            let me_id = crate::seed_current_user().id;
+            let was_own_lobby = !msg_lid.is_empty()
+                && cur.joined_lobby_id == msg_lid
+                && (cur.is_lobby_owner
+                    || (!me_id.is_empty() && cur.joined_lobby_owner_id == me_id)
+                    || cur.active_lobbies.iter().any(|l| {
+                        l.id == msg_lid
+                            && (l.mine
+                                || l.bring_back
+                                || (!me_id.is_empty() && l.owner_user_id == me_id))
+                    }));
+
             if msg_lid.is_empty() || cur.joined_lobby_id == msg_lid {
-                clear_joined_lobby_local(true);
+                clear_joined_lobby_local(!unavailable);
+            }
+            if unavailable && !msg_lid.is_empty() {
+                mutate_state(|s| {
+                    s.active_lobbies.retain(|x| x.id != msg_lid);
+                    if s.viewing_lobby_id == msg_lid {
+                        s.viewing_lobby_id.clear();
+                        s.viewing_lobby_name.clear();
+                    }
+                });
+                notify_ui_subscribers();
+                super::refresh_lobby_panel_bg();
+
+                // If the user's own cached comeback lobby had just expired on the server,
+                // seamlessly start a fresh lobby via `rspc/lobby_start` once (10s cooldown).
+                if was_own_lobby && !cfg!(test) && crate::stack::is_live_api() {
+                    static LAST_RECOVER_SECS: AtomicU64 = AtomicU64::new(0);
+                    let now_secs = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let prev = LAST_RECOVER_SECS.load(Ordering::Relaxed);
+                    if now_secs.saturating_sub(prev) >= 10
+                        && LAST_RECOVER_SECS
+                            .compare_exchange(prev, now_secs, Ordering::SeqCst, Ordering::Relaxed)
+                            .is_ok()
+                    {
+                        forma_core::spawn_bg(|| {
+                            let created = crate::voice::create_lobby("");
+                            forma_core::post_ui_task(move || {
+                                super::join_lobby(&created.id, &created.name);
+                                super::refresh_lobby_page_bg(&created.id);
+                            });
+                        });
+                        return;
+                    }
+                }
             }
             crate::tawks_runtime::toast_info(&reason);
         }

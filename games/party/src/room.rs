@@ -3603,7 +3603,7 @@ impl Room {
                 body_width: m.costume.as_ref().and_then(|costume| costume.body_width)
                     .filter(|width| width.is_finite() && (0.7..=1.4).contains(width))
                     .unwrap_or(1.0),
-                pet: 4,
+                pet: (m.seat + 4) % 8,
             })
             .collect()
     }

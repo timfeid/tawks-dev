@@ -597,11 +597,26 @@ impl PetArena {
         let bot_seat = self.players[index].seat;
         self.reseat(bot_seat, who.seat);
         let joined = self.flow.room.as_mut().map_or(0, |room| { room.joins += 1; room.joins });
-        let card = self.players[index].position.filter(|_| drafting).and_then(|position|
-            (0..CHAMPIONS.len()).find(|champion| champion_allowed(position, *champion)
-                && !self.is_champion_banned(*champion)
-                && !self.draft_taken(index, *champion)
-                && self.players[index].is_unlocked(*champion)));
+        let my_team = self.players[index].team;
+        let card = self.players[index].position.filter(|_| drafting).and_then(|position| {
+            let valid = |champion: usize| {
+                champion_allowed(position, champion)
+                    && !self.is_champion_banned(champion)
+                    && !self.draft_taken(index, champion)
+                    && self.players[index].is_unlocked(champion)
+            };
+            let hovered_by_mate = |champion: usize| {
+                self.players.iter().enumerate().any(|(other, mate)| {
+                    other != index
+                        && mate.team == my_team
+                        && !mate.is_bot
+                        && mate.champ == champion
+                })
+            };
+            (0..CHAMPIONS.len())
+                .find(|&champion| valid(champion) && !hovered_by_mate(champion))
+                .or_else(|| (0..CHAMPIONS.len()).find(|&champion| valid(champion)))
+        });
         let layout = self.layout();
         let p = &mut self.players[index];
         p.is_bot = false;

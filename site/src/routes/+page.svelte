@@ -15,11 +15,16 @@
       its actions from your bot, and tawks draws it on web, desktop and mobile.
     </p>
   </div>
-  <div class="grid gap-4 md:grid-cols-3">
+  <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
     <a href="/docs/overview" class="flex flex-col gap-2 rounded-xl border bg-card p-5 transition-colors hover:border-primary/60">
       <BookOpen class="size-5 text-primary" />
       <span class="font-semibold">Docs</span>
-      <span class="text-sm text-muted-foreground">From your first bot to lobby games and Tawkathon bouts.</span>
+      <span class="text-sm text-muted-foreground">From your first bot to lobby games, Tawkathon bouts and Forma.</span>
+    </a>
+    <a href="/docs/forma" class="flex flex-col gap-2 rounded-xl border bg-card p-5 transition-colors hover:border-primary/60">
+      <Code2 class="size-5 text-primary" />
+      <span class="font-semibold">Forma</span>
+      <span class="text-sm text-muted-foreground">Native Rust GPU UI framework and open-source Tawks desktop client.</span>
     </a>
     <a href="/playground" class="flex flex-col gap-2 rounded-xl border bg-card p-5 transition-colors hover:border-primary/60">
       <Code2 class="size-5 text-primary" />
@@ -34,7 +39,7 @@
     >
       <Github class="size-5 text-primary" />
       <span class="font-semibold">SDKs and examples</span>
-      <span class="text-sm text-muted-foreground">The Rust and TypeScript SDKs, example games and a local stand-in for tawks.</span>
+      <span class="text-sm text-muted-foreground">The Rust and TypeScript SDKs, Forma, example games and a local stand-in for tawks.</span>
     </a>
   </div>
 </section>

@@ -170,10 +170,8 @@ view {
                     Button("Join the lobby", on_press: || {
                         let lid = active_id.clone();
                         let name = title_text.clone();
-                        if !lid.is_empty() {
-                            crate::lobby_rtc::join_lobby(&lid, &name);
-                            rtc = crate::lobby_rtc::snapshot();
-                        }
+                        crate::lobby_rtc::join_or_bring_back_lobby(&lid, &name);
+                        rtc = crate::lobby_rtc::snapshot();
                     }) .join_btn
                 }
             }

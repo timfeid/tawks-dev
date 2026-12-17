@@ -1098,6 +1098,35 @@ pub fn refresh_lobby_panel_bg() {
 }
 
 pub fn start_new_lobby() -> LobbyEntry {
+    // Web parity (`lobby-start.ts::chooseLobby`): the cached panel can list a comeback
+    // lobby that has since closed on the server, so confirm against a fresh `lobby_panel`
+    // read before joining it; otherwise let `rspc/lobby_start` open a fresh lobby.
+    if !cfg!(test) && crate::stack::is_live_api() {
+        let fresh = voice::load_lobbies();
+        mutate_state(|s| {
+            let fresh_ids: HashSet<String> = fresh.iter().map(|r| r.id.clone()).collect();
+            for row in fresh {
+                if let Some(existing) = s.active_lobbies.iter_mut().find(|x| x.id == row.id) {
+                    if !is_generic_lobby_name(&row.name) || is_generic_lobby_name(&existing.name) {
+                        existing.name = row.name;
+                    }
+                    existing.host_name = row.host_name;
+                    existing.owner_user_id = row.owner_user_id;
+                    existing.member_count = row.member_count;
+                    existing.bring_back = row.bring_back;
+                    existing.mine = row.mine;
+                    existing.is_live = row.is_live;
+                    if !row.roster.is_empty() || row.member_count == 0 {
+                        existing.roster = row.roster;
+                    }
+                } else {
+                    s.active_lobbies.push(row);
+                }
+            }
+            s.active_lobbies
+                .retain(|x| fresh_ids.contains(&x.id) || x.id == s.joined_lobby_id);
+        });
+    }
     let cur = snapshot();
     if let Some(cb) = sidebar_comeback(&cur) {
         join_lobby(&cb.id, &cb.name);
@@ -1109,6 +1138,34 @@ pub fn start_new_lobby() -> LobbyEntry {
     join_lobby(&created.id, &created.name);
     refresh_lobby_page_bg(&created.id);
     created
+}
+
+/// Joins `lobby_id`, or if it is the current user's own empty/comeback lobby, runs the
+/// fresh-check `start_new_lobby()` flow so stale closed lobbies never fail with
+/// `"This lobby isn't available."`.
+pub fn join_or_bring_back_lobby(lobby_id: &str, lobby_name: &str) {
+    if lobby_id.trim().is_empty() {
+        start_new_lobby();
+        return;
+    }
+    let cur = snapshot();
+    let me_id = crate::seed_current_user().id;
+    let is_own_empty = match cur.active_lobbies.iter().find(|l| l.id == lobby_id) {
+        Some(row) => {
+            (row.mine || row.bring_back || (!me_id.is_empty() && row.owner_user_id == me_id))
+                && row.member_count == 0
+        }
+        None => {
+            // Viewing a lobby that is no longer in `active_lobbies` (e.g. closed after leaving).
+            cur.viewing_lobby_id == lobby_id
+                && (cur.is_lobby_owner || cur.joined_lobby_owner_id == me_id)
+        }
+    };
+    if is_own_empty {
+        start_new_lobby();
+    } else {
+        join_lobby(lobby_id, lobby_name);
+    }
 }
 
 pub fn join_lobby(lobby_id: &str, lobby_name: &str) {

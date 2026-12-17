@@ -820,11 +820,7 @@ view {
                                                         let cur = crate::lobby_rtc::snapshot();
                                                         let vid = cur.viewing_lobby_id;
                                                         let vname = cur.viewing_lobby_name;
-                                                        if !vid.is_empty() {
-                                                            crate::lobby_rtc::join_lobby(&vid, &vname);
-                                                        } else {
-                                                            crate::lobby_rtc::start_new_lobby();
-                                                        }
+                                                        crate::lobby_rtc::join_or_bring_back_lobby(&vid, &vname);
                                                         rtc = crate::lobby_rtc::snapshot();
                                                     }) .primary_btn
                                                 }
