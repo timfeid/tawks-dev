@@ -1,87 +1,21 @@
-// TvPickerModal.forma — Exact `tv-picker.svelte` Modal ("Turn on the TV" + Live TV / NHL Streams / Netflix / YouTube / Music / Apps)
+// TvPickerModal.forma — Server-driven shared lobby TV source picker dialog.
+// The server workflow (`wf-lobby.tv-`) owns the source catalog, channel lineup, and permissions.
 
-use crate::lobby_rtc::{LobbyStateSnapshot, MergedNhlGame, TvChannelEntry, TvGameEntry};
+use crate::lobby_rtc::LobbyStateSnapshot;
+use crate::workflows::{TvWorkflowBox, TvWorkflowBoxProps};
 
 props {
     is_watch_party: bool,
-    bind tv_tab: String,
     bind rtc: LobbyStateSnapshot,
 }
 
-state {
-    tv_query: String = String::new(),
-    expanded_nhl_id: i64 = 0,
-}
-
 derived {
-    shown_games: Vec<TvGameEntry> = {
-        let q = tv_query.trim().to_lowercase();
-        let words: Vec<&str> = q.split_whitespace().collect();
-        rtc.tv_games
-            .iter()
-            .filter(|gm| {
-                // NHL games with live channels merge into the NHL cards list below (tv-picker.svelte:59)
-                if gm.league == "NHL" && !gm.channel_key.is_empty() {
-                    return false;
-                }
-                if words.is_empty() {
-                    return true;
-                }
-                let prime_txt = if gm.prime { "prime video" } else { "" };
-                let hay = format!(
-                    "{} {} {} {} {}",
-                    gm.title, gm.short, gm.league, gm.channel_key, prime_txt
-                )
-                .to_lowercase();
-                words.iter().all(|w| hay.contains(w))
-            })
-            .cloned()
-            .collect()
-    },
-    shown_nhl_games: Vec<MergedNhlGame> = {
-        crate::lobby_rtc::merged_nhl_games_for_state(
-            &rtc.tv_nhl_api_games,
-            &rtc.tv_nhl_live_games,
-            &rtc.tv_games,
-        )
-        .into_iter()
-        .filter(|entry| entry.matches_query(&tv_query))
-        .collect()
-    },
-    has_any_games: bool = !shown_games.is_empty() || !shown_nhl_games.is_empty(),
-    filtered_channels: Vec<TvChannelEntry> = {
-        let q = tv_query.trim().to_lowercase();
-        rtc.tv_channels
-            .iter()
-            .filter(|ch| {
-                q.is_empty()
-                    || ch.name.to_lowercase().contains(&q)
-                    || (!ch.number.is_empty() && ch.number.starts_with(&q))
-            })
-            .cloned()
-            .collect()
-    },
-    sports_channels: Vec<TvChannelEntry> = {
-        if tv_query.trim().is_empty() {
-            filtered_channels
-                .iter()
-                .filter(|ch| ch.sports)
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        }
-    },
-    other_channels: Vec<TvChannelEntry> = {
-        if tv_query.trim().is_empty() {
-            filtered_channels
-                .iter()
-                .filter(|ch| !ch.sports)
-                .cloned()
-                .collect()
-        } else {
-            filtered_channels.clone()
-        }
+    target_lobby_id: String = if is_watch_party {
+        "watch-tv".to_string()
+    } else if !rtc.joined_lobby_id.is_empty() {
+        rtc.joined_lobby_id.clone()
+    } else {
+        rtc.viewing_lobby_id.clone()
     },
 }
 
@@ -97,7 +31,11 @@ view {
                         Icon("tv") .tv_hdr_ico
                         Text(if rtc.tv_on { "Change what the TV shows" } else { "Turn on the TV" }) .modal_title
                     }
-                    Text(if is_watch_party { "Everyone in Watch Party watches together. You get the remote." } else { "Everyone in the lobby watches together. You get the remote." }) .modal_sub
+                    Text(if is_watch_party {
+                        "Everyone in Watch Party watches together. You get the remote."
+                    } else {
+                        "Everyone in the lobby watches together. You get the remote."
+                    }) .modal_sub
                 }
                 Row(on_press: || {
                     crate::lobby_rtc::close_tv_picker();
@@ -107,408 +45,36 @@ view {
                 }
             }
             Col .divider
-            Row .tv_tabs_bar {
-                Row .tv_tabs_pill {
-                    Row(on_press: || tv_tab = "live".into()) .tv_tab_btn [active: tv_tab == "live"] {
-                        Text("Live TV") .tv_tab_txt [active: tv_tab == "live"]
-                    }
-                    Row(on_press: || tv_tab = "netflix".into()) .tv_tab_btn [active: tv_tab == "netflix"] {
-                        Text("Netflix") .tv_tab_txt [active: tv_tab == "netflix"]
-                    }
-                    Row(on_press: || tv_tab = "youtube".into()) .tv_tab_btn [active: tv_tab == "youtube"] {
-                        Text("YouTube") .tv_tab_txt [active: tv_tab == "youtube"]
-                    }
-                    Row(on_press: || tv_tab = "browser".into()) .tv_tab_btn [active: tv_tab == "browser"] {
-                        Text("Browser") .tv_tab_txt [active: tv_tab == "browser"]
-                    }
-                    Row(on_press: || tv_tab = "music".into()) .tv_tab_btn [active: tv_tab == "music"] {
-                        Text("Music videos") .tv_tab_txt [active: tv_tab == "music"]
-                    }
-                    Row(on_press: || tv_tab = "apps".into()) .tv_tab_btn [active: tv_tab == "apps"] {
-                        Text("Apps") .tv_tab_txt [active: tv_tab == "apps"]
-                    }
-                }
-            }
-
-            if tv_tab == "live" {
-                Row .tv_search_wrap {
-                    Row .tv_search_box {
-                        Icon("search") .search_ico
-                        Input(bind value: tv_query, placeholder: "Find a channel") .tv_search_in
-                    }
-                }
-            }
-
-            Scroll .modal_body_scroll {
-                Col .modal_body {
-                    if tv_tab == "netflix" {
-                        Col .source_box {
-                            Text("Watch Netflix together. Pick a show or film from the remote once it's on.") .source_copy
-                            Button("Turn on Netflix", on_press: || {
-                                crate::lobby_rtc::tv_start_netflix();
-                                crate::lobby_rtc::close_tv_picker();
-                                rtc = crate::lobby_rtc::snapshot();
-                                crate::tawks_runtime::toast_info("Launching Netflix on TV");
-                            }) .primary_btn
-                        }
-                    } else {
-                        if tv_tab == "youtube" {
-                            Col .source_box {
-                                Text("Watch YouTube together, with sponsor segments skipped. Search from the remote once it's on.") .source_copy
-                                Button("Turn on YouTube", on_press: || {
-                                    crate::lobby_rtc::tv_start_youtube();
-                                    crate::lobby_rtc::close_tv_picker();
-                                    rtc = crate::lobby_rtc::snapshot();
-                                    crate::tawks_runtime::toast_info("Starting YouTube on TV");
-                                }) .primary_btn
-                            }
-                        } else {
-                            if tv_tab == "browser" {
-                                Col .source_box {
-                                    Text("A real Chrome browser with uBlock Origin Lite and strict zero-popup blocking. Connect over VNC to drive it directly.") .source_copy
-                                    Text("Connect over your configured VNC tunnel to drive the shared browser.") .vnc_hint
-                                    Button("Turn on Browser", on_press: || {
-                                        crate::lobby_rtc::tv_start_browser();
-                                        crate::lobby_rtc::close_tv_picker();
-                                        rtc = crate::lobby_rtc::snapshot();
-                                        crate::tawks_runtime::toast_info("Starting Browser on TV");
-                                    }) .primary_btn
-                                }
-                            } else {
-                                if tv_tab == "music" {
-                                Col .source_box {
-                                    Text("Music videos on the TV. Anyone can add songs; when the queue runs out it keeps playing picks of its own.") .source_copy
-                                    Button("Turn on music videos", on_press: || {
-                                        crate::lobby_rtc::tv_start_music();
-                                        crate::lobby_rtc::close_tv_picker();
-                                        crate::lobby_rtc::open_music_picker(true);
-                                        rtc = crate::lobby_rtc::snapshot();
-                                    }) .primary_btn
-                                }
-                            } else {
-                                if tv_tab == "apps" {
-                                    Row .apps_row {
-                                        Row(on_press: || {
-                                            crate::lobby_rtc::tv_start_app("prime");
-                                            crate::lobby_rtc::close_tv_picker();
-                                            rtc = crate::lobby_rtc::snapshot();
-                                            crate::tawks_runtime::toast_info("Launching Prime Video");
-                                        }) .app_tile {
-                                            Text("Prime Video") .app_tile_txt
-                                        }
-                                        Row(on_press: || {
-                                            crate::lobby_rtc::tv_start_app("youtube");
-                                            crate::lobby_rtc::close_tv_picker();
-                                            rtc = crate::lobby_rtc::snapshot();
-                                            crate::tawks_runtime::toast_info("Launching YouTube on TV");
-                                        }) .app_tile {
-                                            Text("YouTube") .app_tile_txt
-                                        }
-                                        Row(on_press: || {
-                                            crate::lobby_rtc::tv_start_app("plex");
-                                            crate::lobby_rtc::close_tv_picker();
-                                            rtc = crate::lobby_rtc::snapshot();
-                                            crate::tawks_runtime::toast_info("Launching Plex");
-                                        }) .app_tile {
-                                            Text("Plex") .app_tile_txt
-                                        }
-                                    }
-                                } else {
-                                    if has_any_games {
-                                        Text("GAMES ON NOW AND SOON") .games_hdr
-                                        for gm in shown_games.clone() {
-                                            Row(on_press: || {
-                                                if !gm.channel_key.is_empty() {
-                                                    crate::lobby_rtc::tv_start_live_channel(&gm.channel_key);
-                                                } else if gm.prime {
-                                                    crate::lobby_rtc::tv_start_app("prime");
-                                                }
-                                                crate::lobby_rtc::close_tv_picker();
-                                                rtc = crate::lobby_rtc::snapshot();
-                                                crate::tawks_runtime::toast_info(&format!("Tuning TV to {}", gm.short));
-                                            }) .picker_row {
-                                                Col .game_dot [live: gm.live]
-                                                Col .game_meta {
-                                                    Text(gm.short.clone()) .game_title
-                                                    Text(if gm.channel_key.is_empty() {
-                                                        format!("{} · {} · Prime Video", gm.league, gm.detail)
-                                                    } else {
-                                                        format!("{} · {} · {}", gm.league, gm.detail, gm.channel_key)
-                                                    }) .game_sub
-                                                }
-                                                Text("Watch") .tune_lbl
-                                            }
-                                        }
-                                        for entry in shown_nhl_games.clone() {
-                                            Col .nhl_card_wrap {
-                                                Row .nhl_card_row {
-                                                    Row(on_press: || {
-                                                        if !rtc.tv_nhl_resolving && entry.can_watch(rtc.tv_nhl_premium) {
-                                                            crate::lobby_rtc::tv_start_merged_nhl_default(&entry, rtc.tv_nhl_premium);
-                                                            rtc = crate::lobby_rtc::snapshot();
-                                                        }
-                                                    }) .nhl_card_main [disabled: rtc.tv_nhl_resolving || !entry.can_watch(rtc.tv_nhl_premium)] {
-                                                        Col .game_dot [live: entry.is_live()]
-                                                        Col .game_meta {
-                                                            Text(entry.game.title.clone()) .game_title
-                                                            Text(entry.subtitle(rtc.tv_nhl_premium)) .game_sub
-                                                        }
-                                                        if entry.away_option(rtc.tv_nhl_premium).is_none() && entry.home_option(rtc.tv_nhl_premium).is_none() {
-                                                            Text(if entry.can_watch(rtc.tv_nhl_premium) { "Watch" } else { "Premium" }) .tune_lbl [muted: !entry.can_watch(rtc.tv_nhl_premium)]
-                                                        }
-                                                    }
-                                                    for away_opt in entry.away_option(rtc.tv_nhl_premium).into_iter() {
-                                                        Row(on_press: || {
-                                                            if !rtc.tv_nhl_resolving && !away_opt.disabled {
-                                                                crate::lobby_rtc::tv_start_nhl_option(&away_opt, &entry.game.title);
-                                                                rtc = crate::lobby_rtc::snapshot();
-                                                            }
-                                                        }) .nhl_side_pill [disabled: rtc.tv_nhl_resolving || away_opt.disabled] {
-                                                            Text(if entry.away_team().is_empty() { "Away".into() } else { format!("{} Away", entry.away_team()) }) .nhl_side_txt [muted: away_opt.disabled]
-                                                        }
-                                                    }
-                                                    for home_opt in entry.home_option(rtc.tv_nhl_premium).into_iter() {
-                                                        Row(on_press: || {
-                                                            if !rtc.tv_nhl_resolving && !home_opt.disabled {
-                                                                crate::lobby_rtc::tv_start_nhl_option(&home_opt, &entry.game.title);
-                                                                rtc = crate::lobby_rtc::snapshot();
-                                                            }
-                                                        }) .nhl_side_pill [disabled: rtc.tv_nhl_resolving || home_opt.disabled] {
-                                                            Text(if entry.home_team().is_empty() { "Home".into() } else { format!("{} Home", entry.home_team()) }) .nhl_side_txt [muted: home_opt.disabled]
-                                                        }
-                                                    }
-                                                    if !entry.broadcast_options(rtc.tv_nhl_premium).is_empty() {
-                                                        Row(on_press: || {
-                                                            if expanded_nhl_id == entry.game.id {
-                                                                expanded_nhl_id = 0;
-                                                            } else {
-                                                                expanded_nhl_id = entry.game.id;
-                                                            }
-                                                        }) .nhl_feeds_btn {
-                                                            Icon(if expanded_nhl_id == entry.game.id { "chevron-up" } else { "chevron-down" }) .nhl_chev_ico
-                                                        }
-                                                    }
-                                                }
-                                                if expanded_nhl_id == entry.game.id {
-                                                    Col .nhl_feeds_drawer {
-                                                        for opt in entry.broadcast_options(rtc.tv_nhl_premium) {
-                                                            Row(on_press: || {
-                                                                if !rtc.tv_nhl_resolving && !opt.disabled {
-                                                                    crate::lobby_rtc::tv_start_nhl_option(&opt, &entry.game.title);
-                                                                    expanded_nhl_id = 0;
-                                                                    rtc = crate::lobby_rtc::snapshot();
-                                                                }
-                                                            }) .nhl_feed_opt [disabled: opt.disabled] {
-                                                                Text(opt.label.clone()) .nhl_feed_opt_txt
-                                                                Text(if opt.disabled { "Locked" } else { "Tune" }) .nhl_feed_tune [muted: opt.disabled]
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if rtc.tv_nhl_loading && shown_nhl_games.is_empty() {
-                                        Text("Loading NHL games…") .nhl_status_txt
-                                    }
-                                    if rtc.tv_nhl_resolving {
-                                        Text("Loading NHL feed…") .nhl_status_txt
-                                    }
-                                    if !rtc.tv_nhl_error.is_empty() {
-                                        Row .nhl_err_row {
-                                            Text(rtc.tv_nhl_error.clone()) .nhl_err_txt
-                                            Row(on_press: || {
-                                                crate::lobby_rtc::fetch_nhl_streams_bg(true);
-                                                rtc = crate::lobby_rtc::snapshot();
-                                            }) .nhl_retry_btn {
-                                                Text("Retry NHL games") .nhl_retry_txt
-                                            }
-                                        }
-                                    }
-                                    if filtered_channels.is_empty() && !has_any_games {
-                                        Col .tv_empty_wrap {
-                                            Text(if tv_query.trim().is_empty() {
-                                                "No channels are available yet. Try again in a moment."
-                                            } else {
-                                                "No matching channels."
-                                            }) .tv_empty_txt
-                                        }
-                                    } else {
-                                        if !sports_channels.is_empty() {
-                                            Text("SPORTS") .games_hdr
-                                            Row .channels_grid {
-                                                for ch in sports_channels.clone() {
-                                                    Row(on_press: || {
-                                                        crate::lobby_rtc::tv_start_live_channel(&ch.key);
-                                                        crate::lobby_rtc::close_tv_picker();
-                                                        rtc = crate::lobby_rtc::snapshot();
-                                                        crate::tawks_runtime::toast_info(&format!("Tuning TV to {}", ch.name));
-                                                    }) .channel_btn {
-                                                        Text(ch.name.clone()) .channel_btn_txt
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if !other_channels.is_empty() {
-                                            if tv_query.trim().is_empty() {
-                                                Text("ALL CHANNELS") .games_hdr
-                                            }
-                                            Row .channels_grid {
-                                                for ch in other_channels.clone() {
-                                                    Row(on_press: || {
-                                                        crate::lobby_rtc::tv_start_live_channel(&ch.key);
-                                                        crate::lobby_rtc::close_tv_picker();
-                                                        rtc = crate::lobby_rtc::snapshot();
-                                                        crate::tawks_runtime::toast_info(&format!("Tuning TV to {}", ch.name));
-                                                    }) .channel_btn {
-                                                        Text(ch.name.clone()) .channel_btn_txt
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            Col .wf_body {
+                TvWorkflowBox(
+                    workflow_id: "wf-lobby.tv-",
+                    lobby_id: target_lobby_id.clone(),
+                )
             }
         }
     }
 }
-}
 
 style {
-    .divider { w: fill; h: 1; bg: @tawks.border }
-    .btn_icon { w: 16; h: 16 }
-    .primary_btn {
-        h: 36; pad: (0, 16); radius: 6; bg: @tawks.primary; color: @tawks.primary_fg
-        size: 13; weight: 600
-        :hover { bg: #4cff2e }
-    }
     .modal_backdrop {
-        w: fill; h: fill; bg: #000000aa; align: center; justify: center
+        w: fill; h: fill; bg: #000000b3; align: center; justify: center
     }
     .tv_dialog {
-        w: 680; h: 640; radius: 12; overflow: clip
-        bg: #0c0c0e; border: 1 #ffffff1a
+        w: 640; h: 560; max_h: 640; radius: 14; bg: #141416; border: 1 #27272a; overflow: clip
     }
     .modal_hdr {
-        w: fill; pad: (18, 20); align: start; justify: between; gap: 12
+        w: fill; pad: (16, 20); align: center; justify: between
     }
-    .modal_hdr_copy { w: fill; gap: 4 }
+    .modal_hdr_copy { gap: 3; w: fill }
     .tv_title_row { gap: 8; align: center }
-    .tv_hdr_ico { w: 16; h: 16; color: @tawks.primary }
-    .modal_title { size: 16; weight: 600; color: #fafafa }
-    .modal_sub { size: 12.5; color: #a1a1aa }
+    .tv_hdr_ico { w: 18; h: 18; color: @tawks.primary }
+    .modal_title { size: 16; weight: 700; color: #fafafa }
+    .modal_sub { size: 12; color: #a1a1aa }
     .modal_close {
-        w: 32; h: 32; radius: 6; align: center; justify: center
-        bg: transparent; color: #a1a1aa
-        :hover { bg: #ffffff14; color: #ffffff }
+        w: 30; h: 30; radius: 8; bg: #27272a; align: center; justify: center
+        :hover { bg: #3f3f46 }
     }
-    .tv_tabs_bar { w: fill; pad: (14, 20, 6, 20); align: center }
-    .tv_tabs_pill {
-        gap: 2; pad: 3; radius: 999; bg: #141417; border: 1 #ffffff12; align: center
-    }
-    .tv_tab_btn {
-        h: 28; pad: (0, 13); radius: 999; align: center
-        :hover { bg: #ffffff10 }
-        [active] { bg: @tawks.primary }
-    }
-    .tv_tab_txt {
-        size: 12.5; weight: 500; color: #d4d4d8
-        [active] { color: #000000; weight: 600 }
-    }
-    .tv_search_wrap { w: fill; pad: (8, 20, 10, 20) }
-    .tv_search_box {
-        w: fill; h: 38; pad: (0, 12); gap: 8; radius: 6; align: center
-        bg: #0a0a0c; border: 1 #ffffff1c
-    }
-    .search_ico { w: 15; h: 15; color: #71717a }
-    .tv_search_in { w: fill; h: 34; bg: transparent; size: 13; color: #fafafa }
-    .modal_body_scroll { w: fill; h: fill; overflow: clip }
-    .modal_body { w: fill; pad: (6, 20, 24, 20); gap: 10 }
-    .source_box {
-        w: fill; pad: 20; gap: 12; radius: 10
-        bg: #ffffff06; border: 1 #ffffff14
-    }
-    .source_copy { size: 13.5; color: #d4d4d8 }
-    .vnc_hint { size: 11.5; font: mono; color: #a1a1aa }
-    .games_hdr { size: 11; font: mono; weight: 600; tracking: 0.7; color: #71717a; pad: (6, 0, 2, 0) }
-    .game_dot {
-        w: 8; h: 8; radius: 99; bg: #52525b
-        [live] { bg: #ef4444 }
-    }
-    .game_meta { w: fill; gap: 2 }
-    .game_title { size: 13; weight: 600; color: #fafafa }
-    .game_sub { size: 11.5; color: #a1a1aa }
-    .tv_empty_wrap { w: fill; h: 320; align: center; justify: center }
-    .tv_empty_txt { size: 13.5; color: #71717a }
-    .channels_grid { w: fill; gap: 8; wrap: true }
-    .channel_btn {
-        w: 204; h: 36; pad: (0, 12); radius: 6; align: center
-        bg: #141417; border: 1 #ffffff16
-        :hover { bg: #27272a }
-    }
-    .channel_btn_txt { size: 13; color: #fafafa }
-    .apps_row { w: fill; gap: 8; wrap: true }
-    .app_tile {
-        w: 204; h: 38; pad: (0, 14); gap: 8; radius: 6; align: center; justify: center
-        bg: #141417; border: 1 #ffffff16
-        :hover { bg: #27272a }
-    }
-    .app_tile_txt { size: 13; weight: 500; color: #fafafa }
-    .picker_row {
-        w: fill; pad: (10, 12); gap: 10; radius: 6; align: center
-        bg: #141417; border: 1 #ffffff12
-        :hover { bg: #27272a }
-    }
-    .nhl_card_wrap {
-        w: fill; radius: 6; overflow: clip
-        bg: #141417; border: 1 #ffffff12
-    }
-    .nhl_card_row { w: fill; align: center; gap: 4; pad: (0, 6, 0, 0) }
-    .nhl_card_main {
-        w: fill; pad: (10, 12); gap: 10; align: center
-        :hover { bg: #27272a }
-        [disabled] { opacity: 0.55 }
-    }
-    .nhl_side_pill {
-        h: 28; pad: (0, 9); radius: 5; align: center; justify: center
-        bg: #1e1e23; border: 1 #ffffff1a
-        :hover { bg: #2e2e36; border: 1 #ffffff33 }
-        [disabled] { opacity: 0.45 }
-    }
-    .nhl_side_txt {
-        size: 11.5; weight: 600; color: @tawks.primary
-        [muted] { color: #71717a }
-    }
-    .nhl_feeds_btn {
-        w: 34; h: 34; radius: 6; align: center; justify: center
-        bg: transparent; color: #a1a1aa
-        :hover { bg: #ffffff14; color: #ffffff }
-    }
-    .nhl_chev_ico { w: 15; h: 15 }
-    .nhl_feeds_drawer {
-        w: fill; pad: (4, 8, 8, 8); gap: 4; border_t: 1 #ffffff10; bg: #0f0f12
-    }
-    .nhl_feed_opt {
-        w: fill; pad: (7, 10); gap: 8; radius: 5; align: center; justify: between
-        :hover { bg: #ffffff10 }
-        [disabled] { opacity: 0.45 }
-    }
-    .nhl_feed_opt_txt { w: fill; size: 12; color: #e4e4e7 }
-    .nhl_feed_tune {
-        size: 11.5; weight: 600; color: @tawks.primary
-        [muted] { color: #71717a }
-    }
-    .nhl_status_txt { size: 12; color: #a1a1aa; pad: (2, 0) }
-    .nhl_err_row { w: fill; align: center; justify: between; gap: 10; pad: (2, 0) }
-    .nhl_err_txt { w: fill; size: 12; color: #fcd34d }
-    .nhl_retry_btn { pad: (4, 8); radius: 5; :hover { bg: #ffffff10 } }
-    .nhl_retry_txt { size: 12; weight: 600; color: @tawks.primary }
-    .tune_lbl {
-        size: 12; weight: 600; color: @tawks.primary
-        [muted] { color: #71717a }
-    }
+    .btn_icon { w: 15; h: 15; color: #e4e4e7 }
+    .divider { w: fill; h: 1; bg: #262626 }
+    .wf_body { w: fill; h: fill; overflow: clip }
 }

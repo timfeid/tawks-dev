@@ -215,13 +215,13 @@ pub struct PipControlsState {
     pub volume: f32,
     pub can_step: bool,
     pub label: String,
-    /// `"live" | "music" | "netflix" | "browser" | "stream" | "inline"`
+    /// `"live" | "music" | "stream" | "inline"`
     pub source_kind: String,
-    /// Whether the user has TV remote control permissions (channels / source / power / music skip).
+    /// Whether the user has TV remote control permissions (source / power / music skip).
     pub has_remote: bool,
-    /// Optional NHL opposite-side quick switch label (e.g. `"Away · MSG"`).
+    /// Optional quick switch label.
     pub opposite_side_label: Option<String>,
-    /// Optional sub-label (e.g. `"· dazed"` when watching someone else's TV).
+    /// Optional sub-label (e.g. `"· user"` when watching someone else's media).
     pub sub_label: String,
     /// Optional inline video seek fraction (`0.0..=1.0`).
     pub seek_frac: Option<f32>,

@@ -2105,8 +2105,7 @@ fn lobby_voice_tv_going_live_and_streaming_e2e() {
     for expected in [
         "Multimedia",
         "Start activity",
-        "Live TV",
-        "Netflix",
+        "Watch TV",
         "Music videos",
         "Audio only",
         "Share screen",
@@ -2128,16 +2127,14 @@ fn lobby_voice_tv_going_live_and_streaming_e2e() {
         );
     }
 
-    // Open TV Picker modal by clicking "Live TV" lounge card
-    click_parent_of_text("Live TV");
+    // Open server-driven TV Picker modal by clicking "Watch TV" lounge card
+    click_parent_of_text("Watch TV");
     with_ui(|ui| compute_layout(ui, 1920.0, 1080.0, &ApproxTextMeasurer));
     let tv_texts = collect_texts();
-    for expected in ["Turn on the TV", "Live TV", "Netflix", "YouTube", "Music videos", "Apps"] {
-        assert!(
-            tv_texts.iter().any(|t| t == expected),
-            "TV Picker modal must render '{expected}', got: {tv_texts:?}"
-        );
-    }
+    assert!(
+        tv_texts.iter().any(|t| t == "Turn on the TV"),
+        "TV Picker modal must render 'Turn on the TV', got: {tv_texts:?}"
+    );
     lobby_rtc::close_tv_picker();
     lobby_rtc::leave_lobby();
 
@@ -2187,7 +2184,7 @@ fn lobby_voice_tv_going_live_and_streaming_e2e() {
     });
     with_ui(|ui| compute_layout(ui, 1920.0, 1080.0, &ApproxTextMeasurer));
     let wp_texts = collect_texts();
-    for expected in ["The TV is off", "Pick a channel"] {
+    for expected in ["The TV is off", "Turn on TV"] {
         assert!(
             wp_texts.iter().any(|t| t == expected),
             "Watch Party must render '{expected}', got: {wp_texts:?}"
@@ -2319,7 +2316,7 @@ fn lobby_voice_tv_going_live_and_streaming_e2e() {
     lobby_rtc::stop_go_live();
     assert!(!lobby_rtc::snapshot().go_live, "End Stream must cleanly stop Go Live");
 
-    // 3d. Leave lobby & verify Watch Party TV (`tv_watch` -> `tv_watching` -> LiveKit watch room + `tv_guide`)!
+    // 3d. Leave lobby & verify Watch Party TV (`tv_watch` -> `tv_watching` -> LiveKit watch room)!
     lobby_rtc::leave_lobby();
     std::thread::sleep(std::time::Duration::from_millis(200));
 
@@ -4001,10 +3998,12 @@ fn snowdrift_launch_and_rich_presence_e2e() {
 
 #[test]
 fn lobby_join_ui_tasks_converge_without_feedback_loop_e2e() {
+    while forma_core::drain_ui_tasks() {}
     crate::lobby_rtc::reset_for_test();
     reset_runtime();
     reset_ui();
     tawks_runtime::reset_runtime_state();
+    while forma_core::drain_ui_tasks() {}
 
     App::mount(AppProps {});
     with_ui(|ui| compute_layout(ui, 1380.0, 820.0, &ApproxTextMeasurer));

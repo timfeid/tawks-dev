@@ -1,6 +1,6 @@
 //! WebRTC DataChannel NAT-Traversal Bridge (`EmuRtcBridge`) for `tawks-emu`.
 //!
-//! Connects to Byron's `games` bot signaling socket (`/party/emu/ws?room=...&role=host|peer`),
+//! Connects to the games server's signaling socket (`/party/emu/ws?room=...&role=host|peer`),
 //! negotiates P2P SDP Offer/Answer + ICE candidates via `libwebrtc`, and opens an
 //! **unreliable, unordered `DataChannel("emu-netplay", max_retransmits: Some(0))`** piped
 //! directly into `tawks_emu::netplay::ChannelNetTransport`!
@@ -92,7 +92,7 @@ fn ws_url_for_emu(api_base: &str, room_id: &str, role: &str, spectator: bool, to
     url
 }
 
-/// Spawns a live WebRTC DataChannel transport over Byron's `/party/emu/ws` signaling server
+/// Spawns a live WebRTC DataChannel transport over the `/party/emu/ws` signaling server
 /// and returns `(ChannelNetTransport, EmuRtcHandle)` ready to plug straight into `RollbackSession`!
 pub fn connect_webrtc_transport(
     api_base: &str,

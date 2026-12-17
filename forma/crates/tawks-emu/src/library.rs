@@ -198,7 +198,7 @@ pub fn current_os_tag() -> &'static str {
     }
 }
 
-/// Entry returned by the `games` bot's `GET /party/emu/roms` endpoint (backed by Byron `/nas/roms`).
+/// Entry returned by the games server's `GET /party/emu/roms` endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteRomItem {
     pub id: String,
@@ -231,6 +231,8 @@ pub struct RemoteCatalog {
     #[serde(default)]
     pub source: String,
     #[serde(default)]
+    pub has_library: bool,
+    #[serde(default)]
     pub roms: Vec<RemoteRomItem>,
     #[serde(default)]
     pub cores: Vec<RemoteCoreItem>,
@@ -250,6 +252,10 @@ pub struct RemoteOnlineRoom {
     pub host_addr: String,
     #[serde(default)]
     pub webrtc_signaling: bool,
+    #[serde(default)]
+    pub has_shared_rom: bool,
+    #[serde(default)]
+    pub rom_filename: Option<String>,
     pub current_frame: u64,
     pub input_delay: u32,
     #[serde(default)]
@@ -284,6 +290,7 @@ pub struct EmuLibrary {
     pub root: PathBuf,
     pub cores_dir: PathBuf,
     pub roms_dir: PathBuf,
+    pub shared_roms_dir: PathBuf,
     pub saves_dir: PathBuf,
     pub replays_dir: PathBuf,
 }
@@ -298,16 +305,19 @@ impl EmuLibrary {
     pub fn new(root: PathBuf) -> Self {
         let cores_dir = root.join("cores");
         let roms_dir = root.join("roms");
+        let shared_roms_dir = root.join("shared_roms");
         let saves_dir = root.join("saves");
         let replays_dir = root.join("replays");
         let _ = std::fs::create_dir_all(&cores_dir);
         let _ = std::fs::create_dir_all(&roms_dir);
+        let _ = std::fs::create_dir_all(&shared_roms_dir);
         let _ = std::fs::create_dir_all(&saves_dir);
         let _ = std::fs::create_dir_all(&replays_dir);
         Self {
             root,
             cores_dir,
             roms_dir,
+            shared_roms_dir,
             saves_dir,
             replays_dir,
         }
@@ -328,13 +338,15 @@ impl EmuLibrary {
             ready_to_play: true,
         }];
 
-        // Index installed libretro cores in `cores/` (and `/nas/roms/cores` if mounted locally)
+        // Index installed libretro cores in `cores/` (plus optional `TAWKS_EMU_CORES_DIR`)
         let core_ext = core_library_ext();
         let mut cores: Vec<(String, PathBuf)> = Vec::new();
         let mut core_dirs = vec![self.cores_dir.clone()];
-        let nas_cores = PathBuf::from("/nas/roms/cores");
-        if nas_cores.is_dir() {
-            core_dirs.push(nas_cores);
+        if let Ok(extra_cores) = std::env::var("TAWKS_EMU_CORES_DIR") {
+            let p = PathBuf::from(extra_cores.trim());
+            if p.is_dir() {
+                core_dirs.push(p);
+            }
         }
         for dir in core_dirs {
             if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -349,17 +361,13 @@ impl EmuLibrary {
             }
         }
 
-        // Index ROM files in `roms/` (and `/nas/roms` if mounted locally)
+        // Index ROM files in `roms/` (plus optional `TAWKS_EMU_ROMS_DIR`)
         let mut rom_dirs = vec![self.roms_dir.clone()];
         if let Ok(extra) = std::env::var("TAWKS_EMU_ROMS_DIR") {
             let p = PathBuf::from(extra.trim());
             if p.is_dir() {
                 rom_dirs.push(p);
             }
-        }
-        let nas_roms = PathBuf::from("/nas/roms");
-        if nas_roms.is_dir() {
-            rom_dirs.push(nas_roms);
         }
         for rom_root in rom_dirs {
             let mut stack = vec![rom_root];
@@ -432,7 +440,7 @@ impl EmuLibrary {
         self.download_verified_with_auth(url, None, dest_dir, filename, expected_sha256)
     }
 
-    /// Authenticated variant used with Byron's `games` bot (`/party/emu/roms/:id` & `/cores/:id`).
+    /// Authenticated download helper used with the games server (`/party/emu/roms/:id` & `/cores/:id`).
     /// Also verifies the server's `X-Rom-Sha256` header automatically if `expected_sha256` is `None`.
     pub fn download_verified_with_auth(
         &self,
@@ -515,7 +523,7 @@ impl EmuLibrary {
         None
     }
 
-    /// Fetches the Byron `/nas/roms` catalog from the `games` bot (`GET <api_base>/roms`).
+    /// Fetches the server ROM/core catalog from the games server (`GET <api_base>/roms`).
     pub fn fetch_remote_catalog(
         &self,
         api_base: &str,
@@ -589,6 +597,7 @@ impl EmuLibrary {
         rom_id: Option<&str>,
         rom_title: &str,
         rom_sha256: &str,
+        rom_filename: Option<&str>,
         core_id: &str,
         core_sha256: &str,
         host_addr: &str,
@@ -605,6 +614,7 @@ impl EmuLibrary {
             "rom_id": rom_id,
             "rom_title": rom_title,
             "rom_sha256": rom_sha256,
+            "rom_filename": rom_filename,
             "core_id": core_id,
             "core_sha256": core_sha256,
             "host_addr": host_addr,
@@ -624,6 +634,86 @@ impl EmuLibrary {
             .into_string()
             .map_err(|e| format!("read publish room response: {e}"))?;
         serde_json::from_str(&text).map_err(|e| format!("parse room response: {e}"))
+    }
+
+    /// Uploads the host's currently loaded ROM ephemerally to the room relay
+    /// (`PUT <api_base>/rooms/<room_id>/rom`) so joining peers don't need their own copy.
+    pub fn upload_shared_room_rom(
+        &self,
+        api_base: &str,
+        bearer_token: Option<&str>,
+        room_id: &str,
+        rom_path: &Path,
+    ) -> Result<String, String> {
+        let meta = std::fs::metadata(rom_path)
+            .map_err(|e| format!("stat {}: {e}", rom_path.display()))?;
+        if meta.len() == 0 || meta.len() > 64 * 1024 * 1024 {
+            return Err("ROM exceeds 64 MB room share limit".into());
+        }
+        let bytes = std::fs::read(rom_path)
+            .map_err(|e| format!("read {}: {e}", rom_path.display()))?;
+        let filename = rom_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("shared.rom");
+        let url = format!(
+            "{}/rooms/{}/rom?filename={}",
+            api_base.trim_end_matches('/'),
+            url_encode(room_id),
+            url_encode(filename),
+        );
+        let mut req = ureq::put(&url).set("Content-Type", "application/octet-stream");
+        if let Some(tok) = bearer_token.filter(|t| !t.trim().is_empty()) {
+            req = req.set("Authorization", &format!("Bearer {tok}"));
+        }
+        let resp = req
+            .send_bytes(&bytes)
+            .map_err(|e| format!("share room ROM failed: {e}"))?;
+        let text = resp
+            .into_string()
+            .map_err(|e| format!("read share ROM response: {e}"))?;
+        let val: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("parse share ROM response: {e}"))?;
+        Ok(val
+            .get("sha256")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    /// Downloads the host's ephemerally shared ROM for `room_id` into `shared_roms_dir`
+    /// and verifies its SHA-256 hash so both players run bit-identical ROMs.
+    pub fn download_shared_room_rom(
+        &self,
+        api_base: &str,
+        bearer_token: Option<&str>,
+        room_id: &str,
+        filename_hint: Option<&str>,
+        expected_sha256: Option<&str>,
+    ) -> Result<(PathBuf, String), String> {
+        let url = format!(
+            "{}/rooms/{}/rom",
+            api_base.trim_end_matches('/'),
+            url_encode(room_id),
+        );
+        let raw_name = filename_hint
+            .and_then(|s| Path::new(s).file_name())
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("shared.rom");
+        let short_sha = expected_sha256
+            .filter(|s| !s.is_empty())
+            .map(|s| &s[..s.len().min(12)])
+            .unwrap_or("room");
+        let cached_name = format!("{short_sha}__{raw_name}");
+        self.download_verified_with_auth(
+            &url,
+            bearer_token,
+            &self.shared_roms_dir,
+            &cached_name,
+            expected_sha256,
+        )
     }
 
     pub fn delete_online_room(&self, api_base: &str, bearer_token: Option<&str>, room_id: &str) {

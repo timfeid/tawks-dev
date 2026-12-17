@@ -1619,6 +1619,154 @@ impl EmbeddedWorkflowBox {
     }
 }
 
+/// Server-driven TV picker / remote workflow container.
+/// Mounts a built-in server workflow (`wf-lobby.tv-` or `wf-lobby.tv.remote-`) with `{ lobby_id }`
+/// so the server owns the full source catalog, channel lineup, and remote controls.
+pub struct TvWorkflowBox;
+
+pub struct TvWorkflowBoxProps {
+    pub workflow_id: forma_core::Prop<String>,
+    pub lobby_id: forma_core::Prop<String>,
+}
+
+impl TvWorkflowBox {
+    pub fn mount(props: TvWorkflowBoxProps) -> NodeId {
+        let root = el_col();
+        Self::mount_into(root, props)
+    }
+
+    pub fn mount_into(parent: NodeId, props: TvWorkflowBoxProps) -> NodeId {
+        let box_node = el_col();
+        with_ui(|ui| {
+            if !ui.has_rule("TvWorkflowBox::root") {
+                ui.register_sheet(StyleSheet {
+                    rules: vec![StyleRule {
+                        class: "TvWorkflowBox::root",
+                        base: StylePatch {
+                            w: Some(Size::Fill),
+                            h: Some(Size::Fill),
+                            pad: Some(forma_core::Edges::xy(20.0, 14.0)),
+                            overflow: Some(forma_core::Overflow::Clip),
+                            ..Default::default()
+                        },
+                        hover: None,
+                        pressed: None,
+                        focus: None,
+                        variants: vec![],
+                    }],
+                });
+            }
+            ui.add_class(box_node, "TvWorkflowBox::root");
+            ui.append_child(parent, box_node);
+        });
+
+        let wf_id = props.workflow_id.get();
+        let lobby_id = props.lobby_id.get();
+        let lid = if lobby_id.trim().is_empty() {
+            "watch-tv".to_string()
+        } else {
+            lobby_id
+        };
+        let input = serde_json::json!({ "lobby_id": lid });
+
+        if cfg!(test) || !crate::stack::is_live_api() {
+            let empty = fallback_workflow(&wf_id, "Sign in to load server media sources.");
+            let sig = create_signal(empty);
+            let noop: WorkflowActionHandler = Rc::new(|_, _| {});
+            mount_workflow_reactive(box_node, sig, noop);
+            return box_node;
+        }
+
+        let Some(raw_val) = crate::stack::start_builtin_workflow(&wf_id, Some(&input)) else {
+            let empty = fallback_workflow(&wf_id, "Media source picker is unavailable right now.");
+            let sig = create_signal(empty);
+            let noop: WorkflowActionHandler = Rc::new(|_, _| {});
+            mount_workflow_reactive(box_node, sig, noop);
+            return box_node;
+        };
+
+        let Ok(mut res) = serde_json::from_value::<WorkflowResource>(raw_val) else {
+            let empty = fallback_workflow(&wf_id, "Media source picker is unavailable right now.");
+            let sig = create_signal(empty);
+            let noop: WorkflowActionHandler = Rc::new(|_, _| {});
+            mount_workflow_reactive(box_node, sig, noop);
+            return box_node;
+        };
+        res.host_title = None;
+
+        let wf_sig = create_signal(res);
+        let pending_act: Arc<Mutex<Option<WorkflowResource>>> = Arc::new(Mutex::new(None));
+        let act_rev = create_signal(0u64);
+        let pending_act_eff = pending_act.clone();
+        create_effect(move || {
+            let rev = act_rev.get();
+            if rev == 0 {
+                return;
+            }
+            if let Some(wf) = pending_act_eff.lock().ok().and_then(|mut g| g.take()) {
+                let done = wf
+                    .inputs
+                    .get("done")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let open_music = wf
+                    .inputs
+                    .get("open_music")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                wf_sig.set(wf);
+                if done {
+                    crate::lobby_rtc::close_tv_picker();
+                }
+                if open_music {
+                    crate::lobby_rtc::open_music_picker(true);
+                }
+            }
+        });
+
+        let pending_act_cb = pending_act.clone();
+        let on_action: WorkflowActionHandler = Rc::new(move |action_id, payload| {
+            let cur = wf_sig.get_untracked();
+            let iid = cur.instance_id.clone();
+            let prev_updated = cur.updated_at.clone();
+            if iid.is_empty() {
+                return;
+            }
+            let act_owned = action_id.to_string();
+            let slot = pending_act_cb.clone();
+            forma_core::spawn_bg(move || {
+                if crate::stack::dispatch_live_workflow_action(&iid, &act_owned, &payload) {
+                    let delays: &[u64] = &[40, 80, 140, 220, 350];
+                    for &d in delays {
+                        std::thread::sleep(Duration::from_millis(d));
+                        if let Some(updated_val) = crate::stack::find_workflow(&iid) {
+                            if let Ok(mut updated) =
+                                serde_json::from_value::<WorkflowResource>(updated_val)
+                            {
+                                updated.host_title = None;
+                                let settled =
+                                    !updated.waiting && updated.updated_at != prev_updated;
+                                if let Ok(mut g) = slot.lock() {
+                                    *g = Some(updated);
+                                }
+                                forma_core::post_ui_task(move || {
+                                    act_rev.update(|v| *v = v.wrapping_add(1));
+                                });
+                                if settled {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        });
+
+        mount_workflow_reactive(box_node, wf_sig, on_action);
+        box_node
+    }
+}
+
 /// Reactive Lobby Activity Host matching `apps/tawks/src/lib/components/lobby/workflow.svelte`:
 /// passes `{ lobby_id, niche_id }` to `workflow_start`, reacts immediately when `workflow_id`
 /// changes (e.g. picking a minigame from `wf-made-arcade-bot`), and streams live `/events` pushes!

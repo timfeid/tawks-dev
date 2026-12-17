@@ -31,7 +31,6 @@ state {
     last_seen_game_id: String = String::new(),
     layout_mode: String = "spotlight".into(),
     activity_menu_open: bool = false,
-    tv_tab: String = "live".into(),
     lobby_chat_draft: String = String::new(),
     lobby_chat_msgs: Vec<String> = Vec::new(),
     player_muted: bool = false,
@@ -188,18 +187,6 @@ derived {
     has_video: bool = crate::lobby_rtc::has_stage_video(&rtc),
     shown_activities: Vec<LobbyActivity> = rtc.activities.clone(),
     shown_all_activities: Vec<LobbyActivity> = rtc.all_activities.clone(),
-    shown_tv_games: Vec<crate::lobby_rtc::TvGameEntry> = rtc
-        .tv_games
-        .iter()
-        .filter(|gm| !(gm.league == "NHL" && !gm.channel_key.is_empty()))
-        .cloned()
-        .collect(),
-    shown_nhl_tv_games: Vec<crate::lobby_rtc::MergedNhlGame> =
-        crate::lobby_rtc::merged_nhl_games_for_state(
-            &rtc.tv_nhl_api_games,
-            &rtc.tv_nhl_live_games,
-            &rtc.tv_games,
-        ),
     shown_participants: Vec<VoiceParticipant> = {
         let _ = cosmetics_rev;
         let cur = rtc;
@@ -345,50 +332,13 @@ view {
                                 Icon("tv") .watch_hero_ico
                                 Text("The TV is off") .hero_title
                                 if rtc.tv_allowed {
-                                    Text("Put on a game or a channel and everyone here watches it with you.") .hero_sub
-                                    Button("Pick a channel", on_press: || {
+                                    Text("Pick something to watch and everyone here watches it with you.") .hero_sub
+                                    Button("Turn on TV", on_press: || {
                                         crate::lobby_rtc::open_tv_picker();
                                         rtc = crate::lobby_rtc::snapshot();
                                     }) .primary_btn
                                 } else {
                                     Text("You don't have Watch TV access on this account.") .hero_sub
-                                }
-                            }
-                            if !shown_tv_games.is_empty() || !shown_nhl_tv_games.is_empty() {
-                                Col .games_block {
-                                    Text("GAMES ON NOW AND SOON") .games_hdr
-                                    Row .games_grid {
-                                        for gm in shown_tv_games.clone() {
-                                            Row(on_press: || {
-                                                if !gm.channel_key.is_empty() {
-                                                    crate::lobby_rtc::tv_start_live_channel(&gm.channel_key);
-                                                } else if gm.prime {
-                                                    crate::lobby_rtc::tv_start_app("prime");
-                                                }
-                                                crate::tawks_runtime::toast_info(&format!("Tuning TV to {}", gm.short));
-                                            }) .game_card {
-                                                Col .game_dot [live: gm.live]
-                                                Col .game_meta {
-                                                    Text(gm.short.clone()) .game_title
-                                                    Text("{gm.league} · {gm.detail}") .game_sub
-                                                }
-                                            }
-                                        }
-                                        for entry in shown_nhl_tv_games.clone() {
-                                            Row(on_press: || {
-                                                if !rtc.tv_nhl_resolving && entry.can_watch(rtc.tv_nhl_premium) {
-                                                    crate::lobby_rtc::tv_start_merged_nhl_default(&entry, rtc.tv_nhl_premium);
-                                                    rtc = crate::lobby_rtc::snapshot();
-                                                }
-                                            }) .game_card {
-                                                Col .game_dot [live: entry.is_live()]
-                                                Col .game_meta {
-                                                    Text(entry.game.title.clone()) .game_title
-                                                    Text(entry.subtitle(rtc.tv_nhl_premium)) .game_sub
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -886,26 +836,13 @@ view {
                                             if rtc.tv_allowed {
                                                 Col(on_press: || {
                                                     ensure_joined_for_action();
-                                                    tv_tab = "live".into();
                                                     crate::lobby_rtc::open_tv_picker();
                                                     rtc = crate::lobby_rtc::snapshot();
                                                 }) .lounge_action [dim: !is_joined] {
                                                     Icon("tv") .action_ico
                                                     Col .action_copy {
-                                                        Text("Live TV") .action_title
-                                                        Text("Find a channel.") .action_text
-                                                    }
-                                                }
-                                                Col(on_press: || {
-                                                    ensure_joined_for_action();
-                                                    tv_tab = "netflix".into();
-                                                    crate::lobby_rtc::open_tv_picker();
-                                                    rtc = crate::lobby_rtc::snapshot();
-                                                }) .lounge_action [dim: !is_joined] {
-                                                    Icon("film") .action_ico
-                                                    Col .action_copy {
-                                                        Text("Netflix") .action_title
-                                                        Text("Movies and shows.") .action_text
+                                                        Text("Watch TV") .action_title
+                                                        Text("Pick something to watch.") .action_text
                                                     }
                                                 }
                                                 Col(on_press: || {
@@ -1349,7 +1286,7 @@ view {
         }
 
         if rtc.tv_picker_open {
-            TvPickerModal(is_watch_party: is_watch_party, bind tv_tab: tv_tab, bind rtc: rtc)
+            TvPickerModal(is_watch_party: is_watch_party, bind rtc: rtc)
         }
         if rtc.music_picker_open {
             MusicPickerModal(bind rtc: rtc)

@@ -7,7 +7,6 @@
 
 mod capture;
 mod livekit_room;
-mod nhl;
 mod soundhouse;
 mod studio;
 mod video;
@@ -16,14 +15,6 @@ mod video;
 #[allow(dead_code, unused_imports)]
 pub use livekit_room::e2e_watch_livekit_for_video_frame;
 pub use livekit_room::feed_mic_pcm_f32;
-#[allow(unused_imports)]
-pub use nhl::{
-    active_nhl_opposite_side, build_tv_start_nhl_payload, eastern_today_ymd,
-    eastern_ymd_from_unix_secs, fetch_nhl_streams_bg, merge_onhockey, merge_tv_nhl_games,
-    merged_nhl_games_for_state, is_valid_onhockey_flavor, parse_nhl_stream_games,
-    tv_start_merged_nhl_default, tv_start_nhl_feed, tv_start_nhl_option, MergedNhlGame,
-    NhlBroadcastOption, NhlFeedEntry, NhlStreamGameEntry,
-};
 pub use soundhouse::{reconnect_for_new_session, start_soundhouse_bridge};
 pub use studio::{
     studio_add_scene, studio_add_source, studio_bitrate_label, studio_cycle_fps,
@@ -55,26 +46,6 @@ use tokio::sync::mpsc::UnboundedSender;
 
 pub const STAGE_W: u32 = 640;
 pub const STAGE_H: u32 = 360;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TvChannelEntry {
-    pub key: String,
-    pub name: String,
-    pub number: String,
-    pub sports: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TvGameEntry {
-    pub id: String,
-    pub league: String,
-    pub title: String,
-    pub short: String,
-    pub detail: String,
-    pub live: bool,
-    pub channel_key: String,
-    pub prime: bool,
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LobbyActivity {
@@ -194,14 +165,6 @@ pub struct LobbyStateSnapshot {
     pub music_search_videos_first: bool,
     pub music_notice: String,
     pub stage_audio_key: String,
-    pub tv_channels: Vec<TvChannelEntry>,
-    pub tv_games: Vec<TvGameEntry>,
-    pub tv_nhl_live_games: Vec<NhlStreamGameEntry>,
-    pub tv_nhl_api_games: Vec<NhlStreamGameEntry>,
-    pub tv_nhl_premium: bool,
-    pub tv_nhl_loading: bool,
-    pub tv_nhl_resolving: bool,
-    pub tv_nhl_error: String,
     pub activities: Vec<LobbyActivity>,
     pub all_activities: Vec<LobbyActivity>,
     pub active_game_id: String,
@@ -328,14 +291,6 @@ impl Default for LobbyStateSnapshot {
             music_search_videos_first: false,
             music_notice: String::new(),
             stage_audio_key: "stage".into(),
-            tv_channels: Vec::new(),
-            tv_games: Vec::new(),
-            tv_nhl_live_games: Vec::new(),
-            tv_nhl_api_games: Vec::new(),
-            tv_nhl_premium: false,
-            tv_nhl_loading: false,
-            tv_nhl_resolving: false,
-            tv_nhl_error: String::new(),
             activities: Vec::new(),
             all_activities: Vec::new(),
             active_game_id: String::new(),
@@ -907,7 +862,6 @@ pub fn open_tv_picker() {
         return;
     }
     mutate_state(|s| s.tv_picker_open = true);
-    request_tv_guide();
     notify_ui_subscribers();
 }
 
@@ -1371,11 +1325,7 @@ fn sync_pip_controls_from_state() {
     } else {
         "Live Stream".into()
     };
-    let opposite_side_label = if s.tv_on && s.tv_has_remote && s.tv_source_kind == "live" {
-        active_nhl_opposite_side(&s).map(|sw| sw.0)
-    } else {
-        None
-    };
+    let opposite_side_label: Option<String> = None;
     let sub_label = if s.tv_on && !s.tv_has_remote && !s.tv_started_by.is_empty() {
         format!("· {}", s.tv_started_by)
     } else {
@@ -1458,17 +1408,13 @@ pub fn toggle_pip() {
             let vol_key = if s.tv_on { "tv" } else { "stage" };
             match action {
                 forma_core::PipControlAction::PlayPause => {
-                    if s.tv_on && s.tv_source_kind == "netflix" {
-                        let next_paused = !PIP_LOCAL_PAUSED.load(Ordering::Relaxed);
-                        PIP_LOCAL_PAUSED.store(next_paused, Ordering::SeqCst);
-                        tv_netflix_action(if next_paused { "pause" } else { "resume" });
-                    } else if s.tv_on && s.tv_source_kind == "music" {
+                    if s.tv_on && s.tv_source_kind == "music" {
                         let next_paused = !PIP_LOCAL_PAUSED.load(Ordering::Relaxed);
                         PIP_LOCAL_PAUSED.store(next_paused, Ordering::SeqCst);
                         tv_send_key("play_pause");
                     } else if s.music_on && !s.tv_on {
                         music_toggle_pause();
-                    } else if s.tv_on && s.tv_has_remote && s.tv_source_kind != "live" && s.tv_source_kind != "browser" {
+                    } else if s.tv_on && s.tv_has_remote {
                         let next_paused = !PIP_LOCAL_PAUSED.load(Ordering::Relaxed);
                         PIP_LOCAL_PAUSED.store(next_paused, Ordering::SeqCst);
                         tv_send_key("play_pause");
@@ -1515,16 +1461,12 @@ pub fn toggle_pip() {
                     notify_ui_subscribers();
                 }
                 forma_core::PipControlAction::Prev => {
-                    if s.tv_on && s.tv_source_kind == "live" {
-                        tv_step_channel(-1);
-                    } else if s.tv_on && s.tv_source_kind == "music" {
+                    if s.tv_on && s.tv_source_kind == "music" {
                         tv_music_seek(-15.0, true);
                     }
                 }
                 forma_core::PipControlAction::Next => {
-                    if s.tv_on && s.tv_source_kind == "live" {
-                        tv_step_channel(1);
-                    } else if s.tv_on && s.tv_source_kind == "music" {
+                    if s.tv_on && s.tv_source_kind == "music" {
                         tv_music_skip();
                     }
                 }
@@ -1543,12 +1485,7 @@ pub fn toggle_pip() {
                         tv_music_skip();
                     }
                 }
-                forma_core::PipControlAction::SwitchSide => {
-                    if let Some(side_sw) = active_nhl_opposite_side(&s) {
-                        tv_start_nhl_option(&side_sw.2, &side_sw.1);
-                        notify_ui_subscribers();
-                    }
-                }
+                forma_core::PipControlAction::SwitchSide => {}
                 forma_core::PipControlAction::OpenSource => {
                     open_tv_picker();
                     notify_ui_subscribers();
@@ -1617,7 +1554,6 @@ pub fn open_watch_tv() {
     mutate_state(|s| s.watch_tv_active = true);
     soundhouse::sync_active_tv_for_room();
     send_sh(json!({ "type": "tv_watch" }));
-    request_tv_guide();
     notify_ui_subscribers();
 }
 
@@ -1631,78 +1567,6 @@ pub fn close_watch_tv() {
     mutate_state(|s| s.watch_tv_active = false);
     soundhouse::sync_active_tv_for_room();
     notify_ui_subscribers();
-}
-
-pub fn request_tv_guide() {
-    let req_id = format!("g-{}", TV_REQ_SEQ.fetch_add(1, Ordering::Relaxed));
-    send_sh(json!({ "type": "tv_guide", "request_id": req_id }));
-    fetch_nhl_streams_bg(false);
-}
-
-pub fn tv_start_live_channel(channel_key: &str) {
-    let st = snapshot();
-    if st.tv_on
-        && st.tv_source_kind == "live"
-        && !st.tv_channel_key.starts_with("nhl:")
-        && st.tv_channel_key != "browser"
-        && !channel_key.starts_with("nhl:")
-        && channel_key != "browser"
-    {
-        send_sh(json!({ "type": "tv_tune", "channel": channel_key }));
-    } else {
-        send_sh(json!({
-            "type": "tv_start",
-            "source": { "kind": "live", "channel": channel_key }
-        }));
-    }
-}
-
-pub fn tv_start_netflix() {
-    send_sh(json!({
-        "type": "tv_start",
-        "source": { "kind": "netflix" }
-    }));
-}
-
-pub fn tv_step_channel(delta: i32) {
-    let st = snapshot();
-    if st.tv_channels.is_empty() {
-        request_tv_guide();
-        return;
-    }
-    let idx = st
-        .tv_channels
-        .iter()
-        .position(|c| c.name == st.tv_label)
-        .unwrap_or(0) as i32;
-    let len = st.tv_channels.len() as i32;
-    let next = ((idx + delta) % len + len) % len;
-    if let Some(ch) = st.tv_channels.get(next as usize) {
-        tv_start_live_channel(&ch.key);
-    }
-}
-
-pub fn tv_start_app(app: &str) {
-    let st = snapshot();
-    if st.tv_on && st.tv_source_kind == "shield" {
-        send_sh(json!({ "type": "tv_launch", "app": app }));
-    } else {
-        send_sh(json!({
-            "type": "tv_start",
-            "source": { "kind": "shield", "app": app }
-        }));
-    }
-}
-
-pub fn tv_start_youtube() {
-    send_sh(json!({ "type": "tv_start", "source": { "kind": "youtube" } }));
-}
-
-pub fn tv_start_browser() {
-    send_sh(json!({
-        "type": "tv_start",
-        "source": { "kind": "live", "channel": "browser" }
-    }));
 }
 
 pub fn tv_start_music() {
@@ -1864,10 +1728,6 @@ pub fn tv_music_seek(seconds: f32, relative: bool) {
 
 pub fn tv_send_key(key: &str) {
     send_sh(json!({ "type": "tv_key", "key": key }));
-}
-
-pub fn tv_netflix_action(action: &str) {
-    send_sh(json!({ "type": "tv_netflix", "control": { "action": action } }));
 }
 
 pub fn tv_stop() {

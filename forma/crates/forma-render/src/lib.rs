@@ -2884,8 +2884,8 @@ impl App {
                         }
                     }
                 } else if ctrl.has_remote && ctrl.source_kind != "stream" {
-                    // Netflix / VOD / Browser TV (`TvBar.forma:71-102`)
-                    let show_play = ctrl.source_kind != "browser";
+                    // Server-driven lobby media (`TvBar.forma`)
+                    let show_play = ctrl.source_kind != "live";
                     let btns_w = (if show_play { 3.0 } else { 2.0 }) * (btn_sz + gap_l);
                     let title_avail = (left_limit - btns_w - lx).max(0.0);
                     if title_avail >= 44.0 * scale {

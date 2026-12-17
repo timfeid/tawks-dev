@@ -4,6 +4,7 @@
 
 use crate::lobby_rtc::LobbyStateSnapshot;
 use crate::voice::{PlayerVolumeSlider, PlayerVolumeSliderProps};
+use crate::workflows::{TvWorkflowBox, TvWorkflowBoxProps};
 
 props {
     bind rtc: LobbyStateSnapshot,
@@ -17,6 +18,17 @@ props {
 
 state {
     queue_open: bool = false,
+    remote_open: bool = false,
+}
+
+derived {
+    remote_lobby_id: String = if rtc.watch_tv_active {
+        "watch-tv".to_string()
+    } else if !rtc.joined_lobby_id.is_empty() {
+        rtc.joined_lobby_id.clone()
+    } else {
+        rtc.viewing_lobby_id.clone()
+    },
 }
 
 view {
@@ -114,7 +126,26 @@ view {
             }
         }
 
-        Row .tv_bar [open: queue_open] {
+        if remote_open && rtc.tv_allowed && rtc.tv_has_remote && rtc.tv_source_kind != "music" {
+            Row .queue_pop_row {
+                Col .remote_pop {
+                    Row .q_hdr {
+                        Text("REMOTE") .q_sec_lbl
+                        Row(on_press: || remote_open = false) .q_close_btn {
+                            Icon("x") .q_close_ico
+                        }
+                    }
+                    Col .remote_wf_body {
+                        TvWorkflowBox(
+                            workflow_id: "wf-lobby.tv.remote-",
+                            lobby_id: remote_lobby_id.clone(),
+                        )
+                    }
+                }
+            }
+        }
+
+        Row .tv_bar [open: queue_open || remote_open] {
             Row .tv_bar_left {
                 if rtc.tv_source_kind == "music" {
                     Row(on_press: || {
@@ -136,50 +167,16 @@ view {
                     }
                 } else {
                     if rtc.tv_allowed && rtc.tv_has_remote {
-                        if rtc.tv_source_kind == "live" {
-                            Row(on_press: || crate::lobby_rtc::tv_step_channel(-1)) .tv_ghost_icon {
-                                Icon("chevron-down") .tv_ghost_ico
-                            }
-                            Row(on_press: || {
-                                crate::lobby_rtc::open_tv_picker();
-                                rtc = crate::lobby_rtc::snapshot();
-                            }) .tv_ghost_btn {
-                                Text(if rtc.tv_label.is_empty() { "Channels".to_string() } else { rtc.tv_label.clone() }) .tv_bar_title
-                                Icon("chevron-down") .tv_chev_sm
-                            }
-                            Row(on_press: || crate::lobby_rtc::tv_step_channel(1)) .tv_ghost_icon {
-                                Icon("chevron-up") .tv_ghost_ico
-                            }
-                            for side_sw in crate::lobby_rtc::active_nhl_opposite_side(&rtc).into_iter() {
-                                Row(on_press: || {
-                                    crate::lobby_rtc::tv_start_nhl_option(&side_sw.2, &side_sw.1);
-                                    rtc = crate::lobby_rtc::snapshot();
-                                }) .tv_side_switch {
-                                    Icon("repeat") .tv_chev_sm
-                                    Text(side_sw.0.clone()) .tv_side_txt
-                                }
-                            }
-                        } else {
-                            if rtc.tv_source_kind == "netflix" {
-                                Row(on_press: || crate::lobby_rtc::tv_netflix_action("pause")) .tv_ghost_icon {
-                                    Icon("pause") .tv_ghost_ico
-                                }
-                                Row(on_press: || crate::lobby_rtc::tv_netflix_action("resume")) .tv_ghost_icon {
-                                    Icon("play") .tv_ghost_ico
-                                }
-                            } else {
-                                if rtc.tv_source_kind != "browser" {
-                                    Row(on_press: || crate::lobby_rtc::tv_send_key("play_pause")) .tv_ghost_icon {
-                                        Icon("play") .tv_ghost_ico
-                                    }
-                                }
-                            }
+                        Row(on_press: || remote_open = !remote_open) .tv_ghost_btn [active: remote_open] {
+                            Icon("sliders-horizontal") .tv_ghost_ico [active: remote_open]
+                            Text("Remote") .tv_ghost_txt
                         }
                     }
                 }
 
                 if rtc.tv_allowed && rtc.tv_has_remote {
                     Row(on_press: || {
+                        remote_open = false;
                         crate::lobby_rtc::open_tv_picker();
                         rtc = crate::lobby_rtc::snapshot();
                     }) .tv_ghost_btn {
@@ -188,6 +185,7 @@ view {
                     }
                     Row(on_press: || {
                         queue_open = false;
+                        remote_open = false;
                         crate::lobby_rtc::tv_stop();
                         rtc = crate::lobby_rtc::snapshot();
                     }) .tv_ghost_icon {
@@ -235,6 +233,10 @@ view {
 
 style {
     .tv_bar_wrap { w: fill; gap: 6 }
+    .remote_pop {
+        w: 380; h: 320; radius: 12; bg: #141416f2; border: 1 #27272a; pad: (12, 12); gap: 8; overflow: clip
+    }
+    .remote_wf_body { w: fill; h: fill; overflow: clip }
     .tv_bar {
         w: fill; pad: (6, 10); gap: 8; align: center; justify: between
         bg: #000000b3; opacity: 0.0; animate: 140ms

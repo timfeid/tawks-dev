@@ -165,8 +165,77 @@ fn resolve_or_download_core(
         return Ok(path);
     }
     Err(format!(
-        "Missing {os} libretro core matching '{core_prefix}' in ~/.tawks/emu/cores/ or /nas/roms/cores/"
+        "Missing {os} libretro core matching '{core_prefix}' in ~/.tawks/emu/cores/"
     ))
+}
+
+/// Acquires the ROM and matching libretro core needed to join an online room:
+/// 1) Local library cache hit by SHA-256,
+/// 2) Host's ephemerally shared room ROM (`/party/emu/rooms/:id/rom`) — works without server library permission,
+/// 3) Private server ROM catalog (when the user has permission).
+fn acquire_room_rom_and_core(
+    lib: &EmuLibrary,
+    api_base: &str,
+    rm: &RemoteOnlineRoom,
+    cat: &RemoteCatalog,
+    token: Option<&str>,
+) -> Result<(PathBuf, PathBuf, Option<String>, String), String> {
+    let mut rom_id_out = rm.rom_id.clone();
+    let mut title_out = rm.rom_title.clone();
+    let mut fallback_core = rm.core_id.clone();
+
+    let rom_path = if !rm.rom_sha256.is_empty() {
+        lib.scan()
+            .into_iter()
+            .find(|e| e.rom_sha256.eq_ignore_ascii_case(&rm.rom_sha256))
+            .and_then(|e| e.rom_path)
+    } else {
+        None
+    };
+
+    let rom_path = match rom_path {
+        Some(local) => local,
+        None if rm.has_shared_rom => {
+            let (p, _) = lib.download_shared_room_rom(
+                api_base,
+                token,
+                &rm.id,
+                rm.rom_filename.as_deref(),
+                (!rm.rom_sha256.is_empty()).then_some(rm.rom_sha256.as_str()),
+            )?;
+            p
+        }
+        None => {
+            let found = cat.roms.iter().find(|r| {
+                rm.rom_id.as_deref() == Some(r.id.as_str())
+                    || r.sha256.as_deref() == Some(rm.rom_sha256.as_str())
+                    || r.title == rm.rom_title
+            });
+            let Some(rom_item) = found else {
+                return Err(format!(
+                    "Waiting for host to share '{}' (or load a local copy)",
+                    rm.rom_title
+                ));
+            };
+            rom_id_out = Some(rom_item.id.clone());
+            title_out = rom_item.title.clone();
+            fallback_core = rom_item.recommended_core.clone();
+            let (p, _) = lib.download_verified_with_auth(
+                &rom_item.download_url,
+                token,
+                &lib.roms_dir,
+                &rom_item.filename,
+                (!rm.rom_sha256.is_empty()).then_some(rm.rom_sha256.as_str()),
+            )?;
+            p
+        }
+    };
+
+    let detected_core = ConsolePlatform::detect_for_path(&rom_path)
+        .map(|p| p.recommended_core_prefix().to_string())
+        .unwrap_or(fallback_core);
+    let core_path = resolve_or_download_core(lib, &detected_core, &cat.cores, token)?;
+    Ok((rom_path, core_path, rom_id_out, title_out))
 }
 
 fn ensure_emu_styles() {
@@ -1222,7 +1291,7 @@ impl EmuPane {
             } else if in_lobby {
                 "Waiting for lobby activity host to start a game…".into()
             } else {
-                "60fps local emulation • Zero-config WebRTC rollback, Byron /nas/roms, Shared Saves & Tiny Replays!".into()
+                "60fps local emulation • Zero-config WebRTC rollback, Peer ROM Sharing, Shared Saves & Tiny Replays!".into()
             },
             ..Default::default()
         });
@@ -1241,7 +1310,7 @@ impl EmuPane {
         let pads_shared: Arc<Mutex<(PadState, PadState)>> =
             Arc::new(Mutex::new((PadState::default(), PadState::default())));
 
-        let fetch_byron = {
+        let fetch_remote = {
             let api = api_base.clone();
             move |query: String| {
                 let api = api.clone();
@@ -1263,16 +1332,23 @@ impl EmuPane {
                     post_ui_task(move || {
                         match cat_res {
                             Ok(cat) => {
-                                let msg = format!(
-                                    "{} games • {} cores available",
-                                    cat.roms.len(),
-                                    cat.cores.len(),
-                                );
+                                let msg = if cat.has_library || !cat.roms.is_empty() {
+                                    format!(
+                                        "{} games • {} cores available",
+                                        cat.roms.len(),
+                                        cat.cores.len(),
+                                    )
+                                } else {
+                                    format!(
+                                        "{} cores ready • Use 'Load ROM...' or join a friend's shared room.",
+                                        cat.cores.len(),
+                                    )
+                                };
                                 nas_catalog_sig.set(cat);
                                 nas_status_sig.set(msg);
                             }
                             Err(_) => {
-                                nas_status_sig.set("Remote ROM library offline — local ROMs ready above.".into());
+                                nas_status_sig.set("Server library offline — use 'Load ROM...' or local ROMs above.".into());
                             }
                         }
                         if let Ok(rooms) = rooms_res {
@@ -1286,7 +1362,7 @@ impl EmuPane {
             }
         };
 
-        fetch_byron(String::new());
+        fetch_remote(String::new());
 
         // ── Tawks-native Header bar (48px + 1px divider, matching Builder/Lobby/Chat) ──
         let header = el_row();
@@ -1411,17 +1487,19 @@ impl EmuPane {
         let side_scroll = el_scroll();
         let side_tab_host = el_col();
 
-        // Tab 0: Games (Local ready games + Byron NAS catalog)
+        // Tab 0: Games (Local ready games + Server catalog)
         let games_tab_col = el_col();
         let lib_card = el_col();
         let lib_hdr_row = el_row();
         let lib_hdr = el_text("Ready to Play");
+        let lib_hdr_btns = el_row();
+        let load_rom_btn = el_button("Load ROM...");
         let rescan_btn = el_button("Rescan");
         let rom_list_box = el_col();
 
         let nas_card = el_col();
         let nas_hdr_row = el_row();
-        let nas_hdr = el_text("NAS Library");
+        let nas_hdr = el_text("Server Library");
         let nas_refresh_btn = el_button("Refresh");
         let nas_search_in = el_input();
         let nas_status_txt = el_text("");
@@ -1558,10 +1636,14 @@ impl EmuPane {
             ui.add_class(lib_card, "emu::card");
             ui.add_class(lib_hdr_row, "emu::stat_row");
             ui.add_class(lib_hdr, "emu::card_title");
+            ui.add_class(lib_hdr_btns, "emu::inline_row");
+            ui.add_class(load_rom_btn, "emu::ghost_btn");
             ui.add_class(rescan_btn, "emu::ghost_btn");
             ui.add_class(rom_list_box, "emu::side_col");
+            ui.append_child(lib_hdr_btns, load_rom_btn);
+            ui.append_child(lib_hdr_btns, rescan_btn);
             ui.append_child(lib_hdr_row, lib_hdr);
-            ui.append_child(lib_hdr_row, rescan_btn);
+            ui.append_child(lib_hdr_row, lib_hdr_btns);
             ui.append_child(lib_card, lib_hdr_row);
             ui.append_child(lib_card, rom_list_box);
 
@@ -1814,13 +1896,87 @@ impl EmuPane {
                 }
             });
 
-            let fb0 = fetch_byron.clone();
+            let fb0 = fetch_remote.clone();
             ui.set_on_press(replay_ref_btn, move || fb0(nas_search_sig.get_untracked()));
-            let fb1 = fetch_byron.clone();
+            let fb1 = fetch_remote.clone();
             ui.set_on_press(nas_refresh_btn, move || fb1(nas_search_sig.get_untracked()));
-            let fb2 = fetch_byron.clone();
+            let fb2 = fetch_remote.clone();
             ui.set_on_submit(nas_search_in, move || fb2(nas_search_sig.get_untracked()));
             ui.set_on_press(rescan_btn, move || local_roms_sig.set(EmuLibrary::default().scan()));
+
+            let tx_pick = cmd_tx.clone();
+            let api_pick = api_base.clone();
+            ui.set_on_press(load_rom_btn, move || {
+                let tx_p = tx_pick.clone();
+                let api_p = api_pick.clone();
+                let cat_now = nas_catalog_sig.get_untracked();
+                crate::attachments::open_file_picker(move |paths| {
+                    let Some(rom_path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let Some(plat) = ConsolePlatform::detect_for_path(&rom_path) else {
+                        crate::tawks_runtime::toast_error(
+                            "Unsupported ROM file (supports .nes, .sfc/.smc, .gb/.gbc, .gba, .md/.gen, .z64/.n64, .zip)",
+                        );
+                        return;
+                    };
+                    let title = rom_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Local ROM")
+                        .to_string();
+                    post_ui_task({
+                        let t = title.clone();
+                        move || {
+                            nas_status_sig.set(format!(
+                                "Preparing {} ({})...",
+                                t,
+                                plat.recommended_core_prefix()
+                            ));
+                        }
+                    });
+                    forma_core::spawn_bg(move || {
+                        let lib = EmuLibrary::default();
+                        let tok = crate::stack::access_token();
+                        let cores = if !cat_now.cores.is_empty() {
+                            cat_now.cores
+                        } else {
+                            lib.fetch_remote_catalog(&api_p, tok.as_deref(), None)
+                                .map(|c| c.cores)
+                                .unwrap_or_default()
+                        };
+                        match resolve_or_download_core(
+                            &lib,
+                            plat.recommended_core_prefix(),
+                            &cores,
+                            tok.as_deref(),
+                        ) {
+                            Ok(core_path) => {
+                                let t = title.clone();
+                                if let Ok(g) = tx_p.lock() {
+                                    let _ = g.send(EmuCmd::LoadRom {
+                                        core_path,
+                                        rom_path,
+                                        rom_id: None,
+                                        title: t.clone(),
+                                    });
+                                }
+                                let scanned = lib.scan();
+                                post_ui_task(move || {
+                                    local_roms_sig.set(scanned);
+                                    nas_status_sig.set(format!("Loaded {t} — go online to share with friends!"));
+                                });
+                            }
+                            Err(e) => {
+                                crate::tawks_runtime::toast_error(&format!("Core error: {e}"));
+                                post_ui_task(move || {
+                                    nas_status_sig.set(format!("Missing core: {e}"));
+                                });
+                            }
+                        }
+                    });
+                });
+            });
         });
 
         // Sidebar tab switcher + collapsible drawer
@@ -2042,6 +2198,7 @@ impl EmuPane {
 
         // Reactive Active Online Rooms (Join as P2 OR Watch as Zero-Video Spectator!)
         let cmd_tx_rooms = cmd_tx.clone();
+        let api_rooms = api_base.clone();
         create_effect(move || {
             let rooms = active_rooms_sig.get();
             let catalog = nas_catalog_sig.get_untracked();
@@ -2056,7 +2213,12 @@ impl EmuPane {
             });
             for rm in rooms {
                 let row = el_col();
-                let t = el_text(format!("{} — {}", rm.host_name, rm.rom_title));
+                let room_label = if rm.has_shared_rom {
+                    format!("{} — {} • Shared ROM", rm.host_name, rm.rom_title)
+                } else {
+                    format!("{} — {}", rm.host_name, rm.rom_title)
+                };
+                let t = el_text(room_label);
                 let btn_row = el_row();
                 let join_p2_b = el_button("Join P2");
                 let watch_b = el_button("Spectate (0-Video)");
@@ -2076,6 +2238,7 @@ impl EmuPane {
                         let tx = cmd_tx_rooms.clone();
                         let rm_c = rm.clone();
                         let cat_c = catalog.clone();
+                        let api_c = api_rooms.clone();
                         ui.set_on_press(btn, move || {
                             if rm_c.core_id == tawks_emu::builtin_core::BUILTIN_CORE_ID {
                                 if let Ok(g) = tx.lock() {
@@ -2096,51 +2259,51 @@ impl EmuPane {
                             let tx_bg = tx.clone();
                             let rm_bg = rm_c.clone();
                             let cat_bg = cat_c.clone();
+                            let api_bg_j = api_c.clone();
                             nas_status_sig.set(format!(
-                                "Fetching '{}' from Byron...",
-                                rm_bg.rom_title
+                                "Fetching '{}'{}...",
+                                rm_bg.rom_title,
+                                if rm_bg.has_shared_rom { " from host" } else { "" }
                             ));
                             std::thread::spawn(move || {
                                 let lib = EmuLibrary::default();
                                 let token = crate::stack::access_token();
-                                let found = cat_bg.roms.iter().find(|r| {
-                                    rm_bg.rom_id.as_deref() == Some(r.id.as_str())
-                                        || r.sha256.as_deref() == Some(rm_bg.rom_sha256.as_str())
-                                });
-                                let Some(rom_item) = found else {
-                                    return;
+                                let cat_eff = if !cat_bg.cores.is_empty() || !cat_bg.roms.is_empty()
+                                {
+                                    cat_bg
+                                } else {
+                                    lib.fetch_remote_catalog(&api_bg_j, token.as_deref(), None)
+                                        .unwrap_or_default()
                                 };
-                                let dl = lib.download_verified_with_auth(
-                                    &rom_item.download_url,
-                                    token.as_deref(),
-                                    &lib.roms_dir,
-                                    &rom_item.filename,
-                                    Some(&rm_bg.rom_sha256),
-                                );
-                                let detected_core = dl
-                                    .as_ref()
-                                    .ok()
-                                    .and_then(|(rp, _)| ConsolePlatform::detect_for_path(rp))
-                                    .map(|p| p.recommended_core_prefix().to_string())
-                                    .unwrap_or_else(|| rom_item.recommended_core.clone());
-                                let core = resolve_or_download_core(
+                                match acquire_room_rom_and_core(
                                     &lib,
-                                    &detected_core,
-                                    &cat_bg.cores,
+                                    &api_bg_j,
+                                    &rm_bg,
+                                    &cat_eff,
                                     token.as_deref(),
-                                );
-                                if let (Ok((rom_path, _)), Ok(core_path)) = (dl, core) {
-                                    if let Ok(g) = tx_bg.lock() {
-                                        let _ = g.send(EmuCmd::LoadAndJoinRoom {
-                                            core_path: Some(core_path),
-                                            rom_path: Some(rom_path),
-                                            rom_id: Some(rom_item.id.clone()),
-                                            title: rom_item.title.clone(),
-                                            room_id: rm_bg.id.clone(),
-                                            host_addr: rm_bg.host_addr.clone(),
-                                            use_webrtc: rm_bg.webrtc_signaling,
-                                            spectator,
-                                            input_delay: rm_bg.input_delay,
+                                ) {
+                                    Ok((rom_path, core_path, rom_id, title)) => {
+                                        if let Ok(g) = tx_bg.lock() {
+                                            let _ = g.send(EmuCmd::LoadAndJoinRoom {
+                                                core_path: Some(core_path),
+                                                rom_path: Some(rom_path),
+                                                rom_id,
+                                                title: title.clone(),
+                                                room_id: rm_bg.id.clone(),
+                                                host_addr: rm_bg.host_addr.clone(),
+                                                use_webrtc: rm_bg.webrtc_signaling,
+                                                spectator,
+                                                input_delay: rm_bg.input_delay,
+                                            });
+                                        }
+                                        post_ui_task(move || {
+                                            nas_status_sig.set(format!("Joined {title}!"));
+                                        });
+                                    }
+                                    Err(err) => {
+                                        crate::tawks_runtime::toast_error(&err);
+                                        post_ui_task(move || {
+                                            nas_status_sig.set(err);
                                         });
                                     }
                                 }
@@ -2151,7 +2314,7 @@ impl EmuPane {
             }
         });
 
-        // Reactive Replay Vault list (Byron `/party/emu/replays`)
+        // Reactive Replay Vault list (`/party/emu/replays`)
         let cmd_tx_rep = cmd_tx.clone();
         create_effect(move || {
             let reps = replays_sig.get();
@@ -2202,7 +2365,7 @@ impl EmuPane {
             }
         });
 
-        // Reactive Byron `/nas/roms` browser
+        // Reactive Server ROM browser
         let cmd_tx_nas = cmd_tx.clone();
         create_effect(move || {
             let cat: RemoteCatalog = nas_catalog_sig.get();
@@ -2238,7 +2401,7 @@ impl EmuPane {
                         let item_bg = item_c.clone();
                         let cores_bg = cores_c.clone();
                         let tx_bg = tx.clone();
-                        nas_status_sig.set(format!("Downloading {} from Byron...", item_bg.title));
+                        nas_status_sig.set(format!("Downloading {}...", item_bg.title));
                         std::thread::spawn(move || {
                             let lib = EmuLibrary::default();
                             let token = crate::stack::access_token();
@@ -2445,50 +2608,36 @@ impl EmuPane {
                                                 .fetch_remote_catalog(&api_follow, tok.as_deref(), None)
                                                 .ok();
                                         }
-                                        if let Some(cat) = cached_cat.as_ref() {
-                                            let found = cat.roms.iter().find(|r| {
-                                                rm.rom_id.as_deref() == Some(r.id.as_str())
-                                                    || r.sha256.as_deref() == Some(rm.rom_sha256.as_str())
-                                                    || r.title == rm.rom_title
-                                            });
-                                            if let Some(rom_item) = found {
-                                                let title_dl = rom_item.title.clone();
-                                                post_ui_task(move || {
-                                                    nas_status_sig.set(format!(
-                                                        "Joining host's game: {title_dl}…"
-                                                    ));
+                                        let cat_ref = cached_cat.clone().unwrap_or_default();
+                                        let title_dl = rm.rom_title.clone();
+                                        post_ui_task(move || {
+                                            nas_status_sig.set(format!(
+                                                "Joining host's game: {title_dl}…"
+                                            ));
+                                        });
+                                        if let Ok((rom_path, core_path, rom_id, title)) =
+                                            acquire_room_rom_and_core(
+                                                &lib,
+                                                &api_follow,
+                                                &rm,
+                                                &cat_ref,
+                                                tok.as_deref(),
+                                            )
+                                        {
+                                            if let Ok(g) = tx_follow.lock() {
+                                                let _ = g.send(EmuCmd::LoadAndJoinRoom {
+                                                    core_path: Some(core_path),
+                                                    rom_path: Some(rom_path),
+                                                    rom_id,
+                                                    title,
+                                                    room_id: rm.id.clone(),
+                                                    host_addr: rm.host_addr.clone(),
+                                                    use_webrtc: rm.webrtc_signaling,
+                                                    spectator: false,
+                                                    input_delay: rm.input_delay,
                                                 });
-                                                let dl = lib.download_verified_with_auth(
-                                                    &rom_item.download_url,
-                                                    tok.as_deref(),
-                                                    &lib.roms_dir,
-                                                    &rom_item.filename,
-                                                    Some(&rm.rom_sha256),
-                                                );
-                                                let core = resolve_or_download_core(
-                                                    &lib,
-                                                    &rom_item.recommended_core,
-                                                    &cat.cores,
-                                                    tok.as_deref(),
-                                                );
-                                                if let (Ok((rom_path, _)), Ok(core_path)) = (dl, core)
-                                                {
-                                                    if let Ok(g) = tx_follow.lock() {
-                                                        let _ = g.send(EmuCmd::LoadAndJoinRoom {
-                                                            core_path: Some(core_path),
-                                                            rom_path: Some(rom_path),
-                                                            rom_id: Some(rom_item.id.clone()),
-                                                            title: rom_item.title.clone(),
-                                                            room_id: rm.id.clone(),
-                                                            host_addr: rm.host_addr.clone(),
-                                                            use_webrtc: rm.webrtc_signaling,
-                                                            spectator: false,
-                                                            input_delay: rm.input_delay,
-                                                        });
-                                                    }
-                                                    joined_sig = Some(sig);
-                                                }
                                             }
+                                            joined_sig = Some(sig);
                                         }
                                     }
                                 }
@@ -2511,7 +2660,7 @@ impl EmuPane {
         let pads_bg = pads_shared.clone();
         let api_bg = api_base.clone();
         let lobby_room_bg = lobby_room_id.clone();
-        let refresh_after_replay = fetch_byron.clone();
+        let refresh_after_replay = fetch_remote.clone();
         std::thread::Builder::new()
             .name(format!("tawks-emu-loop-{gen_id}"))
             .spawn(move || {
@@ -2529,6 +2678,7 @@ impl EmuPane {
                     trophies.extend_rules(lib.fetch_trophy_rules(&api_bg, tok.as_deref()));
                 }
                 let mut current_rom_id: Option<String> = None;
+                let mut current_rom_path: Option<PathBuf> = None;
                 let mut active_drive_id = "public".to_string();
                 let mut active_drive_name = "Public".to_string();
                 let mut host_desc: Option<OnlineRoomDescriptor> = None;
@@ -2539,7 +2689,7 @@ impl EmuPane {
                 let mut replay_player: Option<(ReplayPlayer, String)> = None;
                 let mut last_trophy = String::new();
                 let mut status_line =
-                    "60fps local emulation • Zero-config WebRTC rollback, Byron /nas/roms, Shared Saves & Tiny Replays!"
+                    "60fps local emulation • Zero-config WebRTC rollback, Peer ROM Sharing, Shared Saves & Tiny Replays!"
                         .to_string();
 
                 let start_webrtc_host = |session: &mut RollbackSession<Box<dyn EmuCore>>,
@@ -2547,6 +2697,7 @@ impl EmuPane {
                                              published_room_id: &mut Option<String>,
                                              host_desc: &mut Option<OnlineRoomDescriptor>,
                                              current_rom_id: &Option<String>,
+                                             current_rom_path: &Option<PathBuf>,
                                              status_line: &mut String| {
                     if let Some(h) = rtc_handle.take() {
                         h.stop();
@@ -2565,6 +2716,10 @@ impl EmuPane {
                         connect_webrtc_transport(&api_bg, &room_id, true, false, tok.clone());
                     let desc = session.enable_online_with_transport(Box::new(tr), 1);
                     *rtc_handle = Some(handle);
+                    let rom_filename = current_rom_path
+                        .as_deref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str());
                     if let Ok(room) = lib.publish_online_room(
                         &api_bg,
                         tok.as_deref(),
@@ -2572,6 +2727,7 @@ impl EmuPane {
                         current_rom_id.as_deref(),
                         &desc.rom_title,
                         &desc.rom_sha256,
+                        rom_filename,
                         &desc.core_id,
                         &desc.core_sha256,
                         &desc.host_addr,
@@ -2579,14 +2735,30 @@ impl EmuPane {
                         desc.current_frame,
                         desc.input_delay,
                     ) {
+                        let rid = room.id.clone();
                         *published_room_id = Some(room.id);
+                        if let Some(rp) = current_rom_path.clone() {
+                            let api_u = api_bg.clone();
+                            let tok_u = tok.clone();
+                            std::thread::spawn(move || {
+                                let lib_u = EmuLibrary::default();
+                                let _ = lib_u.upload_shared_room_rom(
+                                    &api_u,
+                                    tok_u.as_deref(),
+                                    &rid,
+                                    &rp,
+                                );
+                            });
+                        }
                     }
                     *host_desc = Some(desc);
                     *status_line = if is_lobby_host {
                         format!(
-                            "Hosting lobby ({}) — teammates auto-join!",
+                            "Hosting lobby ({}) — ROM shared, teammates auto-join!",
                             session.core.rom_title()
                         )
+                    } else if current_rom_path.is_some() {
+                        "Online WebRTC P2P Host active — ROM shared with joining peers!".into()
                     } else {
                         "Online WebRTC P2P Host active — zero port forwarding needed!".into()
                     };
@@ -2608,6 +2780,7 @@ impl EmuPane {
                                     core.sample_rate()
                                 );
                                 session = RollbackSession::new_solo(Box::new(core));
+                                current_rom_path = Some(PathBuf::from(&rom_env));
                                 status_line = format!("Loaded {title} via libretro!");
                             }
                             Err(err) => {
@@ -2662,6 +2835,7 @@ impl EmuPane {
                         &mut published_room_id,
                         &mut host_desc,
                         &current_rom_id,
+                        &current_rom_path,
                         &mut status_line,
                     );
                 }
@@ -2694,6 +2868,7 @@ impl EmuPane {
                                 session = RollbackSession::new_solo(Box::new(HyperPuckCore::new()));
                                 trophies.reset_ram_history();
                                 current_rom_id = None;
+                                current_rom_path = None;
                                 host_desc = None;
                                 if keep_hosting && !cfg!(test) {
                                     start_webrtc_host(
@@ -2702,6 +2877,7 @@ impl EmuPane {
                                         &mut published_room_id,
                                         &mut host_desc,
                                         &current_rom_id,
+                                        &current_rom_path,
                                         &mut status_line,
                                     );
                                 } else {
@@ -2736,7 +2912,7 @@ impl EmuPane {
                                     RollbackSession::new_solo(Box::new(HyperPuckCore::new()));
                                 match LibretroCore::load(&core_path, &rom_path, &lib.saves_dir) {
                                     Ok(mut core) => {
-                                        // Auto-load Friend-Group Drive SRAM from Byron (or local cache)
+                                        // Auto-load Friend-Group Drive SRAM (or local cache)
                                         let tok = crate::stack::access_token();
                                         if let Some(sram) = lib.fetch_drive_sram(
                                             &api_bg,
@@ -2749,6 +2925,7 @@ impl EmuPane {
                                         session = RollbackSession::new_solo(Box::new(core));
                                         trophies.reset_ram_history();
                                         current_rom_id = rom_id;
+                                        current_rom_path = Some(rom_path.clone());
                                         host_desc = None;
                                         if keep_hosting && !cfg!(test) {
                                             start_webrtc_host(
@@ -2757,6 +2934,7 @@ impl EmuPane {
                                                 &mut published_room_id,
                                                 &mut host_desc,
                                                 &current_rom_id,
+                                                &current_rom_path,
                                                 &mut status_line,
                                             );
                                         } else {
@@ -2789,6 +2967,7 @@ impl EmuPane {
                                 // Drop any active libretro core BEFORE loading the joined ROM.
                                 session =
                                     RollbackSession::new_solo(Box::new(HyperPuckCore::new()));
+                                let joined_rom_path = rom_path.clone();
                                 let loaded_ok = if let (Some(cp), Some(rp)) = (core_path, rom_path)
                                 {
                                     match LibretroCore::load(&cp, &rp, &lib.saves_dir) {
@@ -2808,6 +2987,7 @@ impl EmuPane {
                                 };
                                 if loaded_ok {
                                     current_rom_id = rom_id;
+                                    current_rom_path = joined_rom_path;
                                     host_desc = None;
                                     if use_webrtc {
                                         let tok = crate::stack::access_token();
@@ -2849,6 +3029,7 @@ impl EmuPane {
                                     &mut published_room_id,
                                     &mut host_desc,
                                     &current_rom_id,
+                                    &current_rom_path,
                                     &mut status_line,
                                 );
                             }
@@ -2859,6 +3040,10 @@ impl EmuPane {
                                 match session.enable_online_udp("0.0.0.0:0", 1) {
                                     Ok(desc) => {
                                         let tok = crate::stack::access_token();
+                                        let rom_filename = current_rom_path
+                                            .as_deref()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|s| s.to_str());
                                         if let Ok(room) = lib.publish_online_room(
                                             &api_bg,
                                             tok.as_deref(),
@@ -2866,6 +3051,7 @@ impl EmuPane {
                                             current_rom_id.as_deref(),
                                             &desc.rom_title,
                                             &desc.rom_sha256,
+                                            rom_filename,
                                             &desc.core_id,
                                             &desc.core_sha256,
                                             &desc.host_addr,
@@ -2873,7 +3059,21 @@ impl EmuPane {
                                             desc.current_frame,
                                             desc.input_delay,
                                         ) {
+                                            let rid = room.id.clone();
                                             published_room_id = Some(room.id);
+                                            if let Some(rp) = current_rom_path.clone() {
+                                                let api_u = api_bg.clone();
+                                                let tok_u = tok.clone();
+                                                std::thread::spawn(move || {
+                                                    let lib_u = EmuLibrary::default();
+                                                    let _ = lib_u.upload_shared_room_rom(
+                                                        &api_u,
+                                                        tok_u.as_deref(),
+                                                        &rid,
+                                                        &rp,
+                                                    );
+                                                });
+                                            }
                                         }
                                         status_line = format!("LAN UDP Host on {}", desc.host_addr);
                                         host_desc = Some(desc);
@@ -3041,7 +3241,7 @@ impl EmuPane {
                                     ) {
                                         Ok(entry) => {
                                             status_line = format!(
-                                                "Saved Tiny Replay ({} for {:.1}s) to Byron Replay Vault!",
+                                                "Saved Tiny Replay ({} for {:.1}s) to Replay Vault!",
                                                 format_bytes(entry.size_bytes),
                                                 frames as f32 / 60.0
                                             );

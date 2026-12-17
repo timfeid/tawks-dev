@@ -4,7 +4,7 @@ use super::livekit_room::send_rtc;
 use super::{
     clear_joined_lobby_local, clear_remote_video_tracks, leave_lobby, mutate_state,
     notify_ui_subscribers, refresh_activities, refresh_lobby_page_bg, refresh_lobby_panel_bg,
-    request_tv_guide, snapshot, LobbyActivity, RtcCmd, TvChannelEntry, TvGameEntry, SH_STARTED,
+    snapshot, LobbyActivity, RtcCmd, SH_STARTED,
     SH_TX,
 };
 use crate::sounds;
@@ -372,32 +372,23 @@ pub(super) fn send_sh(msg: Value) {
 }
 
 fn parse_tv_source_label(source: &Value) -> String {
-    match source.get("kind").and_then(|v| v.as_str()).unwrap_or("") {
-        "live" => source
-            .pointer("/channel/name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Live TV")
-            .to_string(),
-        "netflix" => source
-            .pointer("/media/title")
-            .and_then(|v| v.as_str())
-            .map(|t| format!("Netflix · {t}"))
-            .unwrap_or_else(|| "Netflix".into()),
-        "youtube" => "YouTube".into(),
-        "browser" => "Browser".into(),
-        "shield" => match source.get("app").and_then(|v| v.as_str()) {
-            Some("prime") => "Prime Video".into(),
-            Some("youtube") => "YouTube".into(),
-            Some("plex") => "Plex".into(),
-            _ => "Shield TV".into(),
-        },
-        "music" => source
+    if let Some(label) = source.get("label").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        return label.to_string();
+    }
+    if let Some(ch_name) = source.pointer("/channel/name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        return ch_name.to_string();
+    }
+    if let Some(title) = source.pointer("/media/title").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        return title.to_string();
+    }
+    if source.get("kind").and_then(|v| v.as_str()) == Some("music") {
+        return source
             .pointer("/now/track/title")
             .and_then(|v| v.as_str())
-            .map(|t| format!("Music TV · {t}"))
-            .unwrap_or_else(|| "Music Videos".into()),
-        _ => "Lobby TV".into(),
+            .map(|t| format!("Music · {t}"))
+            .unwrap_or_else(|| "Music Videos".into());
     }
+    "Lobby TV".into()
 }
 
 fn resolve_activity_label(activities: &[LobbyActivity], wf_id: &str) -> String {
@@ -535,8 +526,6 @@ fn handle_soundhouse_incoming(v: &Value) {
             }));
             sync_active_tv_for_room();
             sync_active_music_for_room();
-            // Pre-load TV guide channels and lobby page (saved custom name, banner, look) on join!
-            request_tv_guide();
             super::refresh_lobby_page_bg(&lobby_id);
             notify_ui_subscribers();
             if !token.is_empty() && !server_url.is_empty() {
@@ -924,79 +913,6 @@ fn handle_soundhouse_incoming(v: &Value) {
                 notify_ui_subscribers();
             }
         }
-        "tv_guide" => {
-            let mut chs = Vec::new();
-            if let Some(arr) = v.get("channels").and_then(|x| x.as_array()) {
-                for c in arr {
-                    let key = c.get("key").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let name = c.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    if key.is_empty() || name.is_empty() {
-                        continue;
-                    }
-                    chs.push(TvChannelEntry {
-                        key,
-                        name,
-                        number: c
-                            .get("number")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        sports: c.get("sports").and_then(|x| x.as_bool()).unwrap_or(false),
-                    });
-                }
-            }
-            let nhl_live = v
-                .get("nhl_games")
-                .map(super::nhl::parse_nhl_stream_games)
-                .unwrap_or_default();
-            mutate_state(|s| {
-                s.tv_channels = chs;
-                s.tv_nhl_live_games = nhl_live;
-            });
-            notify_ui_subscribers();
-        }
-        "tv_sports" => {
-            let mut games = Vec::new();
-            if let Some(arr) = v.get("games").and_then(|x| x.as_array()) {
-                for g in arr {
-                    let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    let short = g
-                        .get("short")
-                        .or_else(|| g.get("title"))
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let title = g
-                        .get("title")
-                        .or_else(|| g.get("short"))
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if id.is_empty() || short.is_empty() {
-                        continue;
-                    }
-                    let ch_key = g
-                        .get("channels")
-                        .and_then(|x| x.as_array())
-                        .and_then(|a| a.first())
-                        .and_then(|x| x.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    games.push(TvGameEntry {
-                        id,
-                        league: g.get("league").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        title,
-                        short,
-                        detail: g.get("detail").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                        live: g.get("live").and_then(|x| x.as_bool()).unwrap_or(false),
-                        channel_key: ch_key,
-                        prime: g.get("prime").and_then(|x| x.as_bool()).unwrap_or(false),
-                    });
-                }
-            }
-            mutate_state(|s| s.tv_games = games);
-            notify_ui_subscribers();
-        }
         "active_lobbies" => {
             let me = crate::seed_current_user();
             let mut entries = Vec::new();
@@ -1216,11 +1132,6 @@ pub fn reconnect_for_new_session() {
     mutate_state(|s| {
         s.active_lobbies.clear();
         s.tv_allowed = cfg!(test);
-        s.tv_channels.clear();
-        s.tv_games.clear();
-        s.tv_nhl_live_games.clear();
-        s.tv_nhl_api_games.clear();
-        s.tv_nhl_error.clear();
         s.tv_notice.clear();
         s.watch_tv_active = false;
         s.watching_lobby_id.clear();

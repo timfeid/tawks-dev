@@ -80,7 +80,7 @@ fn read_val(ram: &[u8], offset: usize, size: RamValueSize) -> Option<u32> {
     }
 }
 
-/// Built-in Retro Trophy rules (Hyper Puck '94 + sample classic ROM rules extensible via `/nas/roms/trophies.json`).
+/// Built-in Retro Trophy rules (Hyper Puck '94 + sample classic ROM rules extensible via server `trophies.json`).
 pub fn builtin_trophy_rules() -> Vec<TrophyRule> {
     vec![
         TrophyRule {
