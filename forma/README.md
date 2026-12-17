@@ -25,6 +25,12 @@
 | `examples/tawks_preview` | Full native Tawks desktop client (`forma-tawks-preview`): chat, voice/video lobbies (LiveKit), shared TV & music videos, workflows, store, emulator, rich presence, and system tray |
 | `examples/counter` | Minimal `.forma` starter app |
 
+## Prebuilt Releases
+
+Prebuilt desktop installers and archives for **macOS** (Apple Silicon & Intel `.dmg`), **Windows** (`x86_64` NSIS installer & `.zip`), and **Linux** (`x86_64` `.tar.gz`) are built and published directly on [GitHub Releases](https://github.com/timfeid/tawks-dev/releases) via `.github/workflows/forma-release.yml`.
+
+Full documentation is available at [docs.tawks.app/forma](https://docs.tawks.app/forma).
+
 ## Quick Start
 
 ### Linux system dependencies

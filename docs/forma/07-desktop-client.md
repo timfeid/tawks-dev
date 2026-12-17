@@ -2,7 +2,20 @@
 
 The **Forma desktop client** (`forma-tawks-preview`, in `forma/examples/tawks_preview`) is the open-source, pure-Rust native Tawks desktop application built on Forma. It connects directly to `https://tawks.app` or any local/self-hosted Tawks stack.
 
-## Running the client
+## Downloading prebuilt binaries
+
+Prebuilt desktop releases for **macOS (Apple Silicon & Intel)**, **Windows (x86_64 installer & portable `.zip`)**, and **Linux (x86_64 `.tar.gz`)** are built and published via GitHub Actions on [timfeid/tawks-dev Releases](https://github.com/timfeid/tawks-dev/releases):
+
+| Platform | Artifacts |
+| --- | --- |
+| macOS (Apple Silicon) | `tawks-forma-<ver>-macos-aarch64.dmg`, `tawks-forma-<ver>-macos-aarch64.app.tar.gz` |
+| macOS (Intel) | `tawks-forma-<ver>-macos-x86_64.dmg`, `tawks-forma-<ver>-macos-x86_64.app.tar.gz` |
+| Windows (x86_64) | `tawks-forma-<ver>-windows-x86_64-setup.exe`, `tawks-forma-<ver>-windows-x86_64.zip` |
+| Linux (x86_64) | `tawks-forma-<ver>-linux-x86_64.tar.gz` (includes `.desktop` entry and icon) |
+
+Every release also publishes `SHA256SUMS.txt` and `latest.json`. Maintainers can cut a new release by pushing a `forma-v*` tag or running the **Forma Desktop Release** workflow manually on `timfeid/tawks-dev`.
+
+## Running from source
 
 ```sh
 cd tawks-dev/forma
