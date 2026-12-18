@@ -752,6 +752,23 @@ impl PetArena {
             "resume_in":(PAUSE_HOLD - pause.elapsed).max(0.0),
             "resuming":pause.resuming,"left":self.flow.pauses_left})
     }
+    /// Active pings sent by human (non-bot) teammates on `team`: `(seat, kind, x, z)`, newest first.
+    pub(super) fn active_human_pings(&self, team: u8) -> Vec<(u8, u8, f32, f32)> {
+        self.flow
+            .pings
+            .iter()
+            .rev()
+            .filter(|ping| {
+                ping.team == team
+                    && ping.left > 0.0
+                    && self
+                        .players
+                        .iter()
+                        .any(|p| p.seat == ping.seat && !p.is_bot)
+            })
+            .map(|ping| (ping.seat, ping.kind, ping.x, ping.z))
+            .collect()
+    }
     pub(super) fn pings_view(&self, team: Option<u8>) -> Value {
         json!(self.flow.pings.iter().filter(|ping| Some(ping.team) == team).map(|ping| json!({
             "id":ping.id,"seat":ping.seat,"ping":PING_KINDS[usize::from(ping.kind)],

@@ -145,14 +145,14 @@ impl PetArena {
         self.towers.iter().any(|tower| tower.team == p.team && tower.hp > 0.0
             && (tower.x - p.runner.x).hypot(tower.z - p.runner.z) < TOWER_RANGE + 0.8)
     }
-    /// The enemy champion a Sharp bot takes a fight with: one it has
-    /// already committed to and still stands to beat, or one in reach that
+    /// The enemy champion a Sharp (or Steady on CC/ally follow-up) bot takes a fight with:
+    /// one it has already committed to and still stands to beat, or one in reach that
     /// its side outlasts by `BOT_ENGAGE_ODDS`. Its reading is off by its
     /// tier's error, and it holds a decision for a few seconds.
     pub(super) fn bot_engage(&mut self, index: usize) -> Option<usize> {
         let p = &self.players[index];
         let tier = tier_row(p.skill);
-        if tier < 2 || self.kind != 1 || !p.in_play() || p.hp < p.stats().health * 0.3
+        if tier < 1 || self.kind != 1 || !p.in_play() || p.hp < p.stats().health * 0.3
             || p.mind.retreat_until > self.time {
             return None;
         }
@@ -187,6 +187,14 @@ impl PetArena {
                 && distance(p, enemy) < if engaged_by_ally(enemy.seat, *other) { FIGHT_REACH + 1.5 } else { reach }
                 && !self.bot_under_its_tower(*other))
             .filter_map(|(other, enemy)| {
+                let ally_on = engaged_by_ally(enemy.seat, other);
+                let stunned = enemy.effects.cannot_move();
+                let foe_share = enemy.hp / enemy.stats().health.max(1.0);
+                // Steady bots only initiate via `bot_engage` to follow up on a CC'd target or
+                // an ally-engaged low-HP foe (preserving Steady's overall match pacing).
+                if tier == 1 && !(stunned || (ally_on && foe_share < 0.55)) {
+                    return None;
+                }
                 let read = self.bot_read_fight(index, other);
                 let alone = !self.players.iter().any(|friend| friend.team == enemy.team
                     && friend.seat != enemy.seat && friend.in_play()
@@ -197,10 +205,21 @@ impl PetArena {
                 let wanted = BOT_ENGAGE_ODDS
                     * gank_caution
                     * if overreached { BOT_OVERREACH } else { 1.0 }
-                    * if engaged_by_ally(enemy.seat, other) { 0.88 } else { 1.0 };
+                    * if ally_on { 0.88 } else { 1.0 }
+                    * if stunned { 0.86 } else { 1.0 };
                 let odds = read.odds * misread;
+                let class_weight = match CHAMPION_STATS[enemy.champ % CHAMPIONS.len()].class {
+                    Class::Carry | Class::Assassin => 0.76,
+                    Class::Caster | Class::Support => 0.82,
+                    Class::Control => 0.88,
+                    Class::Skirmisher => 0.96,
+                    Class::Frontline => 1.15,
+                };
+                let score = (enemy.hp + enemy.effects.shield())
+                    * class_weight
+                    * if stunned { 0.85 } else { 1.0 };
                 (odds >= wanted || read.finishes && odds >= BOT_BAIL_ODDS[tier])
-                    .then_some((other, enemy.hp + enemy.effects.shield()))
+                    .then_some((other, score))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(other, _)| other)?;

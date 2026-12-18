@@ -382,6 +382,87 @@ fn crown_train_full_bot_match_runs_cleanly() {
 }
 
 #[test]
+fn crown_train_bots_regroup_when_outnumbered_and_push_in_overtime() {
+    let mut game = live_train_game(707);
+    let (tx, tz) = (game.train.x, game.train.z);
+    // Put 3 Red enemies right on the Train, 1 Blue bot approaching at -16u, and 1 Blue ally sprinting behind at -28u.
+    for p in &mut game.players {
+        p.runner.x = if p.team == 0 { -70.0 } else { 70.0 };
+        p.runner.z = 0.0;
+    }
+    let blue_lead = 0;
+    let blue_ally = 1;
+    game.players[blue_lead].runner = Runner::at(tx - 16.0, tz);
+    game.players[blue_ally].runner = Runner::at(tx - 28.0, tz);
+    for red_i in 5..8 {
+        game.players[red_i].runner = Runner::at(tx + (red_i as f32 - 6.0), tz);
+    }
+
+    // Outside Overtime, the lone Blue bot should stage/regroup rather than trickling 1v3 into the Train.
+    game.train.overtime = false;
+    assert!(
+        game.bot_regroup_input(blue_lead, (tx, tz)).is_some(),
+        "approaching bot should regroup when outnumbered 1v3 with an ally walking up behind"
+    );
+
+    // During Overtime Last Stand, the bot must NEVER stall — it pushes straight toward the Train!
+    game.train.overtime = true;
+    let ot_input = game.bot_crown_train(blue_lead).expect("bot should emit input in Overtime");
+    assert!(
+        ot_input.stick.x > 0.3,
+        "in Overtime Last Stand, bot must push directly toward the Train, got {:?}",
+        ot_input.stick
+    );
+}
+
+#[test]
+fn crown_train_bots_pre_rotate_to_beacon_and_form_frontline_backline() {
+    let mut game = live_train_game(808);
+    let (tx, tz) = (game.train.x, game.train.z);
+    for p in &mut game.players {
+        p.runner.x = if p.team == 0 { -80.0 } else { 80.0 };
+        p.runner.z = 0.0;
+    }
+
+    // Flanker (slot 3) pre-rotates to the Summit Overlook Beacon 4s before it respawns.
+    let flanker = game.players.iter().position(|p| p.team == 0 && p.slot == 3).unwrap();
+    game.players[flanker].runner = Runner::at(tx, tz);
+    game.train.beacon.phase = BeaconPhase::Respawning;
+    game.train.beacon.timer = 4.0;
+    let flank_in = game.bot_crown_train(flanker).expect("flanker should emit input");
+    let to_bx = game.train.beacon.x - tx;
+    let to_bz = game.train.beacon.z - tz;
+    assert!(
+        flank_in.stick.x * to_bx + flank_in.stick.z * to_bz > 0.0,
+        "flanker should pre-rotate toward the Summit Overlook Beacon within 6s of spawn"
+    );
+
+    // With Beacon locked far away (>6s), verify Frontline escorts ahead of Train while Carry holds behind.
+    game.train.beacon.timer = 45.0;
+    let front_bot = game.players.iter().position(|p| p.team == 0 && p.slot == 0).unwrap();
+    let carry_bot = game.players.iter().position(|p| p.team == 0 && p.slot == 1).unwrap();
+    PetArena::set_champion(&mut game.players[front_bot], 3); // Thornhide (Frontline)
+    PetArena::set_champion(&mut game.players[carry_bot], 5); // Voltkit (Carry)
+    game.players[front_bot].hp = game.players[front_bot].stats().health;
+    game.players[carry_bot].hp = game.players[carry_bot].stats().health;
+    game.players[front_bot].runner = Runner::at(tx, tz);
+    game.players[carry_bot].runner = Runner::at(tx, tz);
+
+    let front_in = game.bot_crown_train(front_bot).expect("frontline should emit input");
+    let carry_in = game.bot_crown_train(carry_bot).expect("carry should emit input");
+    assert!(
+        front_in.stick.x > 0.1,
+        "Blue Frontline escort should position ahead (+x) of the Train, got {:?}",
+        front_in.stick
+    );
+    assert!(
+        carry_in.stick.x < -0.1,
+        "Blue Carry escort should hold behind (-x) the Train soaking Warmth, got {:?}",
+        carry_in.stick
+    );
+}
+
+#[test]
 #[ignore]
 fn crown_train_measure_match_pacing() {
     for seed in [11u64, 42, 101, 202] {

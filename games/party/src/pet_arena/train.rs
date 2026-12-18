@@ -1007,17 +1007,44 @@ impl PetArena {
             return Some(input);
         }
 
+        // Answer human teammate pings (`fall_back`, `help`, `on_my_way`, `look`) on the Payload map too.
+        if let Some(input) = self.bot_answer_human_ping(index) {
+            return Some(input);
+        }
+
         let p = &self.players[index];
         let is_flanker = p.slot >= 3;
         let urgent_base = (team == 0 && self.train.s <= -0.58)
             || (team == 1 && self.train.s >= 0.58);
+        let train_pos = (self.train.x, self.train.z);
+        let enemy_team = 1 - team;
 
-        // Contest / capture the single Summit Overlook Beacon when it is Ready!
-        if is_flanker && !urgent_base && self.train.beacon.phase == BeaconPhase::Ready {
+        let foe_score = |e: &Fighter| -> f32 {
+            let gap = (e.runner.x - px).hypot(e.runner.z - pz);
+            let hp_share = (e.hp + e.effects.shield()) / e.stats().health.max(1.0);
+            let class_w = match CHAMPION_STATS[e.champ % CHAMPIONS.len()].class {
+                Class::Carry | Class::Assassin => 0.78,
+                Class::Caster | Class::Support => 0.84,
+                Class::Control => 0.90,
+                Class::Skirmisher => 0.96,
+                Class::Frontline => 1.15,
+            };
+            let leader_w = if self.train.leader_seat == Some(e.seat) { 0.72 } else { 1.0 };
+            let cc_w = if e.effects.cannot_move() { 0.82 } else { 1.0 };
+            (gap * 0.45 + hp_share * 6.0) * class_w * leader_w * cc_w
+        };
+
+        // Contest / pre-rotate to the Summit Overlook Beacon when Ready or opening within 6s.
+        let beacon_open_soon = self.train.beacon.phase == BeaconPhase::Ready
+            || (matches!(
+                self.train.beacon.phase,
+                BeaconPhase::Locked | BeaconPhase::Respawning
+            ) && self.train.beacon.timer <= 6.0);
+        if is_flanker && !urgent_base && !self.train.overtime && beacon_open_soon {
             let (bx, bz) = (self.train.beacon.x, self.train.beacon.z);
             let dist = (bx - px).hypot(bz - pz);
             if dist <= 58.0 {
-                // Fight any enemy contesting the Beacon first.
+                // Fight any enemy contesting the Beacon first (prioritizing CC'd/squishy/leader foes).
                 let beacon_foe = self
                     .players
                     .iter()
@@ -1025,22 +1052,41 @@ impl PetArena {
                     .filter(|(ei, e)| {
                         e.team != team
                             && e.in_play()
+                            && !e.effects.untouchable()
                             && !self.hidden_from(index, *ei)
                             && (e.runner.x - bx).hypot(e.runner.z - bz) <= 10.0
                             && (e.runner.x - px).hypot(e.runner.z - pz) <= 11.5
                     })
-                    .min_by(|(_, a), (_, b)| {
-                        (a.runner.x - px)
-                            .hypot(a.runner.z - pz)
-                            .total_cmp(&(b.runner.x - px).hypot(b.runner.z - pz))
-                    });
+                    .min_by(|(_, a), (_, b)| foe_score(a).total_cmp(&foe_score(b)));
                 if let Some((ei, enemy)) = beacon_foe {
                     let (dx, dz) = (enemy.runner.x - px, enemy.runner.z - pz);
                     let gap = dx.hypot(dz).max(0.01);
                     let range = p.stats().range;
                     let hold = if is_melee(p.champ) { range * 0.8 } else { range * 0.85 };
+                    let shorter_foe = is_melee(enemy.champ) || enemy.stats().range + 1.5 < range;
+                    let orb = bot_tier(p.skill) != BotTier::Easy
+                        && p.auto_cd > 0.18
+                        && p.auto_windup <= 0.0
+                        && p.kit.roost <= 0.0;
                     let stick = if gap > hold {
                         Stick { x: dx / gap, z: dz / gap }
+                    } else if !is_melee(p.champ)
+                        && shorter_foe
+                        && (gap < range * 0.56 || (orb && gap < range * 0.80))
+                    {
+                        let (mut bx_k, mut bz_k) = (-dx / gap, -dz / gap);
+                        if layout.in_wall(px + bx_k * 1.4, pz + bz_k * 1.4, 0.5) {
+                            let side = if team == 0 { 1.0 } else { -1.0 };
+                            let (t1x, t1z) = (-dz / gap * side, dx / gap * side);
+                            if !layout.in_wall(px + t1x * 1.4, pz + t1z * 1.4, 0.5) {
+                                bx_k = t1x;
+                                bz_k = t1z;
+                            } else if !layout.in_wall(px - t1x * 1.4, pz - t1z * 1.4, 0.5) {
+                                bx_k = -t1x;
+                                bz_k = -t1z;
+                            }
+                        }
+                        Stick { x: bx_k, z: bz_k }
                     } else {
                         Stick::default()
                     };
@@ -1067,16 +1113,26 @@ impl PetArena {
                         Stick::default()
                     },
                     yaw: dx.atan2(dz),
-                    pitch: if dist <= TRAIN_BEACON_RADIUS { 1.4 } else { 0.0 },
+                    pitch: if self.train.beacon.phase == BeaconPhase::Ready && dist <= TRAIN_BEACON_RADIUS {
+                        1.4
+                    } else {
+                        0.0
+                    },
                     ..Default::default()
                 });
             }
         }
 
+        // Stop trickling 1-by-1 into an outnumbered Train fight when allies are right behind us
+        // (never stall during Overtime Last Stand!).
+        if !self.train.overtime {
+            if let Some(regroup) = self.bot_regroup_input(index, train_pos) {
+                return Some(regroup);
+            }
+        }
+
         // Escort / Contest the Crown Train, siege open Gates/Station, and fight enemies on the rail!
-        let train_pos = (self.train.x, self.train.z);
         let to_train = (train_pos.0 - px).hypot(train_pos.1 - pz);
-        let enemy_team = 1 - team;
 
         let enemy_crown = layout.crowns[enemy_team as usize];
         let to_crown = (enemy_crown.0 - px).hypot(enemy_crown.1 - pz);
@@ -1124,7 +1180,7 @@ impl PetArena {
             }
         }
 
-        // Fight nearest visible enemy champion near the Train or along our path.
+        // Fight highest-priority visible enemy champion near the Train (Train Leader / CC'd / squishy carries first).
         let foe = self
             .players
             .iter()
@@ -1132,28 +1188,41 @@ impl PetArena {
             .filter(|(ei, e)| {
                 e.team == enemy_team
                     && e.in_play()
+                    && !e.effects.untouchable()
                     && !self.hidden_from(index, *ei)
                     && (e.runner.x - px).hypot(e.runner.z - pz) <= 11.5
             })
-            .min_by(|(_, a), (_, b)| {
-                let a_leader = self.train.leader_seat == Some(a.seat);
-                let b_leader = self.train.leader_seat == Some(b.seat);
-                b_leader.cmp(&a_leader).then_with(|| {
-                    (a.runner.x - px)
-                        .hypot(a.runner.z - pz)
-                        .total_cmp(&(b.runner.x - px).hypot(b.runner.z - pz))
-                })
-            });
+            .min_by(|(_, a), (_, b)| foe_score(a).total_cmp(&foe_score(b)));
 
         if let Some((ei, enemy)) = foe {
             let (dx, dz) = (enemy.runner.x - px, enemy.runner.z - pz);
             let gap = dx.hypot(dz).max(0.01);
             let range = p.stats().range;
             let hold = if is_melee(p.champ) { range * 0.8 } else { range * 0.85 };
+            let shorter_foe = is_melee(enemy.champ) || enemy.stats().range + 1.5 < range;
+            let orb = bot_tier(p.skill) != BotTier::Easy
+                && p.auto_cd > 0.18
+                && p.auto_windup <= 0.0
+                && p.kit.roost <= 0.0;
             let stick = if gap > hold {
                 Stick { x: dx / gap, z: dz / gap }
-            } else if gap < hold * 0.55 && !is_melee(p.champ) {
-                Stick { x: -dx / gap, z: -dz / gap }
+            } else if !is_melee(p.champ)
+                && shorter_foe
+                && (gap < range * 0.56 || (orb && gap < range * 0.80))
+            {
+                let (mut bx_k, mut bz_k) = (-dx / gap, -dz / gap);
+                if layout.in_wall(px + bx_k * 1.4, pz + bz_k * 1.4, 0.5) {
+                    let side = if team == 0 { 1.0 } else { -1.0 };
+                    let (t1x, t1z) = (-dz / gap * side, dx / gap * side);
+                    if !layout.in_wall(px + t1x * 1.4, pz + t1z * 1.4, 0.5) {
+                        bx_k = t1x;
+                        bz_k = t1z;
+                    } else if !layout.in_wall(px - t1x * 1.4, pz - t1z * 1.4, 0.5) {
+                        bx_k = -t1x;
+                        bz_k = -t1z;
+                    }
+                }
+                Stick { x: bx_k, z: bz_k }
             } else {
                 let (tdx, tdz) = (train_pos.0 - px, train_pos.1 - pz);
                 let td = tdx.hypot(tdz).max(0.01);
@@ -1177,11 +1246,21 @@ impl PetArena {
             });
         }
 
+        // Class-aware escort formation: Frontline & Skirmishers zone ahead of the Train;
+        // ranged Carries, Casters, Controls, and Supports hold behind the Train soaking Warmth,
+        // spread across the rail width so teammates don't clump into AoE abilities.
         let dir = if team == 0 { 1.0_f32 } else { -1.0_f32 };
-        let offset_angle = (p.slot as f32 - 2.0) * 0.55;
+        let spread_z = (p.slot as f32 - 2.0) * 1.15;
+        let forward_shift = match CHAMPION_STATS[p.champ % CHAMPIONS.len()].class {
+            Class::Frontline => 3.2,
+            Class::Skirmisher => 2.2,
+            Class::Assassin => 1.2,
+            Class::Control => -2.4,
+            Class::Carry | Class::Caster | Class::Support => -3.5,
+        };
         let escort_spot = (
-            train_pos.0 - dir * 2.5 + dir * offset_angle.sin() * 2.2,
-            train_pos.1 - dir * offset_angle.cos() * 2.4,
+            train_pos.0 + dir * forward_shift,
+            train_pos.1 + spread_z,
         );
         let wp = layout.bot_path(p, escort_spot);
         let (wdx, wdz) = (wp.0 - px, wp.1 - pz);

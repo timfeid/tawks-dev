@@ -895,6 +895,9 @@ impl PetArena {
                     return input;
                 }
             }
+            if let Some(input) = self.bot_answer_human_ping(index) {
+                return input;
+            }
             if let Some(input) = self.bot_rift(index, siege_opening) {
                 if !self.rift.open { self.bot_ping(index, 1, self.rift_pos()); }
                 return input;
@@ -1221,12 +1224,13 @@ impl PetArena {
                 } else {
                     range * (0.78 + p.mind.spacing)
                 };
-                // Any ranged champion keeps firing while backing out of a melee threat.
+                // Any ranged champion keeps firing while backing out of a melee or shorter-range threat.
+                let shorter_foe = is_melee(enemy.champ) || enemy.stats().range + 1.5 < range;
                 let carry_step = !is_melee(p.champ)
                     && p.kit.roost <= 0.0
-                    && is_melee(enemy.champ)
+                    && shorter_foe
                     && (dist < range * 0.56
-                        // A Steady/Sharp ranged bot keeps a melee champion at reach between autos.
+                        // A Steady/Sharp ranged bot keeps a closing foe at reach between autos.
                         || orb && dist < range * if tier == BotTier::Sharp {
                             (0.84 + p.mind.spacing).min(0.90)
                         } else { 0.80 });
@@ -1810,21 +1814,32 @@ impl PetArena {
         let guarded = |enemy: &Fighter| self.towers.iter().any(|tower| tower.team == enemy.team
             && tower.hp > 0.0
             && (tower.x - enemy.runner.x).hypot(tower.z - enemy.runner.z) < TOWER_RANGE + 0.8);
-        // Priority score for Sharp bots: lower is better. Favors killable targets and
-        // squishy carries/casters/enchanters over healthy Frontline tanks in attack range.
+        // Priority score for Steady and Sharp bots: lower is better. Favors killable targets,
+        // CC'd foes, and squishy carries/casters/enchanters over healthy Frontline tanks.
         let priority_hp = |enemy: &Fighter| {
             let ehp = enemy.hp + enemy.effects.shield();
-            if tier != BotTier::Sharp {
-                return enemy.hp;
-            }
-            let class_weight = match CHAMPION_STATS[enemy.champ % CHAMPIONS.len()].class {
-                Class::Carry | Class::Assassin => 0.72,
-                Class::Caster | Class::Support => 0.78,
-                Class::Control => 0.85,
-                Class::Skirmisher => 0.95,
-                Class::Frontline => 1.15,
+            let class_weight = if tier == BotTier::Sharp {
+                match CHAMPION_STATS[enemy.champ % CHAMPIONS.len()].class {
+                    Class::Carry | Class::Assassin => 0.72,
+                    Class::Caster | Class::Support => 0.78,
+                    Class::Control => 0.85,
+                    Class::Skirmisher => 0.95,
+                    Class::Frontline => 1.15,
+                }
+            } else {
+                match CHAMPION_STATS[enemy.champ % CHAMPIONS.len()].class {
+                    Class::Carry | Class::Assassin => 0.82,
+                    Class::Caster | Class::Support => 0.86,
+                    Class::Control => 0.90,
+                    Class::Skirmisher => 0.96,
+                    Class::Frontline => 1.10,
+                }
             };
-            let cc_bonus = if enemy.effects.cannot_move() { 0.88 } else { 1.0 };
+            let cc_bonus = if enemy.effects.cannot_move() {
+                if tier == BotTier::Sharp { 0.85 } else { 0.90 }
+            } else {
+                1.0
+            };
             ehp * class_weight * cc_bonus
         };
         let first_score = priority_hp(first);
@@ -1834,13 +1849,278 @@ impl PetArena {
                 && !enemy.effects.untouchable() && distance(p, enemy) < range
                 && (guarded(first) || !guarded(enemy))
                 && (enemy.hp < first.hp * BOT_FOCUS_SHARE
-                    || (tier == BotTier::Sharp && priority_hp(enemy) < first_score * BOT_FOCUS_SHARE)))
+                    || priority_hp(enemy) < first_score * BOT_FOCUS_SHARE))
             .min_by(|a, b| priority_hp(a.1).total_cmp(&priority_hp(b.1)));
         if let Some((_, enemy)) = weakest {
             input.arena_target = Some(ArenaTarget::Champion { seat: enemy.seat });
             input.yaw = (enemy.runner.x - p.runner.x).atan2(enemy.runner.z - p.runner.z);
         }
         input
+    }
+    /// Respond to pings from human teammates (`fall_back`, `help`, `on_my_way`, `look`):
+    /// - `fall_back` (kind 3): nearby ally bots disengage back toward safety.
+    /// - `help` / `on_my_way` / `look` (kind 0..=2): up to the 2 nearest healthy ally bots
+    ///   acknowledge with `on_my_way` and rotate to fight/assist at the pinged location.
+    pub(super) fn bot_answer_human_ping(&mut self, index: usize) -> Option<Input> {
+        if self.kind != 1 || self.time < DRAFT {
+            return None;
+        }
+        let p = &self.players[index];
+        if !p.in_play() {
+            return None;
+        }
+        let team = p.team;
+        let hp_ratio = p.hp / p.stats().health.max(1.0);
+        let px = p.runner.x;
+        let pz = p.runner.z;
+        let layout = self.layout();
+        let pings = self.active_human_pings(team);
+        if pings.is_empty() {
+            return None;
+        }
+
+        // 1. Respect human `fall_back` (kind 3) pings within 22u: pull back toward safety.
+        if let Some(&(_, _, fx, fz)) = pings
+            .iter()
+            .find(|&&(_, kind, x, z)| kind == 3 && (x - px).hypot(z - pz) <= 22.0)
+        {
+            if !self.crown_under_attack(team) {
+                let _ = self.bot_keeps_retreating(index, true);
+                let home = layout.huts[team as usize];
+                let p = &self.players[index];
+                let wp = layout.bot_path(p, home);
+                let (dx, dz) = (wp.0 - px, wp.1 - pz);
+                let d = dx.hypot(dz).max(0.01);
+                return Some(Input {
+                    stick: Stick { x: dx / d, z: dz / d },
+                    yaw: (fx - px).atan2(fz - pz),
+                    ..Default::default()
+                });
+            }
+        }
+
+        // 2. Rally/assist human `help` (2), `on_my_way` (1), or `look` (0) pings.
+        if hp_ratio < 0.42 || layout.at_hut(team, px, pz) {
+            return None;
+        }
+        let max_reach = if p.position == Some(3) || p.slot >= 3 {
+            65.0
+        } else {
+            48.0
+        };
+        let &(sender_seat, _, tx, tz) = pings
+            .iter()
+            .find(|&&(_, kind, x, z)| matches!(kind, 0 | 1 | 2) && (x - px).hypot(z - pz) <= max_reach)?;
+
+        // Only the 2 nearest healthy ally bots rotate so the whole map isn't abandoned.
+        let mut candidates: Vec<(usize, f32)> = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, mate)| {
+                mate.team == team
+                    && mate.is_bot
+                    && mate.in_play()
+                    && mate.hp / mate.stats().health.max(1.0) >= 0.42
+                    && !layout.at_hut(team, mate.runner.x, mate.runner.z)
+                    && (mate.runner.x - tx).hypot(mate.runner.z - tz) <= 65.0
+            })
+            .map(|(i, mate)| (i, (mate.runner.x - tx).hypot(mate.runner.z - tz)))
+            .collect();
+        candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if !candidates.iter().take(2).any(|(i, _)| *i == index) {
+            return None;
+        }
+
+        let dist_to_ping = (tx - px).hypot(tz - pz);
+        if dist_to_ping > 10.0 {
+            self.bot_ping(index, 1, (tx, tz));
+        }
+
+        // If an enemy is visible near the ping, focus and fight them (favoring whoever is on the pinging ally).
+        let sender_pos = self
+            .players
+            .iter()
+            .find(|mate| mate.seat == sender_seat && mate.in_play())
+            .map(|mate| (mate.runner.x, mate.runner.z));
+        let p = &self.players[index];
+        let foe = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(ei, e)| {
+                e.team != team
+                    && e.in_play()
+                    && !e.effects.untouchable()
+                    && !self.hidden_from(index, *ei)
+                    && (e.runner.x - tx).hypot(e.runner.z - tz) <= 12.0
+                    && (e.runner.x - px).hypot(e.runner.z - pz) <= 14.0
+            })
+            .min_by(|(_, a), (_, b)| {
+                let score = |e: &Fighter| {
+                    let near_sender = sender_pos
+                        .map(|(sx, sz)| (e.runner.x - sx).hypot(e.runner.z - sz))
+                        .unwrap_or(10.0);
+                    let hp_share = e.hp / e.stats().health.max(1.0);
+                    near_sender * 0.5 + hp_share * 6.0
+                };
+                score(a).total_cmp(&score(b))
+            });
+
+        if let Some((ei, enemy)) = foe {
+            let (dx, dz) = (enemy.runner.x - px, enemy.runner.z - pz);
+            let gap = dx.hypot(dz).max(0.01);
+            let range = p.stats().range;
+            let hold = if is_melee(p.champ) { range * 0.78 } else { range * 0.85 };
+            let stick = if gap > hold {
+                Stick { x: dx / gap, z: dz / gap }
+            } else if gap < range * 0.52 && !is_melee(p.champ) {
+                Stick { x: -dx / gap, z: -dz / gap }
+            } else {
+                Stick::default()
+            };
+            return Some(Input {
+                stick,
+                yaw: dx.atan2(dz),
+                arena_target: Some(ArenaTarget::Champion { seat: enemy.seat }),
+                fire: gap < aimed_range(p.champ, 0) - 0.3
+                    && p.cooldown[0] <= 0.0
+                    && !self.bot_runewisp_waits_for_mark(index, ei),
+                jump: gap < 6.5 && p.cooldown[1] <= 0.0,
+                crouch: !matches!(p.champ, 4 | 8) && gap > 3.5 && gap < 8.5 && p.cooldown[2] <= 0.0,
+                press: (gap < 6.0 && p.cooldown[3] <= 0.0).then_some(crate::bout::Press::Both),
+                ..Default::default()
+            });
+        }
+
+        let wp = layout.bot_path(p, (tx, tz));
+        let (dx, dz) = (wp.0 - px, wp.1 - pz);
+        let d = dx.hypot(dz).max(0.01);
+        Some(Input {
+            stick: if dist_to_ping > 3.0 {
+                Stick { x: dx / d, z: dz / d }
+            } else {
+                Stick::default()
+            },
+            yaw: dx.atan2(dz),
+            ..Default::default()
+        })
+    }
+    /// Team regroup guard: stops bots from trickling 1-by-1 into an outnumbered objective fight
+    /// when reinforcements are spawning or walking up right behind them.
+    pub(super) fn bot_regroup_input(&self, index: usize, objective: (f32, f32)) -> Option<Input> {
+        let p = &self.players[index];
+        if self.side_size() < 3
+            || bot_tier(p.skill) == BotTier::Easy
+            || !p.in_play()
+            || self.crown_open(p.team as usize)
+            || self.base_threatened(p.team)
+        {
+            return None;
+        }
+        let team = p.team;
+        let px = p.runner.x;
+        let pz = p.runner.z;
+        let to_obj = (objective.0 - px).hypot(objective.1 - pz);
+        // Only stage while approaching the fight zone (not already brawling inside it or way back in base).
+        if !(10.5..=30.0).contains(&to_obj) {
+            return None;
+        }
+        // Never stall if an enemy is already in our face.
+        let enemy_close = self.players.iter().enumerate().any(|(ei, e)| {
+            e.team != team
+                && e.in_play()
+                && !self.hidden_from(index, ei)
+                && (e.runner.x - px).hypot(e.runner.z - pz) < 11.0
+        });
+        if enemy_close {
+            return None;
+        }
+
+        let visible_enemies = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(ei, e)| {
+                e.team != team
+                    && e.in_play()
+                    && !self.hidden_from(index, *ei)
+                    && (e.runner.x - objective.0).hypot(e.runner.z - objective.1) <= 15.0
+            })
+            .count();
+        // On Crown Train, the HUD escort counter is public information for both teams.
+        let enemies_at_obj = if self.is_crown_train() {
+            let hud_escorts = usize::from(self.train.escort_counts[1 - team as usize]);
+            // Also count escorts currently inside the Train radius if escort_counts hasn't ticked yet.
+            let live_escorts = self
+                .players
+                .iter()
+                .filter(|e| {
+                    e.team != team
+                        && e.in_play()
+                        && (e.runner.x - self.train.x).hypot(e.runner.z - self.train.z)
+                            <= TRAIN_ESCORT_RADIUS
+                })
+                .count();
+            visible_enemies.max(hud_escorts).max(live_escorts)
+        } else {
+            visible_enemies
+        };
+        let allies_at_obj = self
+            .players
+            .iter()
+            .filter(|a| {
+                a.team == team
+                    && a.seat != p.seat
+                    && a.in_play()
+                    && a.hp / a.stats().health.max(1.0) >= 0.35
+                    && (a.runner.x - objective.0).hypot(a.runner.z - objective.1) <= 15.0
+            })
+            .count();
+        // Outnumbered even if we walk in alone (e.g. 1v2, 1v3, 2v4).
+        if enemies_at_obj < allies_at_obj + 2 {
+            return None;
+        }
+
+        // Wait only if at least one healthy ally is actually walking up behind us or about to respawn.
+        let layout = self.layout();
+        let home = layout.huts[team as usize];
+        let my_home_dist = (home.0 - px).hypot(home.1 - pz);
+        let reinforcement_soon = self.players.iter().any(|a| {
+            if a.team != team || a.seat == p.seat {
+                return false;
+            }
+            if a.respawn > 0.0 {
+                return a.respawn <= 4.5 && my_home_dist <= 75.0;
+            }
+            a.in_play()
+                && a.hp / a.stats().health.max(1.0) >= 0.45
+                && (a.runner.x - objective.0).hypot(a.runner.z - objective.1) > 13.0
+                && (a.runner.x - px).hypot(a.runner.z - pz) <= 32.0
+                && (home.0 - a.runner.x).hypot(home.1 - a.runner.z) < my_home_dist + 4.0
+        });
+        if !reinforcement_soon {
+            return None;
+        }
+
+        // Hold a safe staging point ~14.5u toward our home from the objective (within vision edge).
+        let (hx, hz) = (home.0 - objective.0, home.1 - objective.1);
+        let hd = hx.hypot(hz).max(0.01);
+        let stage = (objective.0 + hx / hd * 14.5, objective.1 + hz / hd * 14.5);
+        let stage_gap = (stage.0 - px).hypot(stage.1 - pz);
+        let stick = if stage_gap > 2.2 {
+            let wp = layout.bot_path(p, stage);
+            let (dx, dz) = (wp.0 - px, wp.1 - pz);
+            let d = dx.hypot(dz).max(0.01);
+            Stick { x: dx / d, z: dz / d }
+        } else {
+            Stick::default()
+        };
+        Some(Input {
+            stick,
+            yaw: (objective.0 - px).atan2(objective.1 - pz),
+            ..Default::default()
+        })
     }
     /// A Steady or Sharp bot hitting a tower, or trading with a healthy
     /// champion while healthy itself, breaks off for one attack when that
