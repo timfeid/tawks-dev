@@ -504,28 +504,33 @@ fn ensure_webview_gamepad_bridge() {
     BRIDGE_ONCE.call_once(|| {
         tawks_games::game_controls::ensure_gamepad_poller();
         let _ = std::thread::Builder::new()
-            .name("forma-webview-x360w".into())
+            .name("forma-webview-gamepads".into())
             .spawn(|| {
-                let mut last_snap = [tawks_games::x360w_macos::X360PadState::default();
+                let mut last_x360 = [tawks_games::x360w_macos::X360PadState::default();
                     tawks_games::x360w_macos::MAX_SLOTS];
+                let mut last_hid: Vec<tawks_games::hid_instruments_macos::HidInstrumentPad> =
+                    Vec::new();
                 let mut had_any = false;
                 let mut last_push = std::time::Instant::now();
                 loop {
                     let is_open = unsafe { forma_webview_is_open() != 0 };
                     if !is_open {
                         had_any = false;
-                        last_snap = [tawks_games::x360w_macos::X360PadState::default();
+                        last_x360 = [tawks_games::x360w_macos::X360PadState::default();
                             tawks_games::x360w_macos::MAX_SLOTS];
+                        last_hid.clear();
                         std::thread::sleep(std::time::Duration::from_millis(250));
                         continue;
                     }
-                    let snap = tawks_games::x360w_macos::snapshot();
-                    let any = snap.iter().any(|s| s.connected);
-                    let changed = snap != last_snap;
-                    let heartbeat = any && last_push.elapsed() >= std::time::Duration::from_millis(350);
+                    let x360 = tawks_games::x360w_macos::snapshot();
+                    let hid = tawks_games::hid_instruments_macos::snapshot();
+                    let any = x360.iter().any(|s| s.connected) || !hid.is_empty();
+                    let changed = x360 != last_x360 || hid != last_hid;
+                    let heartbeat =
+                        any && last_push.elapsed() >= std::time::Duration::from_millis(350);
                     if changed || heartbeat || (had_any && !any) {
                         let mut pads_json = Vec::new();
-                        for (slot, st) in snap.iter().enumerate() {
+                        for (slot, st) in x360.iter().enumerate() {
                             if !st.connected {
                                 continue;
                             }
@@ -536,13 +541,22 @@ fn ensure_webview_gamepad_bridge() {
                                 "buttons": buttons,
                             }));
                         }
-                        let payload = serde_json::to_string(&pads_json).unwrap_or_else(|_| "[]".into());
+                        for inst in &hid {
+                            pads_json.push(json!({
+                                "id": inst.id,
+                                "axes": inst.axes,
+                                "buttons": inst.buttons,
+                            }));
+                        }
+                        let payload =
+                            serde_json::to_string(&pads_json).unwrap_or_else(|_| "[]".into());
                         if let Ok(c_json) = std::ffi::CString::new(payload) {
                             unsafe {
                                 forma_webview_push_gamepads(c_json.as_ptr());
                             }
                         }
-                        last_snap = snap;
+                        last_x360 = x360;
+                        last_hid = hid;
                         had_any = any;
                         last_push = std::time::Instant::now();
                     }

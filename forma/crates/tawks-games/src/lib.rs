@@ -7,6 +7,7 @@
 pub mod arcade_3d;
 pub mod arcade_engines;
 pub mod game_controls;
+pub mod hid_instruments_macos;
 pub mod minigame_canvas;
 pub mod party_client;
 pub mod remote_play;

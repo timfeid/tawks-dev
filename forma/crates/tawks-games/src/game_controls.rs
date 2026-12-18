@@ -356,6 +356,7 @@ pub fn ensure_gamepad_poller() {
         return;
     }
     crate::x360w_macos::ensure_started();
+    crate::hid_instruments_macos::ensure_started();
     std::thread::Builder::new()
         .name("forma-gamepad".into())
         .spawn(move || {
@@ -482,6 +483,17 @@ pub fn ensure_gamepad_poller() {
                         name: format!("Xbox 360 Wireless Controller (P{})", slot + 1),
                         axes,
                         buttons,
+                    });
+                }
+
+                // Append any macOS USB HID rhythm instruments (Harmonix PS3 Drum Kit/Guitar, RedOctane).
+                for inst in crate::hid_instruments_macos::snapshot() {
+                    let idx = pads.len();
+                    pads.push(ConnectedPad {
+                        index: idx,
+                        name: inst.id,
+                        axes: inst.axes,
+                        buttons: inst.buttons,
                     });
                 }
 
