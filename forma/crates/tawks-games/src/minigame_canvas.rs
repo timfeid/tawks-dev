@@ -18,9 +18,12 @@ use forma_workflow::{WorkflowActionHandler, WorkflowResource};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+static ACTIVE_MADE_GEN: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_PARTY_GEN: AtomicU64 = AtomicU64::new(0);
 
 // ── Shared Fast RGBA 2D/3D Drawing Primitives ──
 
@@ -236,12 +239,14 @@ fn ensure_minigame_styles() {
                 StyleRule {
                     class: "mg::hud_card",
                     base: StylePatch {
+                        max_w: Some(520.0),
                         pad: Some(Edges::xy(8.0, 12.0)),
                         gap: Some(4.0),
                         radius: Some(Corners::all(10.0)),
                         bg: Some(Color::rgba(9, 12, 20, 210)),
                         border_width: Some(1.0),
                         border_color: Some(Color::rgba(255, 255, 255, 26)),
+                        overflow: Some(Overflow::Clip),
                         ..Default::default()
                     },
                     hover: None,
@@ -358,7 +363,22 @@ struct MadeEntity {
     color: String,
     seat: Option<usize>,
     hidden: bool,
+    rails: bool,
     points: Vec<[f32; 2]>,
+}
+
+#[derive(Clone, Debug)]
+struct MadeEffectAnim {
+    kind: String,
+    x: f32,
+    y: f32,
+    z: f32,
+    x2: f32,
+    y2: f32,
+    z2: f32,
+    color: String,
+    born: Instant,
+    duration: f32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -368,27 +388,47 @@ struct MadeSceneState {
     rules: String,
     controls: String,
     my_seat: Option<usize>,
+    last_frame_n: Option<u32>,
+    sim_t: f32,
     water: bool,
     ground: Option<String>,
     cam_x: f32,
     cam_z: f32,
     cam_half_x: f32,
     cam_half_z: f32,
+    cam_pitch: f32,
     cam_follow: Option<usize>,
     cam_viewer: bool,
     entities: HashMap<String, MadeEntity>,
+    effects: Vec<MadeEffectAnim>,
     roster: Vec<(usize, String, bool)>,
     scores: Vec<(usize, String)>,
     timer_secs: Option<f32>,
+    objective: Option<String>,
+    alert: Option<String>,
     note: Option<String>,
+    meter: Option<(String, f32, String)>,
+    choices_prompt: Option<String>,
     choices: Vec<String>,
     placements: Option<Vec<Vec<usize>>>,
     error: Option<String>,
 }
 
-fn apply_made_frame(st: &mut MadeSceneState, frame: &Value) {
-    if frame.get("base").map(|v| v.is_null()).unwrap_or(true) {
+/// Applies a `made-protocol` `FrameDelta` (or legacy `SceneFrame`) to `st`.
+/// Returns `false` if the delta's `base` doesn't match `st.last_frame_n`, signaling
+/// the caller to send `{"type":"resync"}` to the relay.
+fn apply_made_frame(st: &mut MadeSceneState, frame: &Value) -> bool {
+    let base_n = frame.get("base").and_then(|v| v.as_u64()).map(|n| n as u32);
+    if base_n.is_none() {
         st.entities.clear();
+    } else if st.last_frame_n != base_n {
+        return false;
+    }
+    if let Some(n) = frame.get("n").and_then(|v| v.as_u64()) {
+        st.last_frame_n = Some(n as u32);
+    }
+    if let Some(t) = frame.get("t").and_then(|v| v.as_f64()) {
+        st.sim_t = t as f32;
     }
     if let Some(stage) = frame.get("stage") {
         st.water = stage.get("water").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -399,22 +439,28 @@ fn apply_made_frame(st: &mut MadeSceneState, frame: &Value) {
         st.cam_z = cam.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         st.cam_half_x = cam.get("half_x").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32;
         st.cam_half_z = cam.get("half_z").and_then(|v| v.as_f64()).unwrap_or(10.0) as f32;
+        st.cam_pitch = cam.get("pitch").and_then(|v| v.as_f64()).unwrap_or(55.0) as f32;
         st.cam_follow = cam.get("follow").and_then(|v| v.as_u64()).map(|n| n as usize);
         st.cam_viewer = cam.get("viewer").and_then(|v| v.as_bool()).unwrap_or(false);
     }
-    if let Some(removed) = frame.get("removed").and_then(|v| v.as_array()) {
+    // `made-protocol` `FrameDelta` uses `del` and `set`; also accept legacy `removed`/`entities`/`upsert`.
+    let del_arr = frame
+        .get("del")
+        .or_else(|| frame.get("removed"))
+        .and_then(|v| v.as_array());
+    if let Some(removed) = del_arr {
         for id in removed {
             if let Some(s) = id.as_str() {
                 st.entities.remove(s);
             }
         }
     }
-    let ents_key = if frame.get("entities").is_some() {
-        "entities"
-    } else {
-        "upsert"
-    };
-    if let Some(arr) = frame.get(ents_key).and_then(|v| v.as_array()) {
+    let set_arr = frame
+        .get("set")
+        .or_else(|| frame.get("entities"))
+        .or_else(|| frame.get("upsert"))
+        .and_then(|v| v.as_array());
+    if let Some(arr) = set_arr {
         for e in arr {
             let Some(id) = e.get("id").and_then(|v| v.as_str()) else {
                 continue;
@@ -453,67 +499,120 @@ fn apply_made_frame(st: &mut MadeSceneState, frame: &Value) {
                         .into(),
                     seat: e.get("seat").and_then(|v| v.as_u64()).map(|n| n as usize),
                     hidden: e.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
+                    rails: e.get("rails").and_then(|v| v.as_bool()).unwrap_or(false),
                     points: pts,
                 },
             );
         }
     }
+    if let Some(effs) = frame.get("effects").and_then(|v| v.as_array()) {
+        let now = Instant::now();
+        st.effects.retain(|ef| now.duration_since(ef.born).as_secs_f32() < ef.duration);
+        for ef in effs {
+            let kind = ef.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+            if kind == "burst" || kind == "shot" {
+                st.effects.push(MadeEffectAnim {
+                    kind: kind.to_string(),
+                    x: ef.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    y: ef.get("y").and_then(|v| v.as_f64()).unwrap_or(0.4) as f32,
+                    z: ef.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    x2: ef.get("x2").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    y2: ef.get("y2").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    z2: ef.get("z2").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    color: ef.get("color").and_then(|v| v.as_str()).unwrap_or("gold").into(),
+                    born: now,
+                    duration: ef
+                        .get("seconds")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.35)
+                        .clamp(0.15, 2.0) as f32,
+                });
+            }
+        }
+    }
     if let Some(hud) = frame.get("hud") {
-        st.timer_secs = hud.get("time").and_then(|v| v.as_f64()).map(|v| v as f32);
-        st.note = hud.get("note").and_then(|v| v.as_str()).map(String::from);
+        st.timer_secs = hud
+            .get("timer")
+            .or_else(|| hud.get("time"))
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32);
+        st.objective = hud.get("objective").and_then(|v| v.as_str()).map(String::from);
+        st.alert = hud.get("alert").and_then(|v| v.as_str()).map(String::from);
+        st.note = hud
+            .get("notes")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| {
+                arr.iter().find_map(|n| {
+                    let seat = n.get("seat")?.as_u64()? as usize;
+                    if Some(seat) == st.my_seat {
+                        n.get("text").and_then(|t| t.as_str()).map(String::from)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .or_else(|| hud.get("note").and_then(|v| v.as_str()).map(String::from));
+        st.meter = hud.get("meter").and_then(|m| {
+            let label = m.get("label")?.as_str()?.to_string();
+            let value = m.get("value")?.as_f64()? as f32;
+            let color = m.get("color").and_then(|v| v.as_str()).unwrap_or("gold").to_string();
+            Some((label, value.clamp(0.0, 1.0), color))
+        });
         if let Some(sc) = hud.get("scores").and_then(|v| v.as_array()) {
             st.scores = sc
                 .iter()
                 .filter_map(|row| {
                     let seat = row.get("seat")?.as_u64()? as usize;
                     let text = row
-                        .get("text")
+                        .get("label")
+                        .or_else(|| row.get("text"))
                         .and_then(|v| v.as_str())
                         .map(String::from)
-                        .or_else(|| row.get("score").and_then(|v| v.as_f64()).map(|n| format!("{n:.0}")))
+                        .or_else(|| {
+                            row.get("score")
+                                .and_then(|v| v.as_f64())
+                                .map(|n| {
+                                    if (n - n.round()).abs() < 0.01 {
+                                        format!("{}", n.round() as i64)
+                                    } else {
+                                        format!("{n:.1}")
+                                    }
+                                })
+                        })
+                        .or_else(|| {
+                            row.get("up")
+                                .and_then(|v| v.as_bool())
+                                .map(|up| if up { "IN".into() } else { "OUT".into() })
+                        })
                         .unwrap_or_default();
                     Some((seat, text))
                 })
                 .collect();
         }
-        if let Some(ch) = hud
-            .get("choices")
-            .and_then(|c| c.get("options"))
-            .and_then(|v| v.as_array())
-        {
-            st.choices = ch
-                .iter()
-                .filter_map(|o| o.as_str().map(String::from))
-                .collect();
+        if let Some(ch) = hud.get("choices").filter(|c| !c.is_null()) {
+            st.choices_prompt = ch.get("prompt").and_then(|v| v.as_str()).map(String::from);
+            if ch.get("open").and_then(|v| v.as_bool()).unwrap_or(true) {
+                st.choices = ch
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|o| o.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            } else {
+                st.choices.clear();
+            }
         } else {
+            st.choices_prompt = None;
             st.choices.clear();
         }
     }
+    true
 }
 
 fn render_made_scene(st: &MadeSceneState, w: u32, h: u32, buf: &mut [u8]) {
-    // Background: water or ground tone
-    let bg = if st.water {
-        [18u8, 68, 120]
-    } else if let Some(g) = &st.ground {
-        named_color_rgb(g, None)
-    } else {
-        [15, 23, 42]
-    };
-    for y in 0..h {
-        let grad = (y as f32 / h as f32) * 0.25;
-        let r = ((bg[0] as f32) * (1.0 - grad)).clamp(0.0, 255.0) as u8;
-        let g = ((bg[1] as f32) * (1.0 - grad)).clamp(0.0, 255.0) as u8;
-        let b = ((bg[2] as f32) * (1.0 - grad)).clamp(0.0, 255.0) as u8;
-        for x in 0..w {
-            let i = ((y * w + x) * 4) as usize;
-            buf[i] = r;
-            buf[i + 1] = g;
-            buf[i + 2] = b;
-            buf[i + 3] = 255;
-        }
-    }
-
     // Camera center (follow viewer or specified seat)
     let mut cx_w = st.cam_x;
     let mut cz_w = st.cam_z;
@@ -530,66 +629,126 @@ fn render_made_scene(st: &MadeSceneState, w: u32, h: u32, buf: &mut [u8]) {
     }
     let hx = st.cam_half_x.max(4.0);
     let hz = st.cam_half_z.max(4.0);
-    let scale = (w as f32 / (hx * 2.2)).min(h as f32 / (hz * 2.2));
+    let pitch_rad = st.cam_pitch.clamp(25.0, 88.0).to_radians();
+    let z_squash = pitch_rad.sin().clamp(0.45, 0.96);
+    let y_lift = pitch_rad.cos().clamp(0.25, 0.85);
+    let scale = (w as f32 / (hx * 2.25)).min(h as f32 / (hz * 2.25 * z_squash));
     let proj = |wx: f32, wy: f32, wz: f32| -> (f32, f32) {
         let sx = w as f32 * 0.5 + (wx - cx_w) * scale;
-        let sy = h as f32 * 0.55 + (wz - cz_w) * scale * 0.82 - wy * scale * 0.65;
+        let sy = h as f32 * 0.54 + (wz - cz_w) * scale * z_squash - wy * scale * y_lift;
         (sx, sy)
     };
 
-    // Sort back-to-front by z + layer priority (floor/disc/path/marker -> box/ball/player)
+    // Background: water waves or textured arena ground
+    let bg = if st.water {
+        [18u8, 86, 148]
+    } else if let Some(g) = &st.ground {
+        named_color_rgb(g, None)
+    } else {
+        [17, 24, 39]
+    };
+    let wave_phase = st.sim_t * 2.2;
+    for y in 0..h {
+        let grad = (y as f32 / h as f32) * 0.24;
+        let wz = cz_w + (y as f32 - h as f32 * 0.54) / (scale * z_squash);
+        for x in 0..w {
+            let wx = cx_w + (x as f32 - w as f32 * 0.5) / scale;
+            let tex = if st.water {
+                let s = ((wx * 0.65 + wave_phase).sin() * (wz * 0.55 - wave_phase * 0.7).cos()) * 10.0;
+                s
+            } else if st.ground.is_some() {
+                let checker = ((wx.floor() as i32) ^ (wz.floor() as i32)) & 1;
+                if checker == 0 { 6.0 } else { -6.0 }
+            } else {
+                0.0
+            };
+            let r = ((bg[0] as f32) * (1.0 - grad) + tex).clamp(0.0, 255.0) as u8;
+            let g = ((bg[1] as f32) * (1.0 - grad) + tex).clamp(0.0, 255.0) as u8;
+            let b = ((bg[2] as f32) * (1.0 - grad) + tex).clamp(0.0, 255.0) as u8;
+            let i = ((y * w + x) * 4) as usize;
+            buf[i] = r;
+            buf[i + 1] = g;
+            buf[i + 2] = b;
+            buf[i + 3] = 255;
+        }
+    }
+
+    // Sort back-to-front by layer + z + y (platforms/paths/markers underneath actors & props)
     let mut ents: Vec<&MadeEntity> = st.entities.values().filter(|e| !e.hidden).collect();
     ents.sort_by(|a, b| {
         let layer = |k: &str| match k {
-            "disc" | "path" | "marker" => 0,
-            _ => 1,
+            "disc" => 0,
+            "path" => 1,
+            "marker" => 2,
+            _ => 3,
         };
-        (layer(&a.kind), (a.z * 100.0) as i32).cmp(&(layer(&b.kind), (b.z * 100.0) as i32))
+        (layer(&a.kind), (a.z * 100.0) as i32, (a.y * 100.0) as i32).cmp(&(
+            layer(&b.kind),
+            (b.z * 100.0) as i32,
+            (b.y * 100.0) as i32,
+        ))
     });
 
     for e in ents {
         let col = named_color_rgb(&e.color, e.seat);
         match e.kind.as_str() {
             "disc" => {
-                let (sx, sy) = proj(e.x, e.y, e.z);
+                let (sx, sy) = proj(e.x, e.y + e.h, e.z);
                 let pr = (e.r * scale).max(3.0);
-                // Side extrusion shadow
+                let extrude = (e.h * scale * y_lift).clamp(3.0, 22.0);
                 let dark = [
-                    (col[0] as f32 * 0.6) as u8,
-                    (col[1] as f32 * 0.6) as u8,
-                    (col[2] as f32 * 0.6) as u8,
+                    (col[0] as f32 * 0.55) as u8,
+                    (col[1] as f32 * 0.55) as u8,
+                    (col[2] as f32 * 0.55) as u8,
                 ];
-                draw_disc_rgba(buf, w, h, sx, sy + (e.h * scale * 0.35).clamp(2.0, 14.0), pr, dark);
+                let rim = [
+                    (col[0] as u16 + 28).min(255) as u8,
+                    (col[1] as u16 + 28).min(255) as u8,
+                    (col[2] as u16 + 28).min(255) as u8,
+                ];
+                draw_disc_rgba(buf, w, h, sx, sy + extrude, pr, dark);
                 draw_disc_rgba(buf, w, h, sx, sy, pr, col);
+                draw_ring_rgba(buf, w, h, sx, sy, (pr - 1.5).max(1.5), 1.5, rim);
             }
             "marker" => {
-                let (sx, sy) = proj(e.x, e.y, e.z);
+                let (sx, sy) = proj(e.x, e.y + 0.04, e.z);
                 draw_ring_rgba(buf, w, h, sx, sy, (e.r * scale).max(4.0), 3.0, col);
             }
             "path" => {
+                let pw = (e.w * scale).clamp(3.0, 36.0);
                 for pair in e.points.windows(2) {
                     let (x0, y0) = proj(pair[0][0], e.y, pair[0][1]);
                     let (x1, y1) = proj(pair[1][0], e.y, pair[1][1]);
-                    draw_line_rgba(buf, w, h, x0, y0, x1, y1, (e.w * scale).clamp(3.0, 32.0), col);
+                    draw_line_rgba(buf, w, h, x0, y0, x1, y1, pw, col);
+                    if e.rails {
+                        draw_line_rgba(buf, w, h, x0, y0, x1, y1, (pw * 0.25).max(2.0), [203, 213, 225]);
+                    }
                 }
             }
             "box" => {
                 let (sx, sy) = proj(e.x, e.y, e.z);
                 let bw = (e.w * scale).max(4.0);
-                let bd = (e.d * scale * 0.82).max(4.0);
-                let bh = (e.h * scale * 0.65).max(3.0);
+                let bd = (e.d * scale * z_squash).max(4.0);
+                let bh = (e.h * scale * y_lift).max(3.0);
                 let dark = [
-                    (col[0] as f32 * 0.62) as u8,
-                    (col[1] as f32 * 0.62) as u8,
-                    (col[2] as f32 * 0.62) as u8,
+                    (col[0] as f32 * 0.58) as u8,
+                    (col[1] as f32 * 0.58) as u8,
+                    (col[2] as f32 * 0.58) as u8,
                 ];
-                draw_rect_rgba(buf, w, h, sx - bw * 0.5, sy - bd * 0.5, bw, bd + bh, dark);
-                draw_rect_rgba(buf, w, h, sx - bw * 0.5, sy - bd * 0.5 - bh * 0.5, bw, bd, col);
+                let top = [
+                    (col[0] as u16 + 18).min(255) as u8,
+                    (col[1] as u16 + 18).min(255) as u8,
+                    (col[2] as u16 + 18).min(255) as u8,
+                ];
+                // Front wall + top surface
+                draw_rect_rgba(buf, w, h, sx - bw * 0.5, sy - bd * 0.5 - bh, bw, bd + bh, dark);
+                draw_rect_rgba(buf, w, h, sx - bw * 0.5, sy - bd * 0.5 - bh, bw, bd, top);
             }
             "ball" => {
+                let (gx, gy) = proj(e.x, 0.0, e.z);
                 let (sx, sy) = proj(e.x, e.y + e.r, e.z);
-                let pr = (e.r * scale).max(3.0);
-                draw_disc_rgba(buf, w, h, sx, sy + pr * 0.5, pr * 0.85, [15, 23, 42]);
+                let pr = (e.r * scale).max(4.0);
+                draw_disc_rgba(buf, w, h, gx, gy + pr * 0.2, pr * 0.85, [10, 15, 25]);
                 draw_disc_rgba(buf, w, h, sx, sy, pr, col);
                 draw_disc_rgba(
                     buf,
@@ -603,21 +762,45 @@ fn render_made_scene(st: &MadeSceneState, w: u32, h: u32, buf: &mut [u8]) {
             }
             "player" => {
                 let pcol = seat_rgb(e.seat.unwrap_or(0));
+                let (gx, gy) = proj(e.x, e.y.max(0.0), e.z);
                 let (sx, sy) = proj(e.x, e.y + 0.55, e.z);
                 let pr = (0.52 * scale).clamp(7.0, 22.0);
-                // Shadow
-                draw_disc_rgba(buf, w, h, sx, sy + pr * 0.7, pr * 0.85, [10, 15, 25]);
-                // Body
-                draw_disc_rgba(buf, w, h, sx, sy, pr, pcol);
-                // Facing indicator
-                let fx = sx + e.yaw.sin() * pr * 0.65;
-                let fy = sy + e.yaw.cos() * pr * 0.55;
-                draw_disc_rgba(buf, w, h, fx, fy, (pr * 0.28).max(2.0), [255, 255, 255]);
+                // Ground shadow
+                draw_disc_rgba(buf, w, h, gx, gy + pr * 0.35, pr * 0.9, [10, 15, 25]);
+                // Local player highlight ring
                 if Some(e.seat.unwrap_or(99)) == st.my_seat {
-                    draw_ring_rgba(buf, w, h, sx, sy, pr + 4.0, 2.0, [74, 222, 128]);
+                    draw_ring_rgba(buf, w, h, gx, gy + pr * 0.2, pr + 4.5, 2.2, [74, 222, 128]);
                 }
+                // Body + head
+                draw_disc_rgba(buf, w, h, sx, sy, pr, pcol);
+                draw_disc_rgba(buf, w, h, sx, sy - pr * 0.45, pr * 0.62, [248, 250, 252]);
+                // Facing visor
+                let fx = sx + e.yaw.sin() * pr * 0.62;
+                let fy = sy - pr * 0.45 + e.yaw.cos() * pr * 0.45;
+                draw_disc_rgba(buf, w, h, fx, fy, (pr * 0.24).max(2.0), [15, 23, 42]);
             }
             _ => {}
+        }
+    }
+
+    // Short-lived particle bursts & shots
+    let now = Instant::now();
+    for ef in &st.effects {
+        let p = (now.duration_since(ef.born).as_secs_f32() / ef.duration).clamp(0.0, 1.0);
+        if p >= 1.0 {
+            continue;
+        }
+        let col = named_color_rgb(&ef.color, None);
+        if ef.kind == "burst" {
+            let (sx, sy) = proj(ef.x, ef.y, ef.z);
+            let r = (0.4 + p * 1.4) * scale;
+            draw_ring_rgba(buf, w, h, sx, sy, r.max(4.0), (3.5 * (1.0 - p)).max(1.0), col);
+        } else if ef.kind == "shot" {
+            let x = ef.x + (ef.x2 - ef.x) * p;
+            let y = ef.y + (ef.y2 - ef.y) * p + (1.0 - (2.0 * p - 1.0).powi(2)) * 1.2;
+            let z = ef.z + (ef.z2 - ef.z) * p;
+            let (sx, sy) = proj(x, y, z);
+            draw_disc_rgba(buf, w, h, sx, sy, (0.28 * scale).clamp(3.0, 10.0), col);
         }
     }
 }
@@ -724,9 +907,7 @@ pub fn mount_made_canvas(
             .timer_secs
             .map(|t| format!(" · {:.0}s", t.max(0.0)))
             .unwrap_or_default();
-        let score_s = if snap.scores.is_empty() {
-            snap.note.clone().unwrap_or_else(|| snap.rules.clone())
-        } else {
+        let score_s = if !snap.scores.is_empty() {
             snap.scores
                 .iter()
                 .map(|(s, v)| {
@@ -740,6 +921,19 @@ pub fn mount_made_canvas(
                 })
                 .collect::<Vec<_>>()
                 .join("  |  ")
+        } else if let Some(al) = &snap.alert {
+            al.clone()
+        } else if let Some(obj) = &snap.objective {
+            obj.clone()
+        } else if let Some(note) = &snap.note {
+            note.clone()
+        } else {
+            let r = snap.rules.trim();
+            if r.chars().count() > 96 {
+                format!("{}...", r.chars().take(93).collect::<String>())
+            } else {
+                r.to_string()
+            }
         };
 
         with_ui(|ui| {
@@ -793,9 +987,13 @@ pub fn mount_made_canvas(
     });
 
     // Live WebSocket + 60 FPS canvas render + 60 Hz controller/keyboard input thread!
+    let gen_id = ACTIVE_MADE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let alive = Arc::new(AtomicBool::new(true));
     let alive_clean = alive.clone();
-    on_cleanup(move || alive_clean.store(false, Ordering::Relaxed));
+    on_cleanup(move || {
+        alive_clean.store(false, Ordering::Relaxed);
+        let _ = ACTIVE_MADE_GEN.compare_exchange(gen_id, 0, Ordering::SeqCst, Ordering::Relaxed);
+    });
 
     if let (Some(url), Some(tok)) = (ws_url, token) {
         let st_bg = shared_state.clone();
@@ -804,6 +1002,8 @@ pub fn mount_made_canvas(
             let w = 720u32;
             let h = 405u32;
             let mut buf = vec![0u8; (w * h * 4) as usize];
+            let started = Instant::now();
+            let mut hidden_since: Option<Instant> = None;
 
             let mut ws = match tungstenite::connect(&url) {
                 Ok((mut sock, _)) => {
@@ -828,13 +1028,29 @@ pub fn mount_made_canvas(
 
             let mut seq = 0u32;
             let mut presses = (0u32, 0u32, 0u32, 0u32, 0u32); // action, alt, jump, crouch, pick
+            let mut dir_presses = (0u32, 0u32, 0u32, 0u32); // up, down, left, right
             let mut prev_act = (false, false, false, false);
+            let mut prev_dir = (false, false, false, false);
             let mut last_hud = Instant::now();
             let mut last_send = Instant::now();
 
-            while alive.load(Ordering::Relaxed) {
+            while alive.load(Ordering::Relaxed)
+                && ACTIVE_MADE_GEN.load(Ordering::Relaxed) == gen_id
+            {
+                if started.elapsed() >= Duration::from_secs(2)
+                    && !forma_core::is_canvas_recently_visible(&canvas_key)
+                {
+                    let hs = *hidden_since.get_or_insert_with(Instant::now);
+                    if hs.elapsed() >= Duration::from_secs(12) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(120));
+                    continue;
+                }
+                hidden_since = None;
                 if let Some(sock) = ws.as_mut() {
-                    for _ in 0..8 {
+                    let mut need_resync = false;
+                    for _ in 0..16 {
                         match sock.read() {
                             Ok(tungstenite::Message::Text(txt)) => {
                                 if let Ok(msg) = serde_json::from_str::<Value>(&txt) {
@@ -877,9 +1093,25 @@ pub fn mount_made_canvas(
                                                         .collect();
                                                 }
                                             }
+                                            "roster" => {
+                                                if let Some(r) = msg.get("roster").and_then(|v| v.as_array()) {
+                                                    g.roster = r
+                                                        .iter()
+                                                        .filter_map(|s| {
+                                                            Some((
+                                                                s.get("seat")?.as_u64()? as usize,
+                                                                s.get("name")?.as_str()?.into(),
+                                                                s.get("bot").and_then(|v| v.as_bool()).unwrap_or(false),
+                                                            ))
+                                                        })
+                                                        .collect();
+                                                }
+                                            }
                                             "frame" => {
                                                 if let Some(f) = msg.get("frame") {
-                                                    apply_made_frame(&mut g, f);
+                                                    if !apply_made_frame(&mut g, f) {
+                                                        need_resync = true;
+                                                    }
                                                 }
                                             }
                                             "end" => {
@@ -901,7 +1133,9 @@ pub fn mount_made_canvas(
                                             }
                                             "restarting" => {
                                                 g.placements = None;
+                                                g.last_frame_n = None;
                                                 g.entities.clear();
+                                                g.effects.clear();
                                             }
                                             "error" => {
                                                 g.error = msg
@@ -914,6 +1148,10 @@ pub fn mount_made_canvas(
                                     }
                                 }
                             }
+                            Ok(tungstenite::Message::Ping(p)) => {
+                                let _ = sock.send(tungstenite::Message::Pong(p));
+                            }
+                            Ok(tungstenite::Message::Pong(_)) => {}
                             Err(tungstenite::Error::Io(ref e))
                                 if e.kind() == std::io::ErrorKind::WouldBlock =>
                             {
@@ -921,6 +1159,11 @@ pub fn mount_made_canvas(
                             }
                             _ => break,
                         }
+                    }
+                    if need_resync {
+                        let _ = sock.send(tungstenite::Message::Text(
+                            json!({ "type": "resync" }).to_string().into(),
+                        ));
                     }
 
                     // Send live keyboard + controller input at 30 Hz
@@ -940,6 +1183,25 @@ pub fn mount_made_canvas(
                             presses.3 += 1;
                         }
                         prev_act = (inp.action, inp.alt, inp.jump, inp.crouch);
+                        let cur_dir = (
+                            inp.move_z < -0.5,
+                            inp.move_z > 0.5,
+                            inp.move_x < -0.5,
+                            inp.move_x > 0.5,
+                        );
+                        if cur_dir.0 && !prev_dir.0 {
+                            dir_presses.0 += 1;
+                        }
+                        if cur_dir.1 && !prev_dir.1 {
+                            dir_presses.1 += 1;
+                        }
+                        if cur_dir.2 && !prev_dir.2 {
+                            dir_presses.2 += 1;
+                        }
+                        if cur_dir.3 && !prev_dir.3 {
+                            dir_presses.3 += 1;
+                        }
+                        prev_dir = cur_dir;
                         let picked = pick_bg.lock().ok().and_then(|mut g| g.take());
                         if picked.is_some() {
                             presses.4 += 1;
@@ -959,6 +1221,10 @@ pub fn mount_made_canvas(
                                 "alt": presses.1,
                                 "jump": presses.2,
                                 "crouch": presses.3,
+                                "up": dir_presses.0,
+                                "down": dir_presses.1,
+                                "left": dir_presses.2,
+                                "right": dir_presses.3,
                                 "pick": presses.4,
                             }
                         });
@@ -1339,9 +1605,13 @@ pub fn mount_party_canvas(
     });
 
     // Live `/party/ws` WebSocket + 60 FPS canvas render + 30 Hz gamepad/keyboard input loop
+    let gen_id = ACTIVE_PARTY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let alive = Arc::new(AtomicBool::new(true));
     let alive_clean = alive.clone();
-    on_cleanup(move || alive_clean.store(false, Ordering::Relaxed));
+    on_cleanup(move || {
+        alive_clean.store(false, Ordering::Relaxed);
+        let _ = ACTIVE_PARTY_GEN.compare_exchange(gen_id, 0, Ordering::SeqCst, Ordering::Relaxed);
+    });
 
     if let (Some(url), Some(tok)) = (ws_url, token) {
         let st_bg = shared_state.clone();
@@ -1350,6 +1620,8 @@ pub fn mount_party_canvas(
             let w = 720u32;
             let h = 405u32;
             let mut buf = vec![0u8; (w * h * 4) as usize];
+            let started = Instant::now();
+            let mut hidden_since: Option<Instant> = None;
 
             let mut ws = match tungstenite::connect(&url) {
                 Ok((mut sock, _)) => {
@@ -1379,7 +1651,20 @@ pub fn mount_party_canvas(
             let mut yaw = 0.0f32;
             let mut pitch = 0.0f32;
 
-            while alive.load(Ordering::Relaxed) {
+            while alive.load(Ordering::Relaxed)
+                && ACTIVE_PARTY_GEN.load(Ordering::Relaxed) == gen_id
+            {
+                if started.elapsed() >= Duration::from_secs(2)
+                    && !forma_core::is_canvas_recently_visible(&canvas_key)
+                {
+                    let hs = *hidden_since.get_or_insert_with(Instant::now);
+                    if hs.elapsed() >= Duration::from_secs(12) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(120));
+                    continue;
+                }
+                hidden_since = None;
                 if let Some(sock) = ws.as_mut() {
                     // Flush queued UI actions (start, pick, add_bot, ready, roll, table)
                     let queued: Vec<Value> = out_bg
@@ -1501,6 +1786,10 @@ pub fn mount_party_canvas(
                                     }
                                 }
                             }
+                            Ok(tungstenite::Message::Ping(p)) => {
+                                let _ = sock.send(tungstenite::Message::Pong(p));
+                            }
+                            Ok(tungstenite::Message::Pong(_)) => {}
                             Err(tungstenite::Error::Io(ref e))
                                 if e.kind() == std::io::ErrorKind::WouldBlock =>
                             {
@@ -1556,5 +1845,74 @@ pub fn mount_party_canvas(
                 std::thread::sleep(Duration::from_millis(16));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn made_frame_delta_set_del_and_render_draws_entities() {
+        let mut st = MadeSceneState {
+            my_seat: Some(1),
+            ..Default::default()
+        };
+        let full = json!({
+            "n": 0,
+            "t": 0.5,
+            "base": null,
+            "stage": { "water": false, "ground": "grass" },
+            "camera": { "half_x": 12.0, "half_z": 8.0, "pitch": 55.0, "x": 0.0, "z": 0.0, "follow": null },
+            "hud": {
+                "objective": "Score in the rival goal",
+                "alert": null,
+                "timer": 60.0,
+                "scores": [{ "seat": 1, "score": 2.0 }],
+                "meter": null
+            },
+            "set": [
+                { "id": "p1", "kind": "player", "x": -3.0, "y": 0.0, "z": 0.0, "yaw": 1.57, "seat": 1 },
+                { "id": "ball", "kind": "ball", "x": 0.0, "y": 0.0, "z": 0.0, "r": 0.7, "color": "gold" },
+                { "id": "goal_l", "kind": "box", "x": -10.0, "y": 0.0, "z": 0.0, "w": 1.0, "d": 4.0, "h": 2.0, "color": "red" }
+            ],
+            "del": [],
+            "effects": []
+        });
+        assert!(apply_made_frame(&mut st, &full));
+        assert_eq!(st.entities.len(), 3);
+        assert_eq!(st.timer_secs, Some(60.0));
+        assert_eq!(st.objective.as_deref(), Some("Score in the rival goal"));
+        assert_eq!(st.scores, vec![(1, "2".to_string())]);
+
+        // Delta frame updates ball and deletes goal_l
+        let delta = json!({
+            "n": 1,
+            "t": 0.55,
+            "base": 0,
+            "stage": { "water": false, "ground": "grass" },
+            "camera": { "half_x": 12.0, "half_z": 8.0, "pitch": 55.0, "x": 0.0, "z": 0.0, "follow": null },
+            "hud": { "objective": null, "alert": "GOAL!", "timer": 59.0, "scores": [{ "seat": 1, "score": 3.0 }], "meter": null },
+            "set": [{ "id": "ball", "kind": "ball", "x": 2.0, "y": 0.2, "z": 0.0, "r": 0.7, "color": "gold" }],
+            "del": ["goal_l"],
+            "effects": []
+        });
+        assert!(apply_made_frame(&mut st, &delta));
+        assert_eq!(st.entities.len(), 2);
+        assert!(st.entities.get("goal_l").is_none());
+        assert_eq!(st.alert.as_deref(), Some("GOAL!"));
+
+        // Out-of-order base triggers resync
+        let bad_delta = json!({ "n": 5, "t": 0.8, "base": 4, "set": [], "del": [] });
+        assert!(!apply_made_frame(&mut st, &bad_delta));
+
+        // Render produces real entity pixels (not uniform background)
+        let mut buf = vec![0u8; 320 * 180 * 4];
+        render_made_scene(&st, 320, 180, &mut buf);
+        let gold_pixels = buf
+            .chunks_exact(4)
+            .filter(|px| px[0] > 200 && px[1] > 160 && px[2] < 80)
+            .count();
+        assert!(gold_pixels > 20, "expected gold ball rendered, got {gold_pixels} px");
     }
 }

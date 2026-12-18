@@ -106,10 +106,12 @@ fn core_option_override(key: &str) -> Option<&'static [u8]> {
     match key {
         // Software CPU RDP/RSP so N64 (`mupen64plus_next`) renders directly into our CPU/GPU
         // framebuffer on macOS, Windows, and Linux without needing an external OpenGL HW context!
+        // Use `dynamic_recompiler` + `Unfiltered` VI overlay for full-speed 60fps 3D gameplay
+        // (skipping Angrylion's heavy CPU VI anti-aliasing pass cuts ~35% CPU & sharpens video).
         "mupen64plus-rdp-plugin" => Some(b"angrylion\0"),
         "mupen64plus-rsp-plugin" => Some(b"parallel\0"),
-        "mupen64plus-cpucore" => Some(b"cached_interpreter\0"),
-        "mupen64plus-angrylion-vioverlay" => Some(b"Filtered\0"),
+        "mupen64plus-cpucore" => Some(b"dynamic_recompiler\0"),
+        "mupen64plus-angrylion-vioverlay" => Some(b"Unfiltered\0"),
         "mupen64plus-angrylion-sync" => Some(b"Low\0"),
         "mupen64plus-angrylion-multithread" => Some(b"all threads\0"),
         // N64 Expansion Pak (8MB RDRAM enabled) + Controller Paks (32KB Memory Paks on P1..P4)
