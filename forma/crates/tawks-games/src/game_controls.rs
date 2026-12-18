@@ -350,118 +350,139 @@ pub fn clear_key_binding(action: &str, slot: usize) -> GameControlSettings {
     })
 }
 
-/// Start background `gilrs` hardware controller poller thread (idempotent).
+/// Start background `gilrs` (+ macOS Xbox 360 wireless USB) hardware controller poller thread (idempotent).
 pub fn ensure_gamepad_poller() {
     if POLLER_STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
+    crate::x360w_macos::ensure_started();
     std::thread::Builder::new()
         .name("forma-gamepad".into())
         .spawn(move || {
-            let Ok(mut gilrs) = gilrs::Gilrs::new() else {
-                return;
-            };
+            let mut gilrs = gilrs::Gilrs::new().ok();
             let mut active_effects: HashMap<usize, gilrs::ff::Effect> = HashMap::new();
             loop {
-                while gilrs.next_event().is_some() {}
+                let focused = forma_core::is_window_focused();
+                crate::x360w_macos::set_active(focused);
 
                 let mut pads_scored: Vec<(bool, gilrs::GamepadId, ConnectedPad)> = Vec::new();
-                for (id, pad) in gilrs.gamepads() {
-                    if !pad.is_connected() {
-                        continue;
-                    }
-                    let is_sdl_mapped = pad.mapping_source() == gilrs::MappingSource::SdlMappings;
-                    let name_lower = pad.name().to_ascii_lowercase();
-                    let is_non_gamepad_hid = !is_sdl_mapped
-                        && (name_lower.contains("system control")
-                            || name_lower.contains("consumer control")
-                            || name_lower.contains("keyboard")
-                            || name_lower.contains("trackpad")
-                            || name_lower.contains("touchpad")
-                            || name_lower.contains("mouse")
-                            || pad.button_code(gilrs::Button::South).is_none());
-                    if is_non_gamepad_hid {
-                        continue;
-                    }
-                    let axis = |a: gilrs::Axis| {
-                        pad.axis_data(a).map(|d| d.value()).unwrap_or(0.0).clamp(-1.0, 1.0)
-                    };
-                    let btn = |b: gilrs::Button| {
-                        if let Some(d) = pad.button_data(b) {
-                            if d.is_pressed() {
-                                d.value().max(1.0).clamp(0.0, 1.0)
+                if let Some(ref mut gilrs) = gilrs {
+                    while gilrs.next_event().is_some() {}
+
+                    for (id, pad) in gilrs.gamepads() {
+                        if !pad.is_connected() {
+                            continue;
+                        }
+                        let is_sdl_mapped = pad.mapping_source() == gilrs::MappingSource::SdlMappings;
+                        let name_lower = pad.name().to_ascii_lowercase();
+                        let is_non_gamepad_hid = !is_sdl_mapped
+                            && (name_lower.contains("system control")
+                                || name_lower.contains("consumer control")
+                                || name_lower.contains("keyboard")
+                                || name_lower.contains("trackpad")
+                                || name_lower.contains("touchpad")
+                                || name_lower.contains("mouse")
+                                || pad.button_code(gilrs::Button::South).is_none());
+                        if is_non_gamepad_hid {
+                            continue;
+                        }
+                        let axis = |a: gilrs::Axis| {
+                            pad.axis_data(a).map(|d| d.value()).unwrap_or(0.0).clamp(-1.0, 1.0)
+                        };
+                        let btn = |b: gilrs::Button| {
+                            if let Some(d) = pad.button_data(b) {
+                                if d.is_pressed() {
+                                    d.value().max(1.0).clamp(0.0, 1.0)
+                                } else {
+                                    d.value().clamp(0.0, 1.0)
+                                }
+                            } else if pad.is_pressed(b) {
+                                1.0
                             } else {
-                                d.value().clamp(0.0, 1.0)
+                                0.0
                             }
-                        } else if pad.is_pressed(b) {
-                            1.0
-                        } else {
-                            0.0
+                        };
+                        let mut axes = [
+                            axis(gilrs::Axis::LeftStickX),
+                            -axis(gilrs::Axis::LeftStickY),
+                            axis(gilrs::Axis::RightStickX),
+                            -axis(gilrs::Axis::RightStickY),
+                        ];
+                        // Map triggers if reported as axes on some Linux drivers (only when the axis actually exists;
+                        // otherwise a missing axis would read 0.0 and map to 0.5!).
+                        let lt_axis = pad
+                            .axis_data(gilrs::Axis::LeftZ)
+                            .map(|d| ((d.value() + 1.0) * 0.5).clamp(0.0, 1.0))
+                            .unwrap_or(0.0);
+                        let rt_axis = pad
+                            .axis_data(gilrs::Axis::RightZ)
+                            .map(|d| ((d.value() + 1.0) * 0.5).clamp(0.0, 1.0))
+                            .unwrap_or(0.0);
+                        let lt_val = btn(gilrs::Button::LeftTrigger2).max(lt_axis);
+                        let rt_val = btn(gilrs::Button::RightTrigger2).max(rt_axis);
+                        // Also read hat D-Pad axes (`ABS_HAT0X` / `ABS_HAT0Y`) used by Xbox/Linux xpad
+                        let dpad_x = axis(gilrs::Axis::DPadX);
+                        let dpad_y = axis(gilrs::Axis::DPadY);
+                        let mut buttons = [0.0f32; 17];
+                        buttons[0] = btn(gilrs::Button::South);
+                        buttons[1] = btn(gilrs::Button::East);
+                        buttons[2] = btn(gilrs::Button::West);
+                        buttons[3] = btn(gilrs::Button::North);
+                        buttons[4] = btn(gilrs::Button::LeftTrigger);
+                        buttons[5] = btn(gilrs::Button::RightTrigger);
+                        buttons[6] = lt_val;
+                        buttons[7] = rt_val;
+                        buttons[8] = btn(gilrs::Button::Select);
+                        buttons[9] = btn(gilrs::Button::Start);
+                        buttons[10] = btn(gilrs::Button::LeftThumb);
+                        buttons[11] = btn(gilrs::Button::RightThumb);
+                        buttons[12] = btn(gilrs::Button::DPadUp).max(if dpad_y > 0.5 { 1.0 } else { 0.0 });
+                        buttons[13] = btn(gilrs::Button::DPadDown).max(if dpad_y < -0.5 { 1.0 } else { 0.0 });
+                        buttons[14] = btn(gilrs::Button::DPadLeft).max(if dpad_x < -0.5 { 1.0 } else { 0.0 });
+                        buttons[15] = btn(gilrs::Button::DPadRight).max(if dpad_x > 0.5 { 1.0 } else { 0.0 });
+                        buttons[16] = btn(gilrs::Button::Mode);
+                        for a in &mut axes {
+                            if !a.is_finite() {
+                                *a = 0.0;
+                            }
                         }
-                    };
-                    let mut axes = [
-                        axis(gilrs::Axis::LeftStickX),
-                        -axis(gilrs::Axis::LeftStickY),
-                        axis(gilrs::Axis::RightStickX),
-                        -axis(gilrs::Axis::RightStickY),
-                    ];
-                    // Map triggers if reported as axes on some Linux drivers (only when the axis actually exists;
-                    // otherwise a missing axis would read 0.0 and map to 0.5!).
-                    let lt_axis = pad
-                        .axis_data(gilrs::Axis::LeftZ)
-                        .map(|d| ((d.value() + 1.0) * 0.5).clamp(0.0, 1.0))
-                        .unwrap_or(0.0);
-                    let rt_axis = pad
-                        .axis_data(gilrs::Axis::RightZ)
-                        .map(|d| ((d.value() + 1.0) * 0.5).clamp(0.0, 1.0))
-                        .unwrap_or(0.0);
-                    let lt_val = btn(gilrs::Button::LeftTrigger2).max(lt_axis);
-                    let rt_val = btn(gilrs::Button::RightTrigger2).max(rt_axis);
-                    // Also read hat D-Pad axes (`ABS_HAT0X` / `ABS_HAT0Y`) used by Xbox/Linux xpad
-                    let dpad_x = axis(gilrs::Axis::DPadX);
-                    let dpad_y = axis(gilrs::Axis::DPadY);
-                    let mut buttons = [0.0f32; 17];
-                    buttons[0] = btn(gilrs::Button::South);
-                    buttons[1] = btn(gilrs::Button::East);
-                    buttons[2] = btn(gilrs::Button::West);
-                    buttons[3] = btn(gilrs::Button::North);
-                    buttons[4] = btn(gilrs::Button::LeftTrigger);
-                    buttons[5] = btn(gilrs::Button::RightTrigger);
-                    buttons[6] = lt_val;
-                    buttons[7] = rt_val;
-                    buttons[8] = btn(gilrs::Button::Select);
-                    buttons[9] = btn(gilrs::Button::Start);
-                    buttons[10] = btn(gilrs::Button::LeftThumb);
-                    buttons[11] = btn(gilrs::Button::RightThumb);
-                    buttons[12] = btn(gilrs::Button::DPadUp).max(if dpad_y > 0.5 { 1.0 } else { 0.0 });
-                    buttons[13] = btn(gilrs::Button::DPadDown).max(if dpad_y < -0.5 { 1.0 } else { 0.0 });
-                    buttons[14] = btn(gilrs::Button::DPadLeft).max(if dpad_x < -0.5 { 1.0 } else { 0.0 });
-                    buttons[15] = btn(gilrs::Button::DPadRight).max(if dpad_x > 0.5 { 1.0 } else { 0.0 });
-                    buttons[16] = btn(gilrs::Button::Mode);
-                    for a in &mut axes {
-                        if !a.is_finite() {
-                            *a = 0.0;
-                        }
+                        pads_scored.push((
+                            is_sdl_mapped,
+                            id,
+                            ConnectedPad {
+                                index: 0,
+                                name: pad.name().to_string(),
+                                axes,
+                                buttons,
+                            },
+                        ));
                     }
-                    pads_scored.push((
-                        is_sdl_mapped,
-                        id,
-                        ConnectedPad {
-                            index: 0,
-                            name: pad.name().to_string(),
-                            axes,
-                            buttons,
-                        },
-                    ));
                 }
                 // Always place SDL-mapped real controllers before fallback driver devices
                 pads_scored.sort_by_key(|(is_sdl, _, _)| !*is_sdl);
-                let mut pads = Vec::with_capacity(pads_scored.len());
+                let mut pads = Vec::with_capacity(pads_scored.len() + crate::x360w_macos::MAX_SLOTS);
                 let mut ids = Vec::with_capacity(pads_scored.len());
                 for (idx, (_, id, mut cp)) in pads_scored.into_iter().enumerate() {
                     cp.index = idx;
                     ids.push((idx, id));
                     pads.push(cp);
+                }
+
+                // Append any macOS Xbox 360 Wireless Receiver controllers (045e:0291/0719/02a9).
+                let mut x360_slots: Vec<(usize, usize)> = Vec::new();
+                for (slot, st) in crate::x360w_macos::snapshot().into_iter().enumerate() {
+                    if !st.connected {
+                        continue;
+                    }
+                    let idx = pads.len();
+                    let (axes, buttons) = st.to_web_gamepad();
+                    x360_slots.push((idx, slot));
+                    pads.push(ConnectedPad {
+                        index: idx,
+                        name: format!("Xbox 360 Wireless Controller (P{})", slot + 1),
+                        axes,
+                        buttons,
+                    });
                 }
 
                 let has_pads = !pads.is_empty();
@@ -482,37 +503,43 @@ pub fn ensure_gamepad_poller() {
                     Vec::new()
                 };
                 for (pad_idx, strong, weak) in rumbles {
-                    if let Some(&(_, gid)) = ids.iter().find(|(i, _)| *i == pad_idx) {
-                        if let Some(old) = active_effects.remove(&pad_idx) {
-                            let _ = old.stop();
-                        }
-                        if strong > 0.01 || weak > 0.01 {
-                            use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Replay, Ticks};
-                            let s_mag = (strong.clamp(0.0, 1.0) * 65535.0) as u16;
-                            let w_mag = (weak.clamp(0.0, 1.0) * 65535.0) as u16;
-                            let dur = Ticks::from_ms(400);
-                            if let Ok(eff) = EffectBuilder::new()
-                                .add_effect(BaseEffect {
-                                    kind: BaseEffectType::Strong { magnitude: s_mag },
-                                    scheduling: Replay {
-                                        play_for: dur,
+                    if let Some(&(_, slot)) = x360_slots.iter().find(|(i, _)| *i == pad_idx) {
+                        crate::x360w_macos::set_rumble(slot, strong, weak);
+                        continue;
+                    }
+                    if let Some(ref mut gilrs) = gilrs {
+                        if let Some(&(_, gid)) = ids.iter().find(|(i, _)| *i == pad_idx) {
+                            if let Some(old) = active_effects.remove(&pad_idx) {
+                                let _ = old.stop();
+                            }
+                            if strong > 0.01 || weak > 0.01 {
+                                use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Replay, Ticks};
+                                let s_mag = (strong.clamp(0.0, 1.0) * 65535.0) as u16;
+                                let w_mag = (weak.clamp(0.0, 1.0) * 65535.0) as u16;
+                                let dur = Ticks::from_ms(400);
+                                if let Ok(eff) = EffectBuilder::new()
+                                    .add_effect(BaseEffect {
+                                        kind: BaseEffectType::Strong { magnitude: s_mag },
+                                        scheduling: Replay {
+                                            play_for: dur,
+                                            ..Default::default()
+                                        },
                                         ..Default::default()
-                                    },
-                                    ..Default::default()
-                                })
-                                .add_effect(BaseEffect {
-                                    kind: BaseEffectType::Weak { magnitude: w_mag },
-                                    scheduling: Replay {
-                                        play_for: dur,
+                                    })
+                                    .add_effect(BaseEffect {
+                                        kind: BaseEffectType::Weak { magnitude: w_mag },
+                                        scheduling: Replay {
+                                            play_for: dur,
+                                            ..Default::default()
+                                        },
                                         ..Default::default()
-                                    },
-                                    ..Default::default()
-                                })
-                                .gamepads(&[gid])
-                                .finish(&mut gilrs)
-                            {
-                                let _ = eff.play();
-                                active_effects.insert(pad_idx, eff);
+                                    })
+                                    .gamepads(&[gid])
+                                    .finish(gilrs)
+                                {
+                                    let _ = eff.play();
+                                    active_effects.insert(pad_idx, eff);
+                                }
                             }
                         }
                     }
@@ -520,7 +547,6 @@ pub fn ensure_gamepad_poller() {
 
                 // Adaptive poll cadence: 8ms (~125Hz) only when a controller is connected & focused;
                 // 500ms-1500ms when idle with no controller so we never cause idle wakeups.
-                let focused = forma_core::is_window_focused();
                 let sleep_ms = match (has_pads, focused) {
                     (true, true) => 8,
                     (true, false) => 200,

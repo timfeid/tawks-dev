@@ -39,6 +39,7 @@ extern "C" {
     fn forma_webview_push_sound(volume: f32, muted: i32);
     fn forma_webview_push_microphone(state: *const std::ffi::c_char);
     fn forma_webview_push_pitch(samples_json: *const std::ffi::c_char);
+    fn forma_webview_push_gamepads(pads_json: *const std::ffi::c_char);
     fn forma_webview_close();
     fn forma_webview_is_open() -> i32;
 }
@@ -247,6 +248,7 @@ pub fn is_embedded_webview_supported() -> bool {
 fn ensure_frame_sync_registered() {
     FRAME_SYNC_INIT.call_once(|| {
         forma_core::register_frame_sync(sync_webview_to_tree);
+        ensure_webview_gamepad_bridge();
     });
 }
 
@@ -495,6 +497,64 @@ fn push_microphone_state(state: &str) {
 #[cfg(not(target_os = "macos"))]
 #[allow(dead_code)]
 fn push_microphone_state(_state: &str) {}
+
+#[cfg(target_os = "macos")]
+fn ensure_webview_gamepad_bridge() {
+    static BRIDGE_ONCE: Once = Once::new();
+    BRIDGE_ONCE.call_once(|| {
+        tawks_games::game_controls::ensure_gamepad_poller();
+        let _ = std::thread::Builder::new()
+            .name("forma-webview-x360w".into())
+            .spawn(|| {
+                let mut last_snap = [tawks_games::x360w_macos::X360PadState::default();
+                    tawks_games::x360w_macos::MAX_SLOTS];
+                let mut had_any = false;
+                let mut last_push = std::time::Instant::now();
+                loop {
+                    let is_open = unsafe { forma_webview_is_open() != 0 };
+                    if !is_open {
+                        had_any = false;
+                        last_snap = [tawks_games::x360w_macos::X360PadState::default();
+                            tawks_games::x360w_macos::MAX_SLOTS];
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        continue;
+                    }
+                    let snap = tawks_games::x360w_macos::snapshot();
+                    let any = snap.iter().any(|s| s.connected);
+                    let changed = snap != last_snap;
+                    let heartbeat = any && last_push.elapsed() >= std::time::Duration::from_millis(350);
+                    if changed || heartbeat || (had_any && !any) {
+                        let mut pads_json = Vec::new();
+                        for (slot, st) in snap.iter().enumerate() {
+                            if !st.connected {
+                                continue;
+                            }
+                            let (axes, buttons) = st.to_web_gamepad();
+                            pads_json.push(json!({
+                                "id": format!("Xbox 360 Wireless Controller (P{})", slot + 1),
+                                "axes": axes,
+                                "buttons": buttons,
+                            }));
+                        }
+                        let payload = serde_json::to_string(&pads_json).unwrap_or_else(|_| "[]".into());
+                        if let Ok(c_json) = std::ffi::CString::new(payload) {
+                            unsafe {
+                                forma_webview_push_gamepads(c_json.as_ptr());
+                            }
+                        }
+                        last_snap = snap;
+                        had_any = any;
+                        last_push = std::time::Instant::now();
+                    }
+                    let sleep_ms = if any { 4 } else { 150 };
+                    std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+                }
+            });
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ensure_webview_gamepad_bridge() {}
 
 #[cfg(target_os = "macos")]
 fn push_pitch_samples(samples_json: &str) {

@@ -67,12 +67,15 @@
     }
   }
 
-  const SHOWN = 200;
+  const PAGE_SIZE = 200;
   const ICONS = { guitar: Guitar, bass: Guitar, rhythm: Guitar, keys: Piano, drums: Drum, vocals: Mic };
 
   let query = $state('');
   let brokenArt = $state<string | null>(null);
   let partFilter = $state<Instrument | 'any'>('any');
+  let visibleCount = $state(PAGE_SIZE);
+  let listEl = $state<HTMLDivElement | null>(null);
+  let sentinelEl = $state<HTMLDivElement | null>(null);
 
   const room = $derived(conn.room!);
   const song = $derived(room.song);
@@ -86,6 +89,45 @@
       const text = `${s.name} ${s.artist} ${s.album ?? ''} ${s.genre ?? ''}`.toLowerCase();
       return words.every((w) => text.includes(w));
     });
+  });
+
+  const visibleMatches = $derived(matches.slice(0, visibleCount));
+  const hasMore = $derived(visibleCount < matches.length);
+
+  function loadMore() {
+    if (visibleCount < matches.length) {
+      visibleCount = Math.min(matches.length, visibleCount + PAGE_SIZE);
+    }
+  }
+
+  function handleListScroll() {
+    if (!listEl || !hasMore) return;
+    if (listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 400) {
+      loadMore();
+    }
+  }
+
+  $effect(() => {
+    void query;
+    void partFilter;
+    visibleCount = PAGE_SIZE;
+    if (listEl) listEl.scrollTop = 0;
+  });
+
+  $effect(() => {
+    const root = listEl;
+    const sentinel = sentinelEl;
+    if (!root || !sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          loadMore();
+        }
+      },
+      { root, rootMargin: '400px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
   });
 
   function art(id: string) {
@@ -150,7 +192,11 @@
         {/each}
       </div>
     </header>
-    <div class="min-h-0 flex-1 overflow-y-auto">
+    <div
+      bind:this={listEl}
+      onscroll={handleListScroll}
+      class="min-h-0 flex-1 overflow-y-auto"
+    >
       {#if catalogFailed}
         <p class="p-6 text-sm text-neutral-400">The song list did not load.</p>
       {:else if !catalogLoaded}
@@ -162,7 +208,7 @@
             : 'No songs here yet.'}
         </p>
       {/if}
-      {#each matches.slice(0, SHOWN) as entry (entry.id)}
+      {#each visibleMatches as entry (entry.id)}
         <div class="flex items-center transition-colors hover:bg-white/5 {song?.id === entry.id ? 'bg-primary/10' : ''}">
         <button
           class="flex min-w-0 flex-1 items-center gap-3 py-2 pl-5 text-left disabled:opacity-50 {reportable(entry) ? 'pr-2' : 'pr-5'}"
@@ -203,8 +249,17 @@
         {/if}
         </div>
       {/each}
-      {#if matches.length > SHOWN}
-        <p class="px-5 py-3 text-xs text-neutral-500">Showing {SHOWN} of {matches.length}. Search to narrow it down.</p>
+      {#if hasMore}
+        <div bind:this={sentinelEl} class="flex items-center justify-between px-5 py-3 text-xs text-neutral-500">
+          <span>Showing {visibleMatches.length.toLocaleString()} of {matches.length.toLocaleString()}</span>
+          <button
+            type="button"
+            class="rounded-md border border-white/10 px-2.5 py-1 text-neutral-300 hover:border-white/30 hover:text-white"
+            onclick={loadMore}
+          >
+            Load more
+          </button>
+        </div>
       {/if}
     </div>
   </section>

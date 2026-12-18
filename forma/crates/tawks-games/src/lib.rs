@@ -11,3 +11,4 @@ pub mod minigame_canvas;
 pub mod party_client;
 pub mod remote_play;
 pub mod tawkathon_native;
+pub mod x360w_macos;

@@ -80,11 +80,87 @@ static NSString *forma_base_shim_js(BOOL routeDomFullscreen) {
     return [NSString stringWithFormat:
         @"(function(){\n"
          "  try {\n"
+         "    var _nativePads = [];\n"
+         "    var _nativePadIds = {};\n"
+         "    function _makePad(p, idx) {\n"
+         "      var btns = (p.buttons || []).map(function(v) {\n"
+         "        return { pressed: v > 0.5, touched: v > 0.05, value: v };\n"
+         "      });\n"
+         "      return {\n"
+         "        id: p.id || 'Xbox 360 Wireless Controller',\n"
+         "        index: idx,\n"
+         "        connected: true,\n"
+         "        mapping: 'standard',\n"
+         "        axes: (p.axes || [0, 0, 0, 0]).slice(),\n"
+         "        buttons: btns,\n"
+         "        timestamp: performance.now(),\n"
+         "        hapticActuators: [],\n"
+         "        vibrationActuator: null\n"
+         "      };\n"
+         "    }\n"
+         "    function _applyNativePads(rawList) {\n"
+         "      var list = Array.isArray(rawList) ? rawList : [];\n"
+         "      var nextIds = {};\n"
+         "      var nextPads = [];\n"
+         "      for (var i = 0; i < list.length; i++) {\n"
+         "        var pad = _makePad(list[i], i);\n"
+         "        nextIds[pad.id] = pad;\n"
+         "        nextPads.push(pad);\n"
+         "        if (!_nativePadIds[pad.id]) {\n"
+         "          try {\n"
+         "            var ce = new Event('gamepadconnected');\n"
+         "            Object.defineProperty(ce, 'gamepad', { value: pad });\n"
+         "            window.dispatchEvent(ce);\n"
+         "          } catch (e) {}\n"
+         "        }\n"
+         "      }\n"
+         "      for (var oldId in _nativePadIds) {\n"
+         "        if (!nextIds[oldId]) {\n"
+         "          try {\n"
+         "            var de = new Event('gamepaddisconnected');\n"
+         "            var oldPad = _nativePadIds[oldId];\n"
+         "            Object.defineProperty(de, 'gamepad', { value: Object.assign({}, oldPad, { connected: false }) });\n"
+         "            window.dispatchEvent(de);\n"
+         "          } catch (e) {}\n"
+         "        }\n"
+         "      }\n"
+         "      _nativePadIds = nextIds;\n"
+         "      _nativePads = nextPads;\n"
+         "    }\n"
+         "    window.__tawksPushGamepads = function(jsonStr) {\n"
+         "      var parsed = [];\n"
+         "      try { parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : (jsonStr || []); } catch (e) { parsed = []; }\n"
+         "      _applyNativePads(parsed);\n"
+         "      try {\n"
+         "        var frames = document.querySelectorAll('iframe');\n"
+         "        for (var i = 0; i < frames.length; i++) {\n"
+         "          if (frames[i] && frames[i].contentWindow) {\n"
+         "            frames[i].contentWindow.postMessage({ __tawksPads: parsed }, '*');\n"
+         "          }\n"
+         "        }\n"
+         "      } catch (e) {}\n"
+         "    };\n"
+         "    window.addEventListener('message', function(e) {\n"
+         "      var d = e && e.data;\n"
+         "      if (d && typeof d === 'object' && Array.isArray(d.__tawksPads)) {\n"
+         "        _applyNativePads(d.__tawksPads);\n"
+         "      }\n"
+         "    });\n"
          "    if (navigator && typeof navigator.getGamepads === 'function') {\n"
          "      const orig = navigator.getGamepads.bind(navigator);\n"
          "      Object.defineProperty(navigator, 'getGamepads', {\n"
          "        configurable: true,\n"
-         "        value: function() { try { return orig(); } catch (e) { return []; } }\n"
+         "        value: function() {\n"
+         "          var base = [];\n"
+         "          try { base = Array.from(orig() || []).filter(function(p) { return !!p; }); } catch (e) { base = []; }\n"
+         "          if (!_nativePads.length) return base;\n"
+         "          var out = base.slice();\n"
+         "          for (var i = 0; i < _nativePads.length; i++) {\n"
+         "            var p = _nativePads[i];\n"
+         "            out.push(Object.assign({}, p, { index: out.length }));\n"
+         "          }\n"
+         "          return out;\n"
+         "        }\n"
          "      });\n"
          "    }\n"
          "  } catch (e) {}\n"
@@ -676,6 +752,14 @@ didFailNavigation:(WKNavigation *)navigation
     [wv evaluateJavaScript:js completionHandler:nil];
 }
 
+- (void)pushGamepadsJSON:(NSString *)padsJson {
+    WKWebView *wv = self.webView;
+    if (!wv) return;
+    NSString *lit = forma_json_string_literal(padsJson ?: @"[]");
+    NSString *js = [NSString stringWithFormat:@"window.__tawksPushGamepads && window.__tawksPushGamepads(%@);", lit];
+    [wv evaluateJavaScript:js completionHandler:nil];
+}
+
 - (void)close {
     [self setPointerLockedNative:NO notifyJS:NO];
     WKWebView *wv = self.webView;
@@ -799,6 +883,13 @@ void forma_webview_push_pitch(const char *samples_json) {
     NSString *sJson = samples_json ? [NSString stringWithUTF8String:samples_json] : @"[]";
     forma_on_main(^{
         [[FormaActivityHost shared] pushPitchJSON:sJson];
+    });
+}
+
+void forma_webview_push_gamepads(const char *pads_json) {
+    NSString *sJson = pads_json ? [NSString stringWithUTF8String:pads_json] : @"[]";
+    forma_on_main(^{
+        [[FormaActivityHost shared] pushGamepadsJSON:sJson];
     });
 }
 
