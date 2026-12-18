@@ -4,7 +4,9 @@
 
 use crate::events::LiveWorkflowEvent;
 use forma_core::{
-    create_effect, create_signal, el_col, with_ui, NodeId, Size, StylePatch, StyleRule, StyleSheet,
+    create_effect, create_signal, el_col, el_icon, el_input, el_row, el_scroll, el_text, with_ui,
+    Align, Color, Corners, Edges, Justify, NodeId, Overflow, Size, StylePatch, StyleRule,
+    StyleSheet, VariantBlock,
 };
 use forma_workflow::{
     mount_workflow_reactive, VisualDisplay, WorkflowActionHandler, WorkflowDefinition,
@@ -1782,6 +1784,512 @@ impl EmbeddedWorkflowBox {
     }
 }
 
+fn ensure_tv_picker_styles() {
+    if with_ui(|ui| ui.has_rule("TvPicker::root")) {
+        return;
+    }
+    with_ui(|ui| {
+        ui.register_sheet(StyleSheet {
+            rules: vec![
+                StyleRule {
+                    class: "TvPicker::root",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Fill),
+                        overflow: Some(Overflow::Clip),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::tabs_wrap",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::trbl(14.0, 20.0, 0.0, 20.0)),
+                        align: Some(Align::Start),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![VariantBlock {
+                        name: "hidden",
+                        patch: StylePatch {
+                            h: Some(Size::Px(0.0)),
+                            pad: Some(Edges::all(0.0)),
+                            overflow: Some(Overflow::Clip),
+                            ..Default::default()
+                        },
+                    }],
+                },
+                StyleRule {
+                    class: "TvPicker::tabs_list",
+                    base: StylePatch {
+                        pad: Some(Edges::all(3.0)),
+                        gap: Some(2.0),
+                        radius: Some(Corners::all(9.0)),
+                        bg: Some(Color::rgb(28, 28, 31)),
+                        border_width: Some(1.0),
+                        border_color: Some(Color::rgba(255, 255, 255, 16)),
+                        align: Some(Align::Center),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::tab",
+                    base: StylePatch {
+                        h: Some(Size::Px(28.0)),
+                        pad: Some(Edges::xy(0.0, 11.0)),
+                        radius: Some(Corners::all(6.0)),
+                        bg: Some(Color::rgba(0, 0, 0, 0)),
+                        align: Some(Align::Center),
+                        justify: Some(Justify::Center),
+                        ..Default::default()
+                    },
+                    hover: Some(StylePatch {
+                        bg: Some(Color::rgba(255, 255, 255, 10)),
+                        ..Default::default()
+                    }),
+                    pressed: None,
+                    focus: None,
+                    variants: vec![VariantBlock {
+                        name: "active",
+                        patch: StylePatch {
+                            bg: Some(Color::rgb(46, 46, 50)),
+                            ..Default::default()
+                        },
+                    }],
+                },
+                StyleRule {
+                    class: "TvPicker::tab_lbl",
+                    base: StylePatch {
+                        font_size: Some(12.5),
+                        font_weight: Some(500),
+                        color: Some(Color::rgb(161, 161, 170)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![VariantBlock {
+                        name: "active",
+                        patch: StylePatch {
+                            color: Some(Color::rgb(250, 250, 250)),
+                            font_weight: Some(600),
+                            ..Default::default()
+                        },
+                    }],
+                },
+                StyleRule {
+                    class: "TvPicker::search_wrap",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::trbl(12.0, 20.0, 10.0, 20.0)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![VariantBlock {
+                        name: "hidden",
+                        patch: StylePatch {
+                            h: Some(Size::Px(0.0)),
+                            pad: Some(Edges::all(0.0)),
+                            overflow: Some(Overflow::Clip),
+                            ..Default::default()
+                        },
+                    }],
+                },
+                StyleRule {
+                    class: "TvPicker::search_box",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Px(36.0)),
+                        pad: Some(Edges::xy(0.0, 11.0)),
+                        gap: Some(8.0),
+                        radius: Some(Corners::all(8.0)),
+                        bg: Some(Color::rgb(24, 24, 27)),
+                        border_width: Some(1.0),
+                        border_color: Some(Color::rgb(39, 39, 42)),
+                        align: Some(Align::Center),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::search_ico",
+                    base: StylePatch {
+                        w: Some(Size::Px(15.0)),
+                        h: Some(Size::Px(15.0)),
+                        color: Some(Color::rgb(113, 113, 122)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::search_input",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Px(34.0)),
+                        bg: Some(Color::rgba(0, 0, 0, 0)),
+                        color: Some(Color::rgb(244, 244, 245)),
+                        font_size: Some(13.0),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::scroll",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Fill),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::body",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::trbl(4.0, 20.0, 20.0, 20.0)),
+                        gap: Some(16.0),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::panel_body",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::trbl(16.0, 20.0, 20.0, 20.0)),
+                        gap: Some(12.0),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::sec",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        gap: Some(8.0),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::sec_title",
+                    base: StylePatch {
+                        font_size: Some(11.0),
+                        font_weight: Some(600),
+                        color: Some(Color::rgb(161, 161, 170)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::grid_row",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        gap: Some(8.0),
+                        align: Some(Align::Stretch),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::game_card",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::xy(10.0, 12.0)),
+                        gap: Some(10.0),
+                        radius: Some(Corners::all(8.0)),
+                        bg: Some(Color::rgba(255, 255, 255, 8)),
+                        border_width: Some(1.0),
+                        border_color: Some(Color::rgba(255, 255, 255, 26)),
+                        align: Some(Align::Center),
+                        overflow: Some(Overflow::Clip),
+                        ..Default::default()
+                    },
+                    hover: Some(StylePatch {
+                        bg: Some(Color::rgba(255, 255, 255, 14)),
+                        border_color: Some(Color::rgba(255, 255, 255, 64)),
+                        ..Default::default()
+                    }),
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::game_spacer",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::dot_live",
+                    base: StylePatch {
+                        w: Some(Size::Px(8.0)),
+                        h: Some(Size::Px(8.0)),
+                        radius: Some(Corners::all(4.0)),
+                        bg: Some(Color::rgb(239, 68, 68)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::dot_soon",
+                    base: StylePatch {
+                        w: Some(Size::Px(8.0)),
+                        h: Some(Size::Px(8.0)),
+                        radius: Some(Corners::all(4.0)),
+                        bg: Some(Color::rgb(113, 113, 122)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::game_copy",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        gap: Some(2.0),
+                        overflow: Some(Overflow::Clip),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::game_title",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        font_size: Some(13.0),
+                        font_weight: Some(600),
+                        color: Some(Color::rgb(244, 244, 245)),
+                        max_lines: Some(1),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::game_meta",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        font_size: Some(11.5),
+                        color: Some(Color::rgb(113, 113, 122)),
+                        max_lines: Some(1),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::ch_btn",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        h: Some(Size::Px(36.0)),
+                        pad: Some(Edges::xy(0.0, 12.0)),
+                        radius: Some(Corners::all(8.0)),
+                        bg: Some(Color::rgb(24, 24, 27)),
+                        border_width: Some(1.0),
+                        border_color: Some(Color::rgb(39, 39, 42)),
+                        align: Some(Align::Center),
+                        justify: Some(Justify::Start),
+                        overflow: Some(Overflow::Clip),
+                        ..Default::default()
+                    },
+                    hover: Some(StylePatch {
+                        bg: Some(Color::rgb(39, 39, 42)),
+                        border_color: Some(Color::rgb(63, 63, 70)),
+                        ..Default::default()
+                    }),
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::ch_lbl",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        font_size: Some(12.5),
+                        font_weight: Some(500),
+                        color: Some(Color::rgb(228, 228, 231)),
+                        max_lines: Some(1),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::warn",
+                    base: StylePatch {
+                        font_size: Some(12.0),
+                        color: Some(Color::rgb(251, 191, 36)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::err",
+                    base: StylePatch {
+                        font_size: Some(12.0),
+                        color: Some(Color::rgb(248, 113, 113)),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+                StyleRule {
+                    class: "TvPicker::empty",
+                    base: StylePatch {
+                        w: Some(Size::Fill),
+                        pad: Some(Edges::xy(28.0, 16.0)),
+                        align: Some(Align::Center),
+                        justify: Some(Justify::Center),
+                        ..Default::default()
+                    },
+                    hover: None,
+                    pressed: None,
+                    focus: None,
+                    variants: vec![],
+                },
+            ],
+        });
+    });
+}
+
+/// Extract server-defined tab `(key, label)` pairs from `wf-lobby.tv-` without hardcoding
+/// provider/source labels in open client code.
+fn extract_tv_tabs(wf: &WorkflowResource) -> Vec<(String, String)> {
+    let mut tabs = Vec::new();
+    let Ok(val) = serde_json::to_value(&wf.visuals) else {
+        return tabs;
+    };
+    fn walk(v: &Value, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(m) => {
+                if let Some(act_obj) = m.get("act").and_then(|a| a.as_object()) {
+                    if act_obj.get("action").and_then(|s| s.as_str()) == Some("lobby.tv.tab") {
+                        let tab_key = act_obj
+                            .get("inputs")
+                            .and_then(|i| i.get("tab"))
+                            .and_then(|s| s.as_str())
+                            .unwrap_or_default();
+                        let label = m.get("label").and_then(|s| s.as_str()).unwrap_or_default();
+                        if !tab_key.is_empty() && !label.is_empty() {
+                            if !out.iter().any(|(k, _)| k == tab_key) {
+                                out.push((tab_key.to_string(), label.to_string()));
+                            }
+                        }
+                    }
+                }
+                for child in m.values() {
+                    walk(child, out);
+                }
+            }
+            Value::Array(a) => {
+                for item in a {
+                    walk(item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(&val, &mut tabs);
+    tabs
+}
+
+/// Clone `wf` with the server's `lobby.tv.tab` row stripped out and `inputs["tab"]` set to
+/// `active_tab`, so non-live tabs render server-owned panel copy/actions without duplicate tabs.
+fn strip_tv_tab_bar(wf: &WorkflowResource, active_tab: &str) -> WorkflowResource {
+    let mut cloned = wf.clone();
+    cloned.inputs.insert("tab".into(), json!(active_tab));
+    if let Ok(mut vis_val) = serde_json::to_value(&cloned.visuals) {
+        fn prune(v: &mut Value) {
+            match v {
+                Value::Array(arr) => {
+                    arr.retain(|item| {
+                        let s = item.to_string();
+                        !(s.contains("\"lobby.tv.tab\"") && !s.contains("\"lobby.tv.pick\""))
+                    });
+                    for item in arr.iter_mut() {
+                        prune(item);
+                    }
+                }
+                Value::Object(m) => {
+                    for val in m.values_mut() {
+                        prune(val);
+                    }
+                }
+                _ => {}
+            }
+        }
+        prune(&mut vis_val);
+        if let Ok(new_vis) = serde_json::from_value(vis_val) {
+            cloned.visuals = new_vis;
+        }
+    }
+    cloned
+}
+
 /// Server-driven TV picker / remote workflow container.
 /// Mounts a built-in server workflow (`wf-lobby.tv-` or `wf-lobby.tv.remote-`) with `{ lobby_id }`
 /// so the server owns the full source catalog, channel lineup, and remote controls.
@@ -1799,27 +2307,10 @@ impl TvWorkflowBox {
     }
 
     pub fn mount_into(parent: NodeId, props: TvWorkflowBoxProps) -> NodeId {
+        ensure_tv_picker_styles();
         let box_node = el_col();
         with_ui(|ui| {
-            if !ui.has_rule("TvWorkflowBox::root") {
-                ui.register_sheet(StyleSheet {
-                    rules: vec![StyleRule {
-                        class: "TvWorkflowBox::root",
-                        base: StylePatch {
-                            w: Some(Size::Fill),
-                            h: Some(Size::Fill),
-                            pad: Some(forma_core::Edges::xy(20.0, 14.0)),
-                            overflow: Some(forma_core::Overflow::Clip),
-                            ..Default::default()
-                        },
-                        hover: None,
-                        pressed: None,
-                        focus: None,
-                        variants: vec![],
-                    }],
-                });
-            }
-            ui.add_class(box_node, "TvWorkflowBox::root");
+            ui.add_class(box_node, "TvPicker::root");
             ui.append_child(parent, box_node);
         });
 
@@ -1832,27 +2323,33 @@ impl TvWorkflowBox {
         };
         let input = serde_json::json!({ "lobby_id": lid });
 
-        if cfg!(test) || !crate::stack::is_live_api() {
-            let empty = fallback_workflow(&wf_id, "Sign in to load server media sources.");
+        let mount_scrollable_fallback = |msg: &str| {
+            let sc = el_scroll();
+            let inner = el_col();
+            with_ui(|ui| {
+                ui.add_class(sc, "TvPicker::scroll");
+                ui.add_class(inner, "TvPicker::panel_body");
+                ui.append_child(sc, inner);
+                ui.append_child(box_node, sc);
+            });
+            let empty = fallback_workflow(&wf_id, msg);
             let sig = create_signal(empty);
             let noop: WorkflowActionHandler = Rc::new(|_, _| {});
-            mount_workflow_reactive(box_node, sig, noop);
+            mount_workflow_reactive(inner, sig, noop);
+        };
+
+        if cfg!(test) || !crate::stack::is_live_api() {
+            mount_scrollable_fallback("Sign in to load server media sources.");
             return box_node;
         }
 
         let Some(raw_val) = crate::stack::start_builtin_workflow(&wf_id, Some(&input)) else {
-            let empty = fallback_workflow(&wf_id, "Media source picker is unavailable right now.");
-            let sig = create_signal(empty);
-            let noop: WorkflowActionHandler = Rc::new(|_, _| {});
-            mount_workflow_reactive(box_node, sig, noop);
+            mount_scrollable_fallback("Media source picker is unavailable right now.");
             return box_node;
         };
 
         let Ok(mut res) = serde_json::from_value::<WorkflowResource>(raw_val) else {
-            let empty = fallback_workflow(&wf_id, "Media source picker is unavailable right now.");
-            let sig = create_signal(empty);
-            let noop: WorkflowActionHandler = Rc::new(|_, _| {});
-            mount_workflow_reactive(box_node, sig, noop);
+            mount_scrollable_fallback("Media source picker is unavailable right now.");
             return box_node;
         };
         res.host_title = None;
@@ -1925,7 +2422,376 @@ impl TvWorkflowBox {
             });
         });
 
-        mount_workflow_reactive(box_node, wf_sig, on_action);
+        // For non-picker TV workflows (e.g. `wf-lobby.tv.remote-`), mount inside a scrollable container.
+        if wf_id != "wf-lobby.tv-" {
+            let sc = el_scroll();
+            let inner = el_col();
+            with_ui(|ui| {
+                ui.add_class(sc, "TvPicker::scroll");
+                ui.add_class(inner, "TvPicker::panel_body");
+                ui.append_child(sc, inner);
+                ui.append_child(box_node, sc);
+            });
+            mount_workflow_reactive(inner, wf_sig, on_action);
+            return box_node;
+        }
+
+        // Rich Tauri-parity `wf-lobby.tv-` picker: segmented tabs, instant live search, scrollable
+        // 2-col games grid + 3-col sports/channels grids, and server-owned non-live tab panels.
+        let initial_tab = wf_sig
+            .get_untracked()
+            .inputs
+            .get("tab")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("live")
+            .to_string();
+        let active_tab = create_signal(initial_tab);
+        let search_q = create_signal(String::new());
+
+        let tabs_wrap = el_row();
+        let tabs_list = el_row();
+        let search_wrap = el_col();
+        let search_box = el_row();
+        let search_ico = el_icon("search");
+        let search_inp = el_input();
+        let scroll = el_scroll();
+        let content_host = el_col();
+
+        with_ui(|ui| {
+            ui.add_class(tabs_wrap, "TvPicker::tabs_wrap");
+            ui.add_class(tabs_list, "TvPicker::tabs_list");
+            ui.append_child(tabs_wrap, tabs_list);
+
+            ui.add_class(search_wrap, "TvPicker::search_wrap");
+            ui.add_class(search_box, "TvPicker::search_box");
+            ui.add_class(search_ico, "TvPicker::search_ico");
+            ui.add_class(search_inp, "TvPicker::search_input");
+            ui.set_placeholder(search_inp, "Find a channel".into());
+            ui.bind_input(search_inp, search_q);
+            ui.append_child(search_box, search_ico);
+            ui.append_child(search_box, search_inp);
+            ui.append_child(search_wrap, search_box);
+
+            ui.add_class(scroll, "TvPicker::scroll");
+            ui.add_class(content_host, "TvPicker::body");
+            ui.append_child(scroll, content_host);
+
+            ui.append_child(box_node, tabs_wrap);
+            ui.append_child(box_node, search_wrap);
+            ui.append_child(box_node, scroll);
+        });
+
+        // Reactive tab bar (driven by the server workflow's own tab definitions)
+        create_effect(move || {
+            let wf = wf_sig.get();
+            let cur_tab = active_tab.get();
+            let allowed = wf
+                .inputs
+                .get("allowed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let tabs = if allowed {
+                extract_tv_tabs(&wf)
+            } else {
+                Vec::new()
+            };
+            with_ui(|ui| {
+                ui.set_variant(tabs_wrap, "hidden", tabs.is_empty());
+                ui.set_variant(search_wrap, "hidden", !(allowed && cur_tab == "live"));
+                ui.clear_children(tabs_list);
+                for (tkey, tlabel) in tabs {
+                    let is_act = tkey == cur_tab;
+                    let btn = ui.mk_row();
+                    let lbl = ui.mk_text(tlabel);
+                    ui.add_class(btn, "TvPicker::tab");
+                    ui.add_class(lbl, "TvPicker::tab_lbl");
+                    ui.set_variant(btn, "active", is_act);
+                    ui.set_variant(lbl, "active", is_act);
+                    let tk = tkey.clone();
+                    ui.set_on_press(btn, move || {
+                        active_tab.set(tk.clone());
+                    });
+                    ui.append_child(btn, lbl);
+                    ui.append_child(tabs_list, btn);
+                }
+            });
+        });
+
+        // Reactive scrollable body: Live TV grid vs server-owned non-live tab panel
+        let on_action_body = on_action.clone();
+        create_effect(move || {
+            let wf = wf_sig.get();
+            let cur_tab = active_tab.get();
+            let q = search_q.get();
+            let allowed = wf
+                .inputs
+                .get("allowed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let offline = wf
+                .inputs
+                .get("offline")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let err_msg = wf
+                .inputs
+                .get("error_msg")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+
+            with_ui(|ui| {
+                ui.clear_children(content_host);
+            });
+
+            if !allowed {
+                with_ui(|ui| {
+                    let e = ui.mk_col();
+                    let t = ui.mk_text("You don't have permission to use the shared TV.");
+                    ui.add_class(e, "TvPicker::empty");
+                    ui.add_class(t, "TvPicker::warn");
+                    ui.append_child(e, t);
+                    ui.append_child(content_host, e);
+                });
+                return;
+            }
+
+            if !err_msg.is_empty() {
+                with_ui(|ui| {
+                    let t = ui.mk_text(err_msg.clone());
+                    ui.add_class(t, "TvPicker::err");
+                    ui.append_child(content_host, t);
+                });
+            }
+
+            if offline {
+                with_ui(|ui| {
+                    let t = ui.mk_text("The TV host is offline right now.");
+                    ui.add_class(t, "TvPicker::warn");
+                    ui.append_child(content_host, t);
+                });
+            }
+
+            if cur_tab != "live" {
+                let panel_wf = strip_tv_tab_bar(&wf, &cur_tab);
+                let panel_sig = create_signal(panel_wf);
+                mount_workflow_reactive(content_host, panel_sig, on_action_body.clone());
+                return;
+            }
+
+            let busy_live = wf
+                .inputs
+                .get("busy_live")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if busy_live {
+                with_ui(|ui| {
+                    let t = ui.mk_text("Every live TV tuner is in use right now.");
+                    ui.add_class(t, "TvPicker::warn");
+                    ui.append_child(content_host, t);
+                });
+            }
+
+            let q_lower = q.trim().to_ascii_lowercase();
+            let words: Vec<&str> = q_lower.split_whitespace().collect();
+
+            let games: Vec<(String, String, bool, String, String, String)> = wf
+                .inputs
+                .get("games")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|g| {
+                            let title = g.get("title")?.as_str()?.to_string();
+                            let meta = g
+                                .get("meta")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            let badge = g
+                                .get("badge")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+                            let is_live = badge.eq_ignore_ascii_case("live");
+                            let kind = g
+                                .get("kind")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("live")
+                                .to_string();
+                            let channel = g
+                                .get("channel")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            let event = g
+                                .get("event")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            if !words.is_empty() {
+                                let hay = format!("{title} {meta} {badge}").to_ascii_lowercase();
+                                if !words.iter().all(|w| hay.contains(w)) {
+                                    return None;
+                                }
+                            }
+                            Some((title, meta, is_live, kind, channel, event))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let parse_channels = |key: &str| -> Vec<(String, String)> {
+                wf.inputs
+                    .get(key)
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|c| {
+                                let ck = c.get("key")?.as_str()?.to_string();
+                                let name = c
+                                    .get("name")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(&ck)
+                                    .to_string();
+                                let number = c
+                                    .get("number")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or_default();
+                                if !q_lower.is_empty()
+                                    && !name.to_ascii_lowercase().contains(&q_lower)
+                                    && !number.starts_with(&q_lower)
+                                {
+                                    return None;
+                                }
+                                Some((ck, name))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let sports_ch = parse_channels("sports_channels");
+            let other_ch = parse_channels("other_channels");
+
+            // 1. Games on now and soon (2-column grid matching tv-picker.svelte)
+            if !games.is_empty() {
+                let sec = el_col();
+                let hdr = el_text("GAMES ON NOW AND SOON");
+                with_ui(|ui| {
+                    ui.add_class(sec, "TvPicker::sec");
+                    ui.add_class(hdr, "TvPicker::sec_title");
+                    ui.append_child(sec, hdr);
+                    for pair in games.chunks(2) {
+                        let row = ui.mk_row();
+                        ui.add_class(row, "TvPicker::grid_row");
+                        for (title, meta, is_live, kind, channel, event) in pair {
+                            let card = ui.mk_row();
+                            let dot = ui.mk_col();
+                            let copy = ui.mk_col();
+                            let t = ui.mk_text(title.clone());
+                            let m = ui.mk_text(meta.clone());
+                            ui.add_class(card, "TvPicker::game_card");
+                            ui.add_class(
+                                dot,
+                                if *is_live {
+                                    "TvPicker::dot_live"
+                                } else {
+                                    "TvPicker::dot_soon"
+                                },
+                            );
+                            ui.add_class(copy, "TvPicker::game_copy");
+                            ui.add_class(t, "TvPicker::game_title");
+                            ui.add_class(m, "TvPicker::game_meta");
+                            let act_cb = on_action_body.clone();
+                            let k_s = kind.clone();
+                            let c_s = channel.clone();
+                            let e_s = event.clone();
+                            ui.set_on_press(card, move || {
+                                let mut payload = HashMap::new();
+                                payload.insert("kind".into(), json!(k_s));
+                                payload.insert("channel".into(), json!(c_s));
+                                payload.insert("event".into(), json!(e_s));
+                                act_cb("lobby.tv.pick".into(), payload);
+                            });
+                            ui.append_child(copy, t);
+                            ui.append_child(copy, m);
+                            ui.append_child(card, dot);
+                            ui.append_child(card, copy);
+                            ui.append_child(row, card);
+                        }
+                        if pair.len() == 1 {
+                            let sp = ui.mk_col();
+                            ui.add_class(sp, "TvPicker::game_spacer");
+                            ui.append_child(row, sp);
+                        }
+                        ui.append_child(sec, row);
+                    }
+                    ui.append_child(content_host, sec);
+                });
+            }
+
+            // 2. Sports & All channels (3-column grids matching tv-picker.svelte)
+            let channel_groups: [(&str, Vec<(String, String)>); 2] =
+                [("SPORTS", sports_ch), ("ALL CHANNELS", other_ch)];
+            let mut any_ch = false;
+            for (group_title, list) in channel_groups {
+                if list.is_empty() {
+                    continue;
+                }
+                any_ch = true;
+                let sec = el_col();
+                let hdr = el_text(group_title);
+                with_ui(|ui| {
+                    ui.add_class(sec, "TvPicker::sec");
+                    ui.add_class(hdr, "TvPicker::sec_title");
+                    ui.append_child(sec, hdr);
+                    for trio in list.chunks(3) {
+                        let row = ui.mk_row();
+                        ui.add_class(row, "TvPicker::grid_row");
+                        for (ckey, cname) in trio {
+                            let btn = ui.mk_row();
+                            let lbl = ui.mk_text(cname.clone());
+                            ui.add_class(btn, "TvPicker::ch_btn");
+                            ui.add_class(lbl, "TvPicker::ch_lbl");
+                            let act_cb = on_action_body.clone();
+                            let c_s = ckey.clone();
+                            ui.set_on_press(btn, move || {
+                                let mut payload = HashMap::new();
+                                payload.insert("kind".into(), json!("live"));
+                                payload.insert("channel".into(), json!(c_s));
+                                act_cb("lobby.tv.pick".into(), payload);
+                            });
+                            ui.append_child(btn, lbl);
+                            ui.append_child(row, btn);
+                        }
+                        for _ in trio.len()..3 {
+                            let sp = ui.mk_col();
+                            ui.add_class(sp, "TvPicker::game_spacer");
+                            ui.append_child(row, sp);
+                        }
+                        ui.append_child(sec, row);
+                    }
+                    ui.append_child(content_host, sec);
+                });
+            }
+
+            if games.is_empty() && !any_ch {
+                with_ui(|ui| {
+                    let e = ui.mk_col();
+                    let msg = if !q.trim().is_empty() {
+                        format!("No channels match \"{}\".", q.trim())
+                    } else {
+                        "No channels are available yet. Try again in a moment.".to_string()
+                    };
+                    let t = ui.mk_text(msg);
+                    ui.add_class(e, "TvPicker::empty");
+                    ui.add_class(t, "TvPicker::game_meta");
+                    ui.append_child(e, t);
+                    ui.append_child(content_host, e);
+                });
+            }
+        });
+
         box_node
     }
 }

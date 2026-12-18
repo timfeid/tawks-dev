@@ -60,7 +60,7 @@ style {
         w: fill; h: fill; bg: #000000b3; align: center; justify: center
     }
     .tv_dialog {
-        w: 640; h: 560; max_h: 640; radius: 14; bg: #141416; border: 1 #27272a; overflow: clip
+        w: 660; h: 620; max_h: 680; radius: 14; bg: #141416; border: 1 #27272a; overflow: clip
     }
     .modal_hdr {
         w: fill; pad: (16, 20); align: center; justify: between
@@ -71,10 +71,10 @@ style {
     .modal_title { size: 16; weight: 700; color: #fafafa }
     .modal_sub { size: 12; color: #a1a1aa }
     .modal_close {
-        w: 30; h: 30; radius: 8; bg: #27272a; align: center; justify: center
-        :hover { bg: #3f3f46 }
+        w: 28; h: 28; radius: 8; bg: #00000000; align: center; justify: center
+        :hover { bg: #27272a }
     }
-    .btn_icon { w: 15; h: 15; color: #e4e4e7 }
-    .divider { w: fill; h: 1; bg: #262626 }
+    .btn_icon { w: 15; h: 15; color: #a1a1aa }
+    .divider { w: fill; h: 1; bg: #27272a }
     .wf_body { w: fill; h: fill; overflow: clip }
 }
