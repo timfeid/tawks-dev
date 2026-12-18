@@ -401,17 +401,20 @@ impl PetArena {
         let p = &self.players[index];
         if bot_tier(p.skill) == BotTier::Easy { return None; }
         let health = p.hp / p.stats().health.max(1.0);
-        let hurt = self.time - p.hurt_at < 2.0;
-        if health >= 0.40 || !hurt { return None; }
+        let hurt = self.time - p.hurt_at < 2.2;
         let me = (p.runner.x, p.runner.z);
         let threat = self.players.iter().enumerate()
             .filter(|(other, e)| e.team != p.team && e.in_play() && !self.hidden_from(index, *other))
             .map(|(other, e)| (other, distance(p, e), (e.runner.x, e.runner.z)))
             .filter(|(_, d, _)| *d < 8.5)
             .min_by(|a, b| a.1.total_cmp(&b.1))?;
-        let (_, _, from) = threat;
+        let (_, gap, from) = threat;
+        // Trigger defensively when hurt/low OR when a pursuer closes right on top of us!
+        if health >= 0.72 && (!hurt || gap > 5.8) { return None; }
         let ready = |slot: usize| self.bot_ready(index, slot);
-        match p.champ {
+        let layout = self.layout();
+        let clear = layout.sight_clear(me, from);
+        let specific = match p.champ {
             // Self-shields & self-heals on W (slot 1)
             3 | 4 | GLIMMERBELL | CINDERCLAW | RUMBLEHORN | BOREALIS
             | IRONPAW | RIMEBULL | GRITFANG | KETTLESHELL | HONEYGRIT | FLICKERFANG
@@ -419,8 +422,12 @@ impl PetArena {
                 Some(self.bot_aim(index, 1, me))
             }
             // Escape dashes away from closest pursuer on E (slot 2)
-            5 | DUSKQUILL | KESTREL | SOOTBARREL | GLASSVEIL | LOOMMOTH | QUIRKYBILL if ready(2) => {
+            0 | 5 | DUSKQUILL | KESTREL | SOOTBARREL | GLASSVEIL | LOOMMOTH | QUIRKYBILL if ready(2) => {
                 Some(self.bot_aim_away(index, 2, from))
+            }
+            // Shadepaw W escape shadow away from pursuer
+            1 if ready(1) && health < 0.55 => {
+                Some(self.bot_aim_away(index, 1, from))
             }
             NIGHTLYNX if ready(1) => {
                 let range1 = aimed_range(NIGHTLYNX, 1);
@@ -439,7 +446,32 @@ impl PetArena {
                     .map(|escape| self.bot_aim(index, 1, escape))
             }
             _ => None,
+        };
+        if specific.is_some() {
+            return specific;
         }
+        // Generic self-peel & kiting: cast ready CC (stun/root/knockback/slow/silence) or
+        // quick ranged poke back at a chasing diver so retreating bots fight back instead of
+        // jogging away silently!
+        if clear {
+            for slot in [1usize, 2, 0] {
+                if !ready(slot) { continue; }
+                let spec = active_ability_spec(p.champ, p.kit.feral, slot);
+                if spec.control.is_some() && spec.dash <= 0.0 {
+                    let reach = aimed_range(p.champ, slot).max(spec.blast);
+                    if gap <= reach - 0.25 {
+                        return Some(self.bot_aim(index, slot, from));
+                    }
+                }
+            }
+            if ready(0) && gap <= aimed_range(p.champ, 0) - 0.3 {
+                let spec = active_ability_spec(p.champ, p.kit.feral, 0);
+                if spec.dash <= 0.0 && spec.damage[0] > 0.0 {
+                    return Some(self.bot_aim(index, 0, from));
+                }
+            }
+        }
+        None
     }
     /// The ability a bot uses on an enemy champion it is fighting.
     fn bot_combo(&self, index: usize, foe: usize) -> Option<BotCast> {

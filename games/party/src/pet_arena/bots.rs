@@ -39,7 +39,7 @@ pub const BOT_SHARP_SAVES_ULTIMATE: u32 = 8;
 pub const BOT_WEAVES_RESETS: u32 = 16;
 /// Seconds an Easy, a Steady and a Sharp bot needs to see a circle about
 /// to land or a shot in the air before it moves out of the way.
-pub const BOT_REACTION: [f32; 3] = [0.6, 0.35, 0.2];
+pub const BOT_REACTION: [f32; 3] = [0.50, 0.20, 0.11];
 /// How far outside a warned shape a bot wants to stand.
 const BOT_DODGE_MARGIN: f32 = 0.3;
 
@@ -550,16 +550,20 @@ impl PetArena {
         let w_spec = active_ability_spec(p.champ, p.kit.feral, 1);
         let e_spec = active_ability_spec(p.champ, p.kit.feral, 2);
         let q_clear = gap < q_spec.range - 0.3 && p.cooldown[0] <= 0.0
-            && layout.line_clear(at, site);
+            && layout.sight_clear(at, site);
         let w_clear = gap < w_spec.range - 0.3 && p.ranks[1] > 0 && p.cooldown[1] <= 0.0
-            && p.mana > p.stats().mana * 0.35 && w_spec.damage[0] > 0.0
-            && layout.line_clear(at, site);
+            && p.mana > p.stats().mana * 0.30 && w_spec.damage[0] > 0.0
+            && layout.sight_clear(at, site);
+        let e_reach = e_spec.range.max(e_spec.blast);
+        let e_clear = gap < e_reach - 0.2 && p.ranks[2] > 0 && p.cooldown[2] <= 0.0
+            && p.mana > p.stats().mana * 0.30 && e_spec.damage[0] > 0.0
+            && e_spec.dash <= 0.0 && layout.sight_clear(at, site);
         let vesper_e = p.champ == VESPERWING && p.kit.feral && p.ranks[2] > 0
             && p.cooldown[2] <= 0.0 && gap < e_spec.range - 0.3
-            && p.mana > p.stats().mana * 0.35 && layout.line_clear(at, site);
+            && p.mana > p.stats().mana * 0.35 && layout.sight_clear(at, site);
         let vesper_shift = p.champ == VESPERWING && p.cooldown[3] <= 0.0
             && !q_clear && !w_clear && !vesper_e && gap < 6.0
-            && p.cooldown[0] > 0.8 && layout.line_clear(at, site);
+            && p.cooldown[0] > 0.8 && layout.sight_clear(at, site);
         Some(Input {
             stick: if gap > range * 0.8 || path != site || !clear {
                 Stick { x: dx / step, z: dz / step }
@@ -570,7 +574,7 @@ impl PetArena {
             arena_target: Some(ArenaTarget::Minion { id: creature.id }),
             fire: q_clear,
             jump: w_clear,
-            crouch: vesper_e,
+            crouch: e_clear || vesper_e,
             press: vesper_shift.then_some(crate::bout::Press::Both),
             ..Default::default()
         })
@@ -775,11 +779,11 @@ impl PetArena {
                 }
                 let killable = foe_share < finish_hp || lethal_finish;
                 let ally_skirmish = tier != BotTier::Easy
-                    && my_hp_share >= 0.46
-                    && d <= range.max(10.0)
+                    && my_hp_share >= 0.42
+                    && d <= range.max(12.5)
                     && self.players.iter().any(|ally| ally.team == p.team && ally.seat != p.seat
-                        && ally.in_play() && distance(ally, other) < 8.5
-                        && (ally.mind.focus == Some(other.seat) || self.time - ally.hurt_at < 1.5));
+                        && ally.in_play() && distance(ally, other) < 11.5
+                        && (ally.mind.focus == Some(other.seat) || self.time - ally.hurt_at < 2.0));
                 let clear_advantage = tier != BotTier::Easy
                     && !gank_exposed
                     && d <= range.max(8.0)
@@ -1135,10 +1139,10 @@ impl PetArena {
                     let early_ok = self.short || self.time >= DRAFT + 30.0;
                     let ally_helping = tier != BotTier::Easy
                         && numbers_ok
-                        && my_hp_share >= 0.42
+                        && my_hp_share >= 0.38
                         && self.players.iter().any(|ally| ally.team == p.team && ally.seat != p.seat
-                            && ally.in_play() && distance(ally, other) < 8.5
-                            && (ally.mind.focus == Some(other.seat) || self.time - ally.hurt_at < 1.5));
+                            && ally.in_play() && distance(ally, other) < 11.5
+                            && (ally.mind.focus == Some(other.seat) || self.time - ally.hurt_at < 2.0));
                     (p.last_hit == Some(*other_index) && p.effects.has(EffectKind::Reveal) && safe_scrap)
                         || low_finish
                         || ally_helping
@@ -1279,11 +1283,12 @@ impl PetArena {
                     stick,
                     yaw: dx.atan2(dz),
                     arena_target: Some(ArenaTarget::Champion { seat: enemy.seat }),
-                    fire: dist < range && p.cooldown[0] <= 0.0
+                    fire: dist < aimed_range(p.champ, 0).max(range) && p.cooldown[0] <= 0.0
                         && !self.bot_runewisp_waits_for_mark(index, enemy_index),
-                    jump: dist < 6.0 && p.cooldown[1] <= 0.0,
-                    crouch: !matches!(p.champ, 4 | 8) && dist > 4.0 && p.cooldown[2] <= 0.0,
-                    press: (dist < 5.8 && p.cooldown[3] <= 0.0)
+                    jump: dist < aimed_range(p.champ, 1).max(6.0) && p.cooldown[1] <= 0.0,
+                    crouch: !matches!(p.champ, 4 | 8)
+                        && dist < aimed_range(p.champ, 2).max(6.0) && p.cooldown[2] <= 0.0,
+                    press: (dist < aimed_range(p.champ, 3).max(6.0) && p.cooldown[3] <= 0.0)
                         .then_some(crate::bout::Press::Both),
                     ..Default::default()
                 };
@@ -1469,10 +1474,11 @@ impl PetArena {
                     foe.team != p.team && foe.in_play()
                     && !self.hidden_from(index, other)
                     && distance(p, foe) < 13.5);
-                // Hold the wave (last-hit only instead of mindlessly shoving) in multi-lane maps
-                // when an enemy champion is contesting the lane and we aren't pushing a numbers advantage.
+                // Hold the wave (last-hit only instead of mindlessly shoving) during early laning
+                // when an enemy champion is contesting; after 6 minutes shove waves to pressure towers!
                 let hold_wave = pick == BotPick::Free
                     && !self.short
+                    && self.time < DRAFT + 360.0
                     && bot_tier(p.skill) != BotTier::Easy
                     && !pressing && !late_push && !at_home
                     && enemy_in_lane
@@ -1547,13 +1553,14 @@ impl PetArena {
                     },
                     yaw: if pick == BotPick::Finish { dx.atan2(dz) } else { weakest },
                     arena_target: Some(ArenaTarget::Minion { id: target_id }),
-                    // Mana spent on pets is mana missing from the next fight.
+                    // Mana spent on pets is mana missing from the next fight, but bots still
+                    // clear waves cleanly instead of falling behind in CS and gold.
                     fire: pick != BotPick::Finish && !swinging && p.cooldown[0] <= 0.0
                         && (clearing || bot_tier(p.skill) == BotTier::Easy
                             || in_reach.iter().any(|m| m.hp <= BOT_ABILITY_FINISHES))
                         && p.mana >= stats.mana
-                        * if bot_tier(p.skill) == BotTier::Sharp { BOT_SHARP_MANA_RESERVE + 0.05 }
-                            else { 0.7 },
+                        * if bot_tier(p.skill) == BotTier::Sharp { BOT_SHARP_MANA_RESERVE - 0.05 }
+                            else { 0.52 },
                     ..Default::default()
                 };
                 if timed { self.players[index].mind.urgent_until = self.time + 0.05; }
@@ -1840,7 +1847,15 @@ impl PetArena {
             } else {
                 1.0
             };
-            ehp * class_weight * cc_bonus
+            // Focus down a snowballed / fed carry or assassin before they wipe the team.
+            let threat_bonus = if enemy.streak >= 5 {
+                0.55
+            } else if enemy.streak >= 3 || enemy.level >= p.level + 2 {
+                0.66
+            } else {
+                1.0
+            };
+            ehp * class_weight * cc_bonus * threat_bonus
         };
         let first_score = priority_hp(first);
         let weakest = self.players.iter().enumerate()
@@ -2888,19 +2903,18 @@ enum BotPick {
     Free,
 }
 /// How far off, in seconds, a bot's sense of when its hit will land can
-/// be. The design asks about 65% of last hits from Steady and 85% from
-/// Sharp.
-const BOT_STEADY_MISJUDGE: f32 = 0.50;
+/// be. Steady lands ~75-80% of last hits and Sharp ~90%+.
+const BOT_STEADY_MISJUDGE: f32 = 0.14;
 const BOT_SHARP_MISJUDGE: f32 = 0.0;
 const BOT_TIMING_SLACK: f32 = 0.035;
 /// A bot leaves the champion it picked for another in reach with less than
 /// this share of the first one's health.
 const BOT_FOCUS_SHARE: f32 = 0.75;
-/// A Steady or Sharp bot spends its first ability on a wave only when a
-/// pet is this low: pets it merely wounds fall to the wave, not to it.
-const BOT_ABILITY_FINISHES: f32 = 55.0;
+/// A Steady or Sharp bot spends its first ability on a wave when a pet is
+/// this low so it secures last hits and shoves waves cleanly.
+const BOT_ABILITY_FINISHES: f32 = 95.0;
 /// How far a bot walks to a pet its wave is fighting.
-const BOT_FARM_REACH: f32 = 8.0;
+const BOT_FARM_REACH: f32 = 10.0;
 
 impl PetArena {
     /// The finished items and boots a bot is building, in order.

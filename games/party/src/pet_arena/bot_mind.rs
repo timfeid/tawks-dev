@@ -14,29 +14,29 @@ const TRAIL_JUMP: f32 = 8.0;
 
 /// How far behind the present a bot sees an enemy champion, lowest and
 /// highest, for Easy, Steady and Sharp.
-pub const BOT_SIGHT_LAG: [(f32, f32); 3] = [(0.36, 0.60), (0.22, 0.36), (0.13, 0.22)];
+pub const BOT_SIGHT_LAG: [(f32, f32); 3] = [(0.32, 0.52), (0.12, 0.20), (0.05, 0.10)];
 /// The chance, each time a bot's attention is drawn again, that it has
 /// drifted and sees everything later still.
-const BOT_LAPSE: [f32; 3] = [0.18, 0.08, 0.02];
-const BOT_LAPSE_LAG: f32 = 2.2;
+const BOT_LAPSE: [f32; 3] = [0.16, 0.02, 0.0];
+const BOT_LAPSE_LAG: f32 = 2.0;
 /// An enemy the bot is not fighting is watched this much less closely.
-const BOT_SIDE_GLANCE: [f32; 3] = [1.9, 1.6, 1.3];
+const BOT_SIDE_GLANCE: [f32; 3] = [1.7, 1.2, 1.05];
 /// Radians a second a bot's walk can turn through.
-pub const BOT_TURN: [f32; 3] = [6.0, 8.0, 11.0];
+pub const BOT_TURN: [f32; 3] = [6.5, 11.0, 15.0];
 /// Seconds a bot carries on before it turns back on itself.
-pub const BOT_CARRY_ON: [(f32, f32); 3] = [(0.16, 0.34), (0.10, 0.22), (0.05, 0.13)];
+pub const BOT_CARRY_ON: [(f32, f32); 3] = [(0.14, 0.30), (0.06, 0.14), (0.03, 0.08)];
 /// A change of course wider than this is a decision, not steering.
 const BOT_REVERSAL: f32 = 1.75;
 /// Having stopped, a bot stands at least this long.
-const BOT_STAND: [f32; 3] = [0.16, 0.12, 0.08];
+const BOT_STAND: [f32; 3] = [0.14, 0.08, 0.04];
 /// How much of an enemy's movement a bot's aim allows for.
-pub const BOT_LEAD: [(f32, f32); 3] = [(0.0, 0.35), (0.45, 0.85), (0.8, 1.0)];
+pub const BOT_LEAD: [(f32, f32); 3] = [(0.0, 0.35), (0.58, 0.82), (0.90, 1.0)];
 /// The widest a bot's aim is off, in radians.
-pub const BOT_AIM_ERROR: [f32; 3] = [0.20, 0.10, 0.04];
+pub const BOT_AIM_ERROR: [f32; 3] = [0.18, 0.05, 0.015];
 /// The chance a bot never notices a circle or a shot coming.
-pub const BOT_UNSEEN: [f32; 3] = [0.4, 0.18, 0.05];
+pub const BOT_UNSEEN: [f32; 3] = [0.35, 0.08, 0.01];
 /// Seconds a bot that has decided to back off keeps to it.
-const BOT_RETREAT_HOLD: [(f32, f32); 3] = [(1.1, 2.4), (0.8, 1.7), (0.5, 1.1)];
+const BOT_RETREAT_HOLD: [(f32, f32); 3] = [(1.1, 2.2), (0.6, 1.2), (0.35, 0.75)];
 /// Seconds a bot stays on the champion it picked.
 const BOT_FOCUS_HOLD: (f32, f32) = (1.6, 3.2);
 

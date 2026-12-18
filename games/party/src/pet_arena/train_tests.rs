@@ -508,3 +508,15 @@ fn crown_train_measure_match_pacing() {
         );
     }
 }
+
+#[test]
+fn crown_train_practice_spar_bot_spawns_inside_draft_pen() {
+    let game = live_train_game(909);
+    // Blue pen is [-73, -51] x [-12, 12]; Red pen is [51, 73] x [-12, 12].
+    let (bx, bz) = (game.spar[0].x, game.spar[0].z);
+    let (rx, rz) = (game.spar[1].x, game.spar[1].z);
+    assert!((-73.0..=-51.0).contains(&bx) && (-12.0..=12.0).contains(&bz),
+        "Blue spar bot ({bx}, {bz}) must sit inside the CrownTrain draft pen");
+    assert!((51.0..=73.0).contains(&rx) && (-12.0..=12.0).contains(&rz),
+        "Red spar bot ({rx}, {rz}) must sit inside the CrownTrain draft pen");
+}

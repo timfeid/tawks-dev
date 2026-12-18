@@ -30,6 +30,11 @@ const JUMP_VY: f32 = 8.1;
 const CELEBRATE_SECS: f32 = 1.25;
 const DASH_DURATION: f32 = 0.24;
 const DASH_COOLDOWN: f32 = 1.45;
+const PUSH_RADIUS: f32 = 3.25;
+const PUSH_FORCE: f32 = 11.5;
+const PUSH_STUN: f32 = 0.42;
+const PUSH_COOLDOWN: f32 = 1.90;
+const PASS_SPEED: f32 = 16.5;
 const STEAL_STUN: f32 = 0.45;
 const STEAL_GRACE: f32 = 0.92;
 const DUNK_DURATION: f32 = 0.28;
@@ -55,6 +60,9 @@ pub struct BasketBall {
     shot_points: u32,
     shot_swish: bool,
     shot_target_x: f32,
+    pass_active: bool,
+    pass_team: u8,
+    pass_target: Option<u8>,
 }
 
 impl BasketBall {
@@ -79,6 +87,9 @@ impl BasketBall {
             shot_points: 2,
             shot_swish: false,
             shot_target_x: HOOP_X,
+            pass_active: false,
+            pass_team: 0,
+            pass_target: None,
         }
     }
 
@@ -355,6 +366,8 @@ impl StreetBasketball {
         let hx = target_hoop_x(team);
         self.ball.carrier = None;
         self.ball.shot_active = false;
+        self.ball.pass_active = false;
+        self.ball.pass_target = None;
         self.ball.x = hx;
         self.ball.y = HOOP_Y - 0.25;
         self.ball.z = 0.0;
@@ -460,6 +473,8 @@ impl Bout for StreetBasketball {
         });
 
         let mut shoot_req: Option<usize> = None;
+        let mut pass_req: Option<(usize, f32, f32)> = None;
+        let mut push_req: Option<usize> = None;
         let mut completed_dunk: Option<(u8, u8)> = None;
 
         // 1. Update players.
@@ -508,9 +523,19 @@ impl Bout for StreetBasketball {
                     p.fz = stick.z / slen;
                 }
 
-                // Jump for blocks & rebounds!
-                if input.jump && p.y <= 0.01 {
-                    p.vy = JUMP_VY;
+                // Space: Chest Pass to a teammate while carrying (when you have teammates),
+                // or Jump for blocks & rebounds otherwise!
+                if input.jump {
+                    if is_carrier && self.team_counts[p.team as usize] > 1 {
+                        let (ax, az) = if slen > 0.12 {
+                            (stick.x / slen, stick.z / slen)
+                        } else {
+                            (p.fx, p.fz)
+                        };
+                        pass_req = Some((idx, ax, az));
+                    } else if p.y <= 0.01 {
+                        p.vy = JUMP_VY;
+                    }
                 }
 
                 // Shoot / Dunk while carrying (locked briefly after a steal/pickup so spamming
@@ -519,13 +544,28 @@ impl Bout for StreetBasketball {
                     shoot_req = Some(idx);
                 }
 
-                // Crossover (carrying) OR Steal Lunge (defending).
+                // Right-click / Shift while carrying: Clear-Out Push-Off knocking nearby
+                // defenders away! While defending: Steal Lunge.
                 let fire_steal = input.fire
                     && !is_carrier
                     && carrier_info.is_some_and(|(_, ct, cx, cz, dunking)| {
                         !dunking && ct != p.team && (p.x - cx).hypot(p.z - cz) < 3.8
                     });
-                if (input.crouch || fire_steal) && p.dash_cd <= 0.0 {
+                if is_carrier && input.crouch && p.dash_cd <= 0.0 {
+                    let (dx, dz) = if slen > 0.12 {
+                        (stick.x / slen, stick.z / slen)
+                    } else {
+                        (p.fx, p.fz)
+                    };
+                    p.fx = dx;
+                    p.fz = dz;
+                    p.dash = 0.16;
+                    p.dash_cd = PUSH_COOLDOWN;
+                    p.vx = dx * 8.6 * body.speed;
+                    p.vz = dz * 8.6 * body.speed;
+                    p.action = p.action.wrapping_add(1);
+                    push_req = Some(idx);
+                } else if !is_carrier && (input.crouch || fire_steal) && p.dash_cd <= 0.0 {
                     let (dx, dz) = if fire_steal {
                         if let Some((_, _, cx, cz, _)) = carrier_info {
                             let rx = cx - p.x;
@@ -592,6 +632,48 @@ impl Bout for StreetBasketball {
                 self.finish();
             }
             return;
+        }
+
+        // 1b. Process carrier Clear-Out Push-Off (knocks away all nearby defenders!).
+        if let Some(idx) = push_req {
+            let seat = self.players[idx].seat;
+            let team = self.players[idx].team;
+            let px = self.players[idx].x;
+            let pz = self.players[idx].z;
+            let mut hits = 0u32;
+            for (j, q) in self.players.iter_mut().enumerate() {
+                if j == idx || q.team == team {
+                    continue;
+                }
+                let dx = q.x - px;
+                let dz = q.z - pz;
+                let dist = dx.hypot(dz);
+                if dist <= PUSH_RADIUS {
+                    let (nx, nz) = if dist > 0.001 {
+                        (dx / dist, dz / dist)
+                    } else {
+                        (attack_dir(team), 0.0)
+                    };
+                    let pb = BodyProfile::new(q.body_width);
+                    let falloff = (1.0 - (dist / PUSH_RADIUS) * 0.25).clamp(0.75, 1.0);
+                    let inv_mass = (1.0 / pb.mass.max(0.65)).clamp(0.7, 1.25);
+                    q.vx = nx * PUSH_FORCE * falloff * inv_mass;
+                    q.vz = nz * PUSH_FORCE * falloff * inv_mass;
+                    q.vy = q.vy.max(2.6);
+                    q.dash = 0.0;
+                    q.stun = q.stun.max(PUSH_STUN * pb.stun);
+                    hits += 1;
+                }
+            }
+            self.ball.steal_grace = self.ball.steal_grace.max(0.45);
+            events.push(json!({
+                "kind": "bball_push",
+                "seat": seat,
+                "team": team,
+                "x": px,
+                "z": pz,
+                "hits": hits,
+            }));
         }
 
         // 2. Player collisions & steal lunges.
@@ -666,7 +748,7 @@ impl Bout for StreetBasketball {
             }
         }
 
-        // 3. Process shoot / dunk request.
+        // 3. Process shoot / dunk OR chest pass request.
         if let Some(idx) = shoot_req {
             let seat = self.players[idx].seat;
             if self.ball.carrier == Some(seat) && self.players[idx].dunk_t <= 0.0 {
@@ -748,6 +830,80 @@ impl Bout for StreetBasketball {
                     p.fx = (hx - px) / dist.max(0.001);
                     p.fz = -pz / dist.max(0.001);
                     p.action = p.action.wrapping_add(1);
+                }
+            }
+        } else if let Some((idx, ax, az)) = pass_req {
+            let seat = self.players[idx].seat;
+            if self.ball.carrier == Some(seat) && self.players[idx].dunk_t <= 0.0 {
+                let team = self.players[idx].team;
+                let px = self.players[idx].x;
+                let py = self.players[idx].y;
+                let pz = self.players[idx].z;
+                let hx = target_hoop_x(team);
+
+                // Pick best open teammate matching aim/movement direction.
+                let mut best_tm: Option<(usize, f32)> = None;
+                for (j, tm) in self.players.iter().enumerate() {
+                    if tm.team != team || tm.seat == seat || tm.stun > 0.0 {
+                        continue;
+                    }
+                    let rx = tm.x - px;
+                    let rz = tm.z - pz;
+                    let dist = rx.hypot(rz).max(0.001);
+                    let dot = (rx / dist) * ax + (rz / dist) * az;
+                    let nearest_enemy = self
+                        .players
+                        .iter()
+                        .filter(|e| e.team != team)
+                        .map(|e| (e.x - tm.x).hypot(e.z - tm.z))
+                        .fold(f32::INFINITY, f32::min)
+                        .min(6.0);
+                    let closer_to_hoop = ((px - hx).hypot(pz) - (tm.x - hx).hypot(tm.z)) * 0.25;
+                    let score = dot * 5.0 + nearest_enemy * 0.45 + closer_to_hoop - dist * 0.06;
+                    if best_tm.is_none_or(|(_, bs)| score > bs) {
+                        best_tm = Some((j, score));
+                    }
+                }
+
+                if let Some((ti, _)) = best_tm {
+                    let tm_seat = self.players[ti].seat;
+                    let raw_dist = (self.players[ti].x - px).hypot(self.players[ti].z - pz).max(1.0);
+                    let flight_t = (raw_dist / PASS_SPEED).clamp(0.18, 0.55);
+                    let tx = (self.players[ti].x + self.players[ti].vx * flight_t * 0.55)
+                        .clamp(-HALF_X + 0.8, HALF_X - 0.8);
+                    let tz = (self.players[ti].z + self.players[ti].vz * flight_t * 0.55)
+                        .clamp(-HALF_Z + 0.8, HALF_Z - 0.8);
+                    let sy = py + 1.15;
+
+                    self.ball.carrier = None;
+                    self.ball.shot_active = false;
+                    self.ball.pass_active = true;
+                    self.ball.pass_team = team;
+                    self.ball.pass_target = Some(tm_seat);
+                    self.ball.x = px;
+                    self.ball.y = sy;
+                    self.ball.z = pz;
+                    self.ball.vx = (tx - px) / flight_t;
+                    self.ball.vz = (tz - pz) / flight_t;
+                    self.ball.vy = (1.15 - sy + 0.5 * GRAVITY * flight_t * flight_t) / flight_t;
+                    self.ball.last_team = Some(team);
+                    self.ball.last_seat = Some(seat);
+
+                    let d_aim = (tx - px).hypot(tz - pz).max(0.001);
+                    let p = &mut self.players[idx];
+                    p.pickup_cd = 0.45;
+                    p.fx = (tx - px) / d_aim;
+                    p.fz = (tz - pz) / d_aim;
+                    p.action = p.action.wrapping_add(1);
+
+                    events.push(json!({
+                        "kind": "bball_pass",
+                        "seat": seat,
+                        "team": team,
+                        "target": tm_seat,
+                        "x": px,
+                        "z": pz,
+                    }));
                 }
             }
         }
@@ -865,6 +1021,8 @@ impl Bout for StreetBasketball {
             if self.ball.y <= BALL_RADIUS {
                 self.ball.y = BALL_RADIUS;
                 self.ball.shot_active = false;
+                self.ball.pass_active = false;
+                self.ball.pass_target = None;
                 if self.ball.vy.abs() > 1.0 {
                     self.ball.vy = -self.ball.vy * 0.72;
                 } else {
@@ -883,7 +1041,7 @@ impl Bout for StreetBasketball {
                 self.ball.vz = -self.ball.vz * 0.74;
             }
 
-            // Live rebound / loose pickup when not mid-shot.
+            // Live rebound / pass catch / loose pickup when not mid-shot.
             if !self.ball.shot_active {
                 let mut best: Option<(usize, f32)> = None;
                 for (i, p) in self.players.iter().enumerate() {
@@ -893,20 +1051,34 @@ impl Bout for StreetBasketball {
                     let body = BodyProfile::new(p.body_width);
                     let hd = (p.x - self.ball.x).hypot(p.z - self.ball.z);
                     let vd = (p.y + 0.95 - self.ball.y).abs();
-                    if hd <= 1.08 * body.reach && vd <= 1.35 {
-                        let score_d = hd + vd * 0.4;
+                    let friendly_pass = self.ball.pass_active && p.team == self.ball.pass_team;
+                    let reach = if friendly_pass { 1.65 } else { 1.08 } * body.reach;
+                    let max_vd = if friendly_pass { 1.65 } else { 1.35 };
+                    if hd <= reach && vd <= max_vd {
+                        let pass_bonus = if self.ball.pass_active && self.ball.pass_target == Some(p.seat) {
+                            -0.75
+                        } else if friendly_pass {
+                            -0.40
+                        } else {
+                            0.0
+                        };
+                        let score_d = hd + vd * 0.4 + pass_bonus;
                         if best.is_none_or(|(_, bd)| score_d < bd) {
                             best = Some((i, score_d));
                         }
                     }
                 }
                 if let Some((idx, _)) = best {
+                    let was_friendly_pass = self.ball.pass_active
+                        && self.players[idx].team == self.ball.pass_team;
                     let p = &mut self.players[idx];
                     self.ball.carrier = Some(p.seat);
+                    self.ball.pass_active = false;
+                    self.ball.pass_target = None;
                     self.ball.steal_grace = STEAL_GRACE;
                     self.ball.last_team = Some(p.team);
                     self.ball.last_seat = Some(p.seat);
-                    p.shoot_lock = 0.20;
+                    p.shoot_lock = if was_friendly_pass { 0.12 } else { 0.20 };
                 }
             }
         }
@@ -1231,5 +1403,76 @@ mod tests {
         assert!(events.iter().any(|e| e["kind"] == "bball_steal" && e["seat"] == 0), "steal succeeded");
         assert_eq!(game.ball.carrier, Some(0), "stealer keeps possession instead of immediately chucking a 3");
         assert!(!game.ball.shot_active, "no accidental instant shot during post-steal lockout");
+    }
+
+    #[test]
+    fn basketball_right_click_push_knocks_nearby_defenders_away() {
+        let players = [
+            Contestant::person(0).on_team(0),
+            Contestant::person(1).on_team(1),
+            Contestant::person(2).on_team(1),
+        ];
+        let mut game = StreetBasketball::new(&players, 42);
+        game.players[0].x = 0.0;
+        game.players[0].z = 0.0;
+        game.players[1].x = 1.4;
+        game.players[1].z = 0.0;
+        game.players[2].x = 0.0;
+        game.players[2].z = -2.0;
+        game.ball.carrier = Some(0);
+        let mut events = Vec::new();
+        game.step(
+            &[(0, Input { crouch: true, ..Default::default() })],
+            TICK_DT,
+            &mut events,
+        );
+        assert!(
+            events.iter().any(|e| e["kind"] == "bball_push" && e["seat"] == 0 && e["hits"] == 2),
+            "push-off knocks both nearby defenders: {events:?}"
+        );
+        assert!(game.players[1].vx > 6.0 && game.players[1].stun > 0.2);
+        assert!(game.players[2].vz < -6.0 && game.players[2].stun > 0.2);
+    }
+
+    #[test]
+    fn basketball_space_passes_to_teammate_and_jumps_in_1v1() {
+        // 2v2: Space while carrying passes to teammate cleanly.
+        let players = [
+            Contestant::person(0).on_team(0),
+            Contestant::person(1).on_team(0),
+            Contestant::person(2).on_team(1),
+            Contestant::person(3).on_team(1),
+        ];
+        let mut game = StreetBasketball::new(&players, 7);
+        game.players[0].x = -2.0;
+        game.players[0].z = 0.0;
+        game.players[1].x = 3.5;
+        game.players[1].z = 0.0;
+        game.players[2].x = -8.0;
+        game.players[2].z = 6.0;
+        game.players[3].x = -8.0;
+        game.players[3].z = -6.0;
+        game.ball.carrier = Some(0);
+        let mut events = Vec::new();
+        game.step(
+            &[(0, Input { stick: Stick { x: 1.0, z: 0.0 }, jump: true, ..Default::default() })],
+            TICK_DT,
+            &mut events,
+        );
+        assert!(events.iter().any(|e| e["kind"] == "bball_pass" && e["seat"] == 0 && e["target"] == 1));
+        for _ in 0..40 {
+            game.step(&[], TICK_DT, &mut events);
+            if game.ball.carrier == Some(1) {
+                break;
+            }
+        }
+        assert_eq!(game.ball.carrier, Some(1), "teammate catches the chest pass");
+
+        // 1v1: Space while carrying still jumps because there are no teammates.
+        let mut duel = StreetBasketball::new(&[Contestant::person(0), Contestant::person(1)], 7);
+        duel.ball.carrier = Some(0);
+        duel.step(&[(0, Input { jump: true, ..Default::default() })], TICK_DT, &mut events);
+        assert!(duel.players[0].vy > 5.0);
+        assert_eq!(duel.ball.carrier, Some(0));
     }
 }

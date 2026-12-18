@@ -6077,6 +6077,51 @@ fn shadepaw_w_e_cross_swap_q_echo_and_shadow_r_all_work() {
 }
 
 #[test]
+fn shadepaw_w_swap_can_only_be_used_once_while_e_remains_unchanged() {
+    // Sequence 1: W -> W -> E -> E (W swaps once, cannot swap again; E does not touch W CD).
+    let mut events = Vec::new();
+    let mut g = field(&[(1, 0, 0.0, 0.0), (0, 1, 2.0, 0.0)]);
+    g.players[0].aim_reach = 6.0;
+    assert!(g.cast(0, 1, EAST, &mut events));
+    assert!(!g.players[0].kit.shadow_w_swapped);
+    assert_eq!(g.cast_block(0, 1), None, "first W recast swap is allowed");
+
+    assert!(g.cast(0, 1, EAST, &mut events));
+    assert!(g.players[0].runner.x > 5.0);
+    assert!(g.players[0].kit.shadow_w_swapped);
+
+    settle(&mut g, 0.5, &mut events);
+    assert_eq!(g.cast_block(0, 1), Some("cooldown"), "W swap can only be used once per cast");
+    assert!(!g.cast(0, 1, EAST, &mut events), "second W swap must be blocked");
+
+    let w_cd_before_e = g.players[0].cooldown[1];
+    assert!(g.cast(0, 2, -EAST, &mut events), "E1 cross-swaps with remaining shadow");
+    assert!((g.players[0].cooldown[1] - w_cd_before_e).abs() < 0.01, "E must not modify W cooldown");
+    assert!(g.players[0].kit.shadow_w_swapped, "E must not reset W swap state");
+    assert!(g.players[0].runner.x < 0.5, "E1 moved Nyx back to shadow spot");
+    assert!(g.cast(0, 2, EAST, &mut events), "E2 snaps back and consumes shadow");
+    assert!(g.players[0].runner.x > 5.0, "E2 returned Nyx to x > 5");
+
+    // Sequence 2: W -> E -> W -> E (interleaved swaps both work cleanly!).
+    let mut g2 = field(&[(1, 0, 0.0, 0.0), (0, 1, 3.0, 0.0)]);
+    g2.players[0].aim_reach = 6.0;
+    assert!(g2.cast(0, 1, EAST, &mut events), "W1 places shadow at x=6");
+    let w_cd_initial = g2.players[0].cooldown[1];
+    assert!(g2.cast(0, 2, EAST, &mut events), "E1 cross-swaps to x=6, shadow to x=0");
+    assert!(g2.players[0].runner.x > 5.0);
+    assert!((g2.players[0].cooldown[1] - w_cd_initial).abs() < 0.01, "E1 leaves W cooldown untouched");
+    assert!(!g2.players[0].kit.shadow_w_swapped, "E1 leaves W swap available");
+
+    assert!(g2.cast(0, 1, -EAST, &mut events), "W2 swaps back to x=0, shadow to x=6");
+    assert!(g2.players[0].runner.x < 0.5);
+    assert!(g2.players[0].kit.shadow_w_swapped, "W2 spends the one W swap");
+    assert!(g2.players[0].kit.shadow_e_recast > 0.0, "W2 preserves E2 return window");
+
+    assert!(g2.cast(0, 2, EAST, &mut events), "E2 swaps back to x=6 and consumes shadow");
+    assert!(g2.players[0].runner.x > 5.0);
+}
+
+#[test]
 fn shadepaw_longer_q_and_living_shadow_ranged_auto_echo() {
     // 1. Q Shadow Fang reaches 7.6u (hits enemy standing 6.8u away).
     let mut events = Vec::new();
@@ -6128,6 +6173,52 @@ fn shadepaw_longer_q_and_living_shadow_ranged_auto_echo() {
         !g.skillshots.iter().any(|s| s.owner == 0 && s.slot == 1),
         "No shadow bolt should spawn when shadow is out of range"
     );
+}
+
+#[test]
+fn shadepaw_level_one_e_does_not_double_hit_lane_pets() {
+    let mut events = Vec::new();
+    let mut g = field(&[(1, 0, 0.0, 0.0), (3, 1, 20.0, 0.0)]);
+    g.players[0].level = 1;
+    g.players[0].ranks = [0, 0, 1, 0];
+    let guard_hp = PetKind::Guard.max_health(0.0);
+    let lantern_hp = PetKind::Lantern.max_health(0.0);
+    g.minions = vec![
+        Minion {
+            id: 101, kind: PetKind::Guard, team: 1, lane: 1,
+            x: 1.5, z: -0.8, hp: guard_hp, max_hp: guard_hp,
+            attack: 0.0, held: 0.0, aggro: None, chase: None, surged: false, camp: None,
+        },
+        Minion {
+            id: 102, kind: PetKind::Lantern, team: 1, lane: 1,
+            x: 1.8, z: 0.8, hp: lantern_hp, max_hp: lantern_hp,
+            attack: 0.0, held: 0.0, aggro: None, chase: None, surged: false, camp: None,
+        },
+        Minion {
+            id: 103, kind: PetKind::Lantern, team: 1, lane: 1,
+            x: 2.1, z: -0.2, hp: lantern_hp, max_hp: lantern_hp,
+            attack: 0.0, held: 0.0, aggro: None, chase: None, surged: false, camp: None,
+        },
+    ];
+    let expected = g.ability_damage(0, 2);
+    assert!(g.cast(0, 2, EAST, &mut events), "Level 1 Nyx E should cast");
+    let guard = g.minions.iter().find(|m| m.id == 101).unwrap();
+    let lantern = g.minions.iter().find(|m| m.id == 102).unwrap();
+    let lantern2 = g.minions.iter().find(|m| m.id == 103).unwrap();
+    assert!(
+        ((guard_hp - guard.hp) - expected).abs() < 0.5,
+        "Guard should take exactly 1x E damage ({expected:.1}), took {:.1}",
+        guard_hp - guard.hp
+    );
+    assert!(
+        lantern.hp > 50.0 && lantern2.hp > 50.0,
+        "Level 1 Nyx E must not one-shot full-HP Lanterns (hp={:.1}, {:.1})",
+        lantern.hp, lantern2.hp
+    );
+    let hits_on_guard = events.iter()
+        .filter(|e| e["kind"] == "pet_minion_hit" && e["id"] == 101)
+        .count();
+    assert_eq!(hits_on_guard, 1, "E spin must hit each minion exactly once, not twice");
 }
 
 #[test]

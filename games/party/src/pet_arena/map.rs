@@ -1846,7 +1846,7 @@ static TRAIN_LAYOUT: MapLayout = MapLayout {
     crowns: [(-102.0, 0.0), (102.0, 0.0)],
     huts: [(-110.0, 0.0), (110.0, 0.0)],
     portals: [(-26.0, -26.0), (26.0, 26.0)],
-    spar: [(-88.0, 8.0), (88.0, -8.0)],
+    spar: [(-57.0, 4.0), (57.0, -4.0)],
     tower_x: [25.5, 51.0, 77.52],
     base_turn_x: 84.0,
     lane_gates_x: &[-51.0, 0.0, 51.0],
@@ -2172,6 +2172,67 @@ impl MapLayout {
             && fast_obbs(self.kind, self.obb_walls)
                 .iter()
                 .all(|wall| !wall.segment_crosses(from, to, 0.0))
+    }
+    /// Whether no hiding brush lies strictly between `from` and `to`.
+    /// Standing inside a brush always lets you see out of it (and inside it),
+    /// while an observer outside a brush cannot see through it to someone hiding behind it.
+    pub fn brush_sight_clear(&self, from: (f32, f32), to: (f32, f32)) -> bool {
+        let min_x = from.0.min(to.0);
+        let max_x = from.0.max(to.0);
+        let min_z = from.1.min(to.1);
+        let max_z = from.1.max(to.1);
+        match self.kind {
+            MapKind::Summit | MapKind::Yuletide => {
+                let drifts: &[(f32, f32, f32, f32, f32)] = if self.kind == MapKind::Summit {
+                    &SUMMIT_BRUSH_DRIFTS
+                } else {
+                    &YULE_BRUSH_DRIFTS
+                };
+                for (index, &(cx, cz, yaw, half_len, half_w)) in drifts.iter().enumerate() {
+                    let bound = half_len + half_w + 0.5;
+                    if max_x < cx - bound || min_x > cx + bound || max_z < cz - bound || min_z > cz + bound {
+                        continue;
+                    }
+                    // Inside the brush: you see out of it, and seeing into a brush is checked separately.
+                    if point_in_brush(self.kind, index, from.0, from.1)
+                        || point_in_brush(self.kind, index, to.0, to.1)
+                    {
+                        continue;
+                    }
+                    let (s, c) = yaw.sin_cos();
+                    let (dx0, dz0) = (from.0 - cx, from.1 - cz);
+                    let (dx1, dz1) = (to.0 - cx, to.1 - cz);
+                    let a = (dx0 * c + dz0 * s, -dx0 * s + dz0 * c);
+                    let b = (dx1 * c + dz1 * s, -dx1 * s + dz1 * c);
+                    if segment_crosses_wall(a, b, (-half_len, half_len, -half_w, half_w), 0.0) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => {
+                let r = PILE_RADIUS;
+                let r2 = r * r;
+                for &(bx, bz) in self.brush {
+                    if max_x < bx - r || min_x > bx + r || max_z < bz - r || min_z > bz + r {
+                        continue;
+                    }
+                    let d_from2 = (from.0 - bx).powi(2) + (from.1 - bz).powi(2);
+                    let d_to2 = (to.0 - bx).powi(2) + (to.1 - bz).powi(2);
+                    if d_from2 < r2 || d_to2 < r2 {
+                        continue;
+                    }
+                    if gap_to_segment(from, to, (bx, bz)) < r {
+                        return false;
+                    }
+                }
+                true
+            }
+        }
+    }
+    /// Full fog-of-war line of sight: unobstructed by both solid walls and intervening bushes.
+    pub fn vision_clear(&self, from: (f32, f32), to: (f32, f32)) -> bool {
+        self.sight_clear(from, to) && self.brush_sight_clear(from, to)
     }
     pub fn walk_target(&self, mut target: (f32, f32)) -> (f32, f32) {
         if self.walls.is_empty() && self.obb_walls.is_empty() {

@@ -34,13 +34,9 @@ const WATER_DRAG: f32 = 0.72;
 const GRAVITY: f32 = 13.8;
 const RAMP_LAUNCH_VY: f32 = 6.2;
 const BOOST_DRAIN_RATE: f32 = 0.56;
-const PICKUP_BOOST_CHARGE: f32 = 0.42;
-const PICKUP_RADIUS: f32 = 2.45;
-const PICKUP_RESPAWN_SECS: f32 = 6.5;
-const RAMP_BOOST_CHARGE: f32 = 0.40;
-const RING_BOOST_CHARGE: f32 = 0.46;
+const RING_BOOST_CHARGE: f32 = 0.55;
 const RAMP_RADIUS: f32 = 2.65;
-const RING_RADIUS: f32 = 2.85;
+const RING_RADIUS: f32 = 2.95;
 const BUMP_COOLDOWN: f32 = 0.35;
 
 /// Closed-loop ~820m ocean buoy circuit (~46-52s per lap, ~2.5-3 min for 3 laps):
@@ -182,48 +178,27 @@ fn build_ramps(gates: &[CoursePoint]) -> Vec<CoursePoint> {
 }
 
 fn build_rings(gates: &[CoursePoint]) -> Vec<CoursePoint> {
+    // 12 glowing boost circles placed along every stretch of the bay circuit;
+    // threading boost circles is the sole way to charge jet turbo (NOS).
     vec![
-        midpoint_feature(gates, 1, 0.45, 0.6),
-        midpoint_feature(gates, 3, 0.50, -0.6),
-        midpoint_feature(gates, 5, 0.50, -0.8),
-        midpoint_feature(gates, 7, 0.50, 0.7),
-        midpoint_feature(gates, 9, 0.48, -0.5),
-        midpoint_feature(gates, 11, 0.50, 0.5),
+        midpoint_feature(gates, 0, 0.28, -1.8),
+        midpoint_feature(gates, 1, 0.46, 0.9),
+        midpoint_feature(gates, 2, 0.74, -1.6),
+        midpoint_feature(gates, 3, 0.50, -0.8),
+        midpoint_feature(gates, 4, 0.26, 1.7),
+        midpoint_feature(gates, 5, 0.50, -0.9),
+        midpoint_feature(gates, 6, 0.76, 1.6),
+        midpoint_feature(gates, 7, 0.50, 0.8),
+        midpoint_feature(gates, 8, 0.26, -1.6),
+        midpoint_feature(gates, 9, 0.48, -0.7),
+        midpoint_feature(gates, 10, 0.76, 1.6),
+        midpoint_feature(gates, 11, 0.50, 0.6),
     ]
 }
 
-fn build_pickups(gates: &[CoursePoint]) -> Vec<BoostPickup> {
-    // 16 floating hydro-boost canisters placed along the 12-gate bay circuit
-    // (offset from ramps & rings so carving off-line rewards turbo charge).
-    let placements: [(usize, f32, f32); 16] = [
-        (0, 0.25, -2.0),
-        (0, 0.78, 2.2),
-        (1, 0.72, -1.9),
-        (2, 0.26, 2.1),
-        (3, 0.24, -2.2),
-        (3, 0.76, 1.8),
-        (4, 0.26, 2.0),
-        (5, 0.25, 2.3),
-        (6, 0.26, -2.0),
-        (6, 0.78, 1.9),
-        (7, 0.76, -2.2),
-        (8, 0.78, 2.1),
-        (9, 0.24, 2.0),
-        (9, 0.76, -1.8),
-        (10, 0.28, -2.1),
-        (11, 0.76, -1.9),
-    ];
-    placements
-        .into_iter()
-        .map(|(seg, frac, lat)| {
-            let pt = midpoint_feature(gates, seg, frac, lat);
-            BoostPickup {
-                x: pt.x,
-                z: pt.z,
-                respawn: 0.0,
-            }
-        })
-        .collect()
+fn build_pickups(_gates: &[CoursePoint]) -> Vec<BoostPickup> {
+    // Jet turbo (NOS) is earned exclusively by threading glowing boost circles.
+    Vec::new()
 }
 
 impl JetSkiRace {
@@ -636,7 +611,7 @@ impl Bout for JetSkiRace {
                 }
             }
 
-            // Floating Jump Ramps!
+            // Floating Jump Ramps (big air & stunt points; NOS comes exclusively from boost circles).
             if !p.airborne && p.ramp_cd <= 0.0 {
                 if let Some(r) = ramps
                     .iter()
@@ -645,8 +620,6 @@ impl Bout for JetSkiRace {
                     p.vy = RAMP_LAUNCH_VY;
                     p.height = 0.14;
                     p.airborne = true;
-                    p.boost = (p.boost + RAMP_BOOST_CHARGE).min(1.0);
-                    p.ring_boost = p.ring_boost.max(0.55);
                     p.ramp_cd = 1.2;
                     p.stunt_score += 5;
                     events.push(json!({
@@ -658,7 +631,7 @@ impl Bout for JetSkiRace {
                 }
             }
 
-            // Glowing Floating Boost Rings!
+            // Glowing Floating Boost Circles (sole source of Jet Turbo / NOS!).
             if p.ring_cd <= 0.0 {
                 if let Some(ring) = rings
                     .iter()
@@ -674,25 +647,6 @@ impl Bout for JetSkiRace {
                         "source": "ring",
                         "x": ring.x,
                         "z": ring.z,
-                    }));
-                }
-            }
-
-            // Collectible Floating Hydro Boost Canisters!
-            for pk in pickups.iter_mut() {
-                if pk.respawn > 0.0 {
-                    continue;
-                }
-                if (p.x - pk.x).hypot(p.z - pk.z) <= PICKUP_RADIUS * body.reach {
-                    pk.respawn = PICKUP_RESPAWN_SECS;
-                    p.boost = (p.boost + PICKUP_BOOST_CHARGE).min(1.0);
-                    p.stunt_score += 3;
-                    events.push(json!({
-                        "kind": "jetski_boost",
-                        "seat": p.seat,
-                        "source": "pickup",
-                        "x": pk.x,
-                        "z": pk.z,
                     }));
                 }
             }
@@ -823,30 +777,27 @@ impl Bout for JetSkiRace {
         let mut tx = g.x * (1.0 - blend) + gn.x * blend + grx * line_off;
         let mut tz = g.z * (1.0 - blend) + gn.z * blend + grz * line_off;
 
-        // Opportunistically steer toward a nearby boost ring, ramp, or active boost canister if roughly ahead!
+        // Opportunistically steer toward a nearby boost circle (or ramp) if roughly ahead!
         let fx = p.yaw.sin();
         let fz = p.yaw.cos();
-        let mut steered_to_feature = false;
-        if p.boost < 0.85 {
-            for pk in &self.pickups {
-                if pk.respawn > 0.0 {
-                    continue;
-                }
-                let dx = pk.x - p.x;
-                let dz = pk.z - p.z;
+        let mut steered_to_ring = false;
+        if p.boost < 0.90 {
+            for ring in &self.rings {
+                let dx = ring.x - p.x;
+                let dz = ring.z - p.z;
                 let d = dx.hypot(dz);
-                if d > 1.2 && d < 14.0 && d < dist_g + 3.0 {
+                if d > 1.2 && d < 15.0 && d < dist_g + 3.5 {
                     let fwd_dot = (dx * fx + dz * fz) / d;
                     if fwd_dot > 0.72 {
-                        tx = pk.x;
-                        tz = pk.z;
-                        steered_to_feature = true;
+                        tx = ring.x;
+                        tz = ring.z;
+                        steered_to_ring = true;
                         break;
                     }
                 }
             }
         }
-        if !steered_to_feature {
+        if !steered_to_ring {
             for feat in self.rings.iter().chain(self.ramps.iter()) {
                 let dx = feat.x - p.x;
                 let dz = feat.z - p.z;
@@ -977,17 +928,18 @@ mod tests {
         assert_eq!(snap["laps"], json!(1));
         assert_eq!(snap["gates"].as_array().unwrap().len(), 12);
         assert_eq!(snap["ramps"].as_array().unwrap().len(), 6);
-        assert_eq!(snap["rings"].as_array().unwrap().len(), 6);
-        assert_eq!(snap["pickups"].as_array().unwrap().len(), 16);
+        assert_eq!(snap["rings"].as_array().unwrap().len(), 12);
+        assert_eq!(snap["pickups"].as_array().unwrap().len(), 0);
     }
 
     #[test]
-    fn jetski_boost_requires_collecting_pickups_with_no_passive_regen() {
+    fn jetski_boost_comes_only_from_rings_with_no_pickups_or_passive_regen() {
         let players = [Contestant::person(0), Contestant::person(1)];
         let mut game = JetSkiRace::new(&players, 11);
+        assert!(game.pickups.is_empty(), "no loose NOS canisters in Jet Ski");
         assert_eq!(game.players[0].boost, 0.0, "racers start with empty boost tank");
         let mut events = Vec::new();
-        // Idle / coasting away from pickups does not passively regenerate boost.
+        // Idle / coasting does not passively regenerate boost.
         for _ in 0..120 {
             game.step(&[], TICK_DT, &mut events);
         }
@@ -1000,19 +952,26 @@ mod tests {
         );
         assert!(!game.players[0].boosting, "cannot turbo boost on an empty tank");
 
-        // Collecting an active water boost canister fills boost and triggers pickup respawn!
-        let (px, pz) = (game.pickups[0].x, game.pickups[0].z);
-        game.players[0].x = px;
-        game.players[0].z = pz;
+        // Hitting a ramp launches airborne without charging NOS.
+        let r = game.ramps[0];
+        game.players[0].x = r.x;
+        game.players[0].z = r.z;
+        game.step(&[], TICK_DT, &mut events);
+        assert!(game.players[0].airborne, "ramp should still launch airborne");
+        assert_eq!(game.players[0].boost, 0.0, "ramps should not grant NOS");
+
+        // Passing through a glowing boost circle fills turbo gauge!
+        let ring = game.rings[0];
+        game.players[0].x = ring.x;
+        game.players[0].z = ring.z;
         game.step(&[], TICK_DT, &mut events);
         assert!(
-            game.players[0].boost >= PICKUP_BOOST_CHARGE - 0.01,
-            "collecting a hydro boost canister fills turbo gauge"
+            game.players[0].boost >= RING_BOOST_CHARGE - 0.01,
+            "threading a boost circle fills turbo gauge"
         );
-        assert!(game.pickups[0].respawn > 0.0, "collected canister enters respawn cooldown");
         assert!(
-            events.iter().any(|e| e["kind"] == "jetski_boost" && e["source"] == "pickup"),
-            "pickup emits jetski_boost pickup event"
+            events.iter().any(|e| e["kind"] == "jetski_boost" && e["source"] == "ring"),
+            "boost circle emits jetski_boost ring event"
         );
     }
 

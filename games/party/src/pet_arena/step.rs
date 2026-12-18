@@ -1746,6 +1746,7 @@ impl PetArena {
                 p.kit.puff_e_spin_left = 0.0;
                 p.kit.shadow_e_recast = 0.0;
                 p.kit.shadow_w_cd = 0.0;
+                p.kit.shadow_w_swapped = false;
                 p.orders.clear();
                 p.auto_windup = 0.0;
                 p.auto_windup_target = None;

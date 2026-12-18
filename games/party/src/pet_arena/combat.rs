@@ -28,35 +28,35 @@ impl PetArena {
                     && self.same_duel_realm(*i, Some(index))
                     && !self.hidden_from(index,*i)
                     && (other.runner.x-x).hypot(other.runner.z-z) < range
-                    && layout.line_clear((x, z), (other.runner.x, other.runner.z))
+                    && layout.sight_clear((x, z), (other.runner.x, other.runner.z))
             }).map(|(i,_)| AutoTarget::Champion(i));
         } else if let Some(ArenaTarget::Minion { id }) = p.arena_target {
             return self.minions.iter().enumerate().find(|(_,m)|
                 m.id == id && m.team != team && m.hp > 0.0
                     && (m.x-x).hypot(m.z-z) < range
-                    && layout.line_clear((x, z), (m.x, m.z))
+                    && layout.sight_clear((x, z), (m.x, m.z))
             ).map(|(i,_)| AutoTarget::Minion(i));
         } else if let Some(ArenaTarget::Tower { index }) = p.arena_target {
             return self.towers.get(index as usize)
                 .filter(|tower| tower.team != team && tower.hp > 0.0
                     && self.tower_open(index as usize)
                     && (tower.x-x).hypot(tower.z-z) < range
-                    && layout.line_clear((x, z), (tower.x, tower.z)))
+                    && layout.sight_clear((x, z), (tower.x, tower.z)))
                 .map(|_| AutoTarget::Tower(index as usize));
         } else if p.arena_target == Some(ArenaTarget::Crown) {
             let crown = layout.crowns[1-team as usize];
             return (self.crown_open(team as usize)
                 && (crown.0-x).hypot(crown.1-z) < range
-                && layout.line_clear((x, z), crown)).then_some(AutoTarget::Crown);
+                && layout.sight_clear((x, z), crown)).then_some(AutoTarget::Crown);
         } else if let Some(ArenaTarget::Beacon { id }) = p.arena_target {
             return self.beacons.iter().find(|b| b.id == id && b.team != team
-                && (b.x-x).hypot(b.z-z) < range && layout.line_clear((x, z), (b.x, b.z))
+                && (b.x-x).hypot(b.z-z) < range && layout.sight_clear((x, z), (b.x, b.z))
                 && self.point_visible_to_team(team, b.x, b.z))
                 .map(|b| AutoTarget::Beacon(b.id));
         } else if let Some(ArenaTarget::Turret { id }) = p.arena_target {
             return self.zones.iter().find(|zone| zone.id == id && zone.is_targetable_zone()
                 && self.players[zone.owner].team != team
-                && (zone.x-x).hypot(zone.z-z) < range && layout.line_clear((x, z), (zone.x, zone.z))
+                && (zone.x-x).hypot(zone.z-z) < range && layout.sight_clear((x, z), (zone.x, zone.z))
                 && self.point_visible_to_team(team, zone.x, zone.z))
                 .map(|zone| AutoTarget::Turret(zone.id));
         }
@@ -75,7 +75,7 @@ impl PetArena {
                 && m.camp.is_none_or(|(camp, _)|
                     self.camps[usize::from(camp)].target == Some(p.seat))
                 && (m.x - x).hypot(m.z - z) < range
-                && layout.line_clear((x, z), (m.x, m.z)))
+                && layout.sight_clear((x, z), (m.x, m.z)))
             .min_by(|(_, a), (_, b)| {
                 (a.x - x)
                     .hypot(a.z - z)
@@ -98,27 +98,27 @@ impl PetArena {
                     && self.same_duel_realm(*i, Some(index))
                     && !self.hidden_from(index, *i)
                     && (other.runner.x - x).hypot(other.runner.z - z) < range
-                    && layout.line_clear((x, z), (other.runner.x, other.runner.z))
+                    && layout.sight_clear((x, z), (other.runner.x, other.runner.z))
             })
             .min_by(|(_, a), (_, b)| distance(p, a).total_cmp(&distance(p, b)))
             .map(|(i, _)| AutoTarget::Champion(i))
             .or_else(|| self.zones.iter().filter(|zone|
                 zone.is_targetable_zone() && self.players[zone.owner].team != team
                 && (zone.x - x).hypot(zone.z - z) < range
-                && layout.line_clear((x, z), (zone.x, zone.z))
+                && layout.sight_clear((x, z), (zone.x, zone.z))
                 && self.point_visible_to_team(team, zone.x, zone.z))
                 .min_by(|a, b| (a.x - x).hypot(a.z - z).total_cmp(&(b.x - x).hypot(b.z - z)))
                 .map(|zone| AutoTarget::Turret(zone.id)))
             .or_else(|| self.towers.iter().enumerate().find(|(i, tower)|
                 tower.team != team && tower.hp > 0.0 && self.tower_open(*i)
                 && (tower.x-x).hypot(tower.z-z) < range
-                && layout.line_clear((x,z), (tower.x,tower.z)))
+                && layout.sight_clear((x,z), (tower.x,tower.z)))
                 .map(|(i, _)| AutoTarget::Tower(i)))
             .or_else(|| {
                 let crown = layout.crowns[1-team as usize];
                 (self.crown_open(team as usize)
                     && (crown.0-x).hypot(crown.1-z) < range
-                    && layout.line_clear((x,z), crown))
+                    && layout.sight_clear((x,z), crown))
                     .then_some(AutoTarget::Crown)
             })
     }
@@ -271,7 +271,7 @@ impl PetArena {
             _ => return None,
         };
         ((tx-x).hypot(tz-z) < range + AUTO_RELEASE_LEASH
-            && self.layout().line_clear((x,z),(tx,tz)))
+            && self.layout().sight_clear((x,z),(tx,tz)))
             .then_some(target)
     }
     pub(super) fn step_auto(&mut self, index: usize, moving: bool, dt: f32, events: &mut Vec<Value>) {

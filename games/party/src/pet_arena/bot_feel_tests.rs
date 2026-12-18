@@ -909,3 +909,40 @@ fn summit_bot_lane_bots_never_orbit_behind_standing_towers() {
     assert!(dot_home > 0.0,
         "fleeing from slightly past tower center must exit toward own side, got {:?}", fled.stick);
 }
+
+#[test]
+fn retreating_bot_casts_defensive_peel_and_focuses_fed_assassin() {
+    let mut game = staged(0.7, 11);
+    let (blue, red) = pair(&game);
+    // Runewisp (#2) with W root ready being chased by Shadepaw (#1) while retreating (`arena_target: None`).
+    PetArena::set_champion(&mut game.players[blue], 2);
+    PetArena::set_champion(&mut game.players[red], 1);
+    game.players[blue].ranks = [1, 1, 1, 0];
+    game.players[blue].mana = game.players[blue].stats().mana;
+    game.players[blue].hp = game.players[blue].stats().health * 0.62;
+    game.players[blue].hurt_at = game.time - 0.3;
+    game.players[blue].runner = Runner::at(-2.0, lane_path_z(1, -2.0));
+    game.players[red].runner = Runner::at(2.0, lane_path_z(1, 2.0));
+    let blue_seat = game.players[blue].seat;
+    let retreating = Input { stick: Stick { x: -1.0, z: 0.0 }, arena_target: None, ..Default::default() };
+    let out = game.bot_kit(blue_seat, retreating);
+    assert!(out.jump || out.fire || out.crouch,
+        "retreating mage must cast defensive CC/poke back at chasing diver, got {out:?}");
+
+    // Teamfight focus: with a healthy frontline tank and a fed high-streak assassin both in reach,
+    // Steady bot switches focus to shut down the fed assassin.
+    let tank = game.players.iter().position(|p| p.team == 1 && p.seat != game.players[red].seat).unwrap();
+    PetArena::set_champion(&mut game.players[tank], 3);
+    game.players[tank].runner = Runner::at(1.5, lane_path_z(1, 1.5));
+    game.players[tank].hp = game.players[tank].stats().health;
+    game.players[red].streak = 5;
+    game.players[red].level = game.players[blue].level + 3;
+    game.players[red].hp = game.players[red].stats().health;
+    let initial = Input {
+        arena_target: Some(ArenaTarget::Champion { seat: game.players[tank].seat }),
+        ..Default::default()
+    };
+    let focused = game.bot_focus(blue_seat, initial);
+    assert_eq!(focused.arena_target, Some(ArenaTarget::Champion { seat: game.players[red].seat }),
+        "bot must switch focus to shut down the fed high-streak assassin");
+}

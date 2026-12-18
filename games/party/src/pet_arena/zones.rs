@@ -570,8 +570,9 @@ pub(super) struct KitState {
     pub(super) mirror_spin_raw: f32,
     /// Shadepaw E (Shadow Slash): 3.0s free recast window after Cross-Swap to snap back to the other shadow.
     pub(super) shadow_e_recast: f32,
-    /// Shadepaw W (Living Shadow): brief 0.35s debounce after swapping so rapid presses don't double-bounce.
+    /// Shadepaw W (Living Shadow): brief debounce + one-time swap flag per W cast.
     pub(super) shadow_w_cd: f32,
+    pub(super) shadow_w_swapped: bool,
     /// Echojay R (Past-Self Encore): 3-second delayed history `(x, z, yaw, Option<(slot, yaw)>)` + active replay timer.
     pub(super) echo_history: Vec<(f32, f32, f32, Option<(u8, f32)>)>,
     pub(super) echo_sample_cd: f32,
@@ -4578,7 +4579,6 @@ pub(super) const TRAVEL_PUFF_E_BACK: usize = 251;
             (6, 3) => {
                 // Sno R (Glacier Drop): crash down into a cataclysmic blizzard avalanche, freezing enemies
                 // for 1.5 s, spawning a 4.5 s winter storm (Whiteout), gaining +30 Mass & -50% damage taken!
-                let team = self.players[index].team;
                 let freeze = Some(Control { kind: EffectKind::Stun, seconds: 1.5, strength: 0.0 });
                 self.hit_circle(index, 3, travel.to, spec.blast, travel.raw, freeze, events);
                 self.players[index].kit.snow_mass = (self.players[index].kit.snow_mass + 30.0).min(100.0);
@@ -4587,15 +4587,6 @@ pub(super) const TRAVEL_PUFF_E_BACK: usize = 251;
                 ));
                 let storm_dmg = travel.raw * 0.22;
                 self.add_active_zone(index, ZoneKind::Whiteout, travel.to, spec.blast, 4.5, storm_dmg);
-                if self.time < DRAFT {
-                    let spar = &self.spar[team as usize];
-                    if (spar.x - travel.to.0).hypot(spar.z - travel.to.1) < spec.blast + 0.55 {
-                        self.damage_spar_bot(team as usize, travel.raw);
-                        self.stun_spar(index, 1.5, events);
-                    }
-                } else {
-                    self.blast_pets(index, travel.to, spec.blast, travel.raw, freeze, events);
-                }
                 events.push(json!({"kind":"pet_arena_blast","seat":seat,"champ":6,
                     "slot":3,"zone":"glacier_drop","x":travel.to.0,"z":travel.to.1,"radius":spec.blast}));
             }

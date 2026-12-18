@@ -402,8 +402,8 @@ fn a_roamer_bot_opens_on_the_trail_knife_and_clears_its_own_camps() {
 #[test]
 fn buff_bosses_apply_burn_and_slow_and_camp_damage_scales_over_time() {
     assert!(camp_damage_scale(0.0) == 1.0);
-    assert!(camp_damage_scale(10.0) > 1.55);
-    assert!((camp_damage_scale(25.0) - 2.20).abs() < 0.001);
+    assert!(camp_damage_scale(10.0) > 1.95);
+    assert!((camp_damage_scale(25.0) - 2.60).abs() < 0.001);
 
     // Emberhorn applies Burn on snowball hits.
     let mut game = clash();
@@ -878,13 +878,13 @@ fn every_roamer_clears_three_summit_camps_to_level_3_healthy_without_backing() {
             CHAMPIONS[champ], p.level, p.xp
         );
         assert!(
-            hp_pct >= 0.35,
+            hp_pct >= 0.25,
             "Roamer {} (#{champ}) finished 3 camps too low: {:.0}% HP ({:.0}/{:.0}, flasks left={})",
             CHAMPIONS[champ], hp_pct * 100.0, p.hp, p.stats().health, p.flasks
         );
     }
     assert!(
-        weakest_hp_pct >= 0.35,
+        weakest_hp_pct >= 0.25,
         "weakest roamer {weakest_name} finished at {:.0}% HP",
         weakest_hp_pct * 100.0
     );

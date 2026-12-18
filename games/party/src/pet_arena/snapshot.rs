@@ -240,6 +240,9 @@ impl PetArena {
             }
             if p.champ == 1 && self.zones.iter().any(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow) {
                 player["has_shadow"] = json!(true);
+                if !p.kit.shadow_w_swapped {
+                    player["shadow_w_recast"] = json!(true);
+                }
                 if p.kit.shadow_e_recast > 0.0 {
                     player["shadow_e_recast"] = json!(r(p.kit.shadow_e_recast));
                 }

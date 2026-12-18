@@ -124,10 +124,10 @@ pub fn flow_speed_bonus(tier: u8) -> f32 {
     }
 }
 /// Multiplier applied to neutral camp creature attack damage based on match
-/// duration in minutes (`+6%/min`, capped at `2.20x` at 20+ minutes) so camps
+/// duration in minutes (`+10%/min`, capped at `2.60x` at 16+ minutes) so camps
 /// stay threatening throughout the match.
 pub fn camp_damage_scale(minutes: f32) -> f32 {
-    (1.0 + minutes.max(0.0) * 0.06).min(2.20)
+    (1.0 + minutes.max(0.0) * 0.10).min(2.60)
 }
 const CREATURE_SPEED: f32 = 4.1;
 const CREATURE_REACH: f32 = 2.2;

@@ -758,3 +758,74 @@ fn wave_mechanics_do_not_leak_coordinates_or_state_through_fog_of_war() {
     assert!(spec["fate_tethers"].as_array().unwrap().is_empty());
     assert!(spec["duel_realm"].is_null());
 }
+
+#[test]
+fn hiding_behind_a_bot_lane_bush_blocks_enemy_vision_until_scouted() {
+    let contestants = (0..10u8)
+        .map(|seat| Contestant::person(seat).on_team(seat / 5))
+        .collect::<Vec<_>>();
+    let mut game = PetArena::new_summit(&contestants, 42);
+    game.time = DRAFT + 60.0;
+    game.minion_wave = f32::MAX;
+    game.towers.clear();
+    for p in &mut game.players {
+        p.selected = true;
+        // Park everyone else far back at their fountains so only our pair tests vision.
+        p.runner = Runner::at(if p.team == 0 { -105.0 } else { 105.0 }, 0.0);
+    }
+    // Summit bot-lane brush #3 sits at `(19.0 * scale, 49.5 * scale)` with `yaw = 0.0`.
+    let (bx, bz, _, _, half_w) = SUMMIT_BRUSH_DRIFTS[3];
+    // Blue roamer sneaks low behind the bot-lane brush (+Z south side).
+    let roamer_pos = (bx, bz + half_w + 1.8);
+    // Red bot laner stands on the lane side (-Z north side), well within CHAMPION_SIGHT (15.5u).
+    let laner_pos = (bx, bz - half_w - 2.4);
+    assert!(
+        (roamer_pos.0 - laner_pos.0).hypot(roamer_pos.1 - laner_pos.1) < CHAMPION_SIGHT,
+        "roamer is within raw sight radius"
+    );
+    assert!(
+        game.pile_at(roamer_pos.0, roamer_pos.1).is_none()
+            && game.pile_at(laner_pos.0, laner_pos.1).is_none(),
+        "both champions stand outside the brush on opposite sides"
+    );
+
+    let blue_roamer = 0usize;
+    let red_laner = 5usize;
+    game.players[blue_roamer].runner = Runner::at(roamer_pos.0, roamer_pos.1);
+    game.players[red_laner].runner = Runner::at(laner_pos.0, laner_pos.1);
+
+    assert!(
+        game.hidden_from(red_laner, blue_roamer),
+        "roamer sneaking behind bot-lane brush must be hidden in fog from enemy on lane side"
+    );
+    assert!(
+        game.hidden_from(blue_roamer, red_laner),
+        "brush blocks sight symmetrically in both directions"
+    );
+
+    // Stepping INTO the brush lets the laner see right out to the roamer behind it.
+    game.players[red_laner].runner = Runner::at(bx, bz);
+    assert!(
+        !game.hidden_from(red_laner, blue_roamer),
+        "standing inside the brush reveals champions behind it"
+    );
+
+    // Stepping back out re-hides the roamer, and placing a Sight Beacon inside the brush reveals them again!
+    game.players[red_laner].runner = Runner::at(laner_pos.0, laner_pos.1);
+    assert!(game.hidden_from(red_laner, blue_roamer));
+    game.beacons.push(Beacon {
+        id: 99,
+        team: 1,
+        owner: game.players[red_laner].seat,
+        x: bx,
+        z: bz,
+        left: 60.0,
+        hits: 3,
+        planting: 0.0,
+        sees: 0,
+    });
+    assert!(
+        !game.hidden_from(red_laner, blue_roamer),
+        "a ward inside the brush reveals a roamer hiding behind it"
+    );
+}

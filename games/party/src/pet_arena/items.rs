@@ -63,10 +63,10 @@ pub const CHARM_RANGE: f32 = 10.0;
 /// A Sharing Charm holder who lands two last hits within this many seconds
 /// earns nothing from the Charm for as long again.
 pub const CHARM_QUIET: f32 = 20.0;
-pub const KNIFE_CAMP_DAMAGE: f32 = 0.45;
+pub const KNIFE_CAMP_DAMAGE: f32 = 0.42;
 pub const KNIFE_CAMP_REGEN: f32 = 13.5;
 /// Instant health & mana restored when clearing a neutral camp while holding Trail Knife.
-pub const KNIFE_CLEAR_HEAL: f32 = 65.0;
+pub const KNIFE_CLEAR_HEAL: f32 = 60.0;
 pub const KNIFE_CLEAR_MANA: f32 = 50.0;
 /// Bonus neutral camp XP share granted to a Trail Knife holder (3 camps cleanly hits Level 3!).
 pub const KNIFE_CAMP_XP_BONUS: f32 = 0.25;

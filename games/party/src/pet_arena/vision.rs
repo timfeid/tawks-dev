@@ -51,7 +51,25 @@ impl PetArena {
     fn sees(&self, from: (f32, f32), radius: f32, at: (f32, f32)) -> bool {
         let dx = from.0 - at.0;
         let dz = from.1 - at.1;
-        dx * dx + dz * dz < radius * radius && self.layout().sight_clear(from, at)
+        if dx * dx + dz * dz >= radius * radius || !self.layout().vision_clear(from, at) {
+            return false;
+        }
+        // Player-created Thicket bushes also block line of sight from outside to behind them.
+        for zone in &self.zones {
+            if zone.kind != ZoneKind::Thicket {
+                continue;
+            }
+            let r2 = zone.radius * zone.radius;
+            let d_from2 = (from.0 - zone.x).powi(2) + (from.1 - zone.z).powi(2);
+            let d_at2 = (at.0 - zone.x).powi(2) + (at.1 - zone.z).powi(2);
+            if d_from2 < r2 || d_at2 < r2 {
+                continue;
+            }
+            if gap_to_segment(from, at, (zone.x, zone.z)) < zone.radius {
+                return false;
+            }
+        }
+        true
     }
     pub(super) fn hidden_from(&self, observer: usize, target: usize) -> bool {
         self.hidden_from_team(self.players[observer].team, target)

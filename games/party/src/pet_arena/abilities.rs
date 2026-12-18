@@ -3563,7 +3563,7 @@ impl PetArena {
         if p.champ == SLEETJAW && slot == 1 && p.kit.ink_submerged > 0.0 {
             return None;
         }
-        if p.champ == 1 && slot == 1
+        if p.champ == 1 && slot == 1 && !p.kit.shadow_w_swapped
             && self.zones.iter().any(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow)
         {
             if p.kit.shadow_w_cd > 0.0 {
@@ -3660,7 +3660,7 @@ impl PetArena {
             || (champ == BUNKERCRAB && slot == 3 && p.kit.crane_claw.is_some())
             || (champ == TUSKRAM && slot == 3 && p.kit.snowball.is_some())
             || (champ == SLEETJAW && slot == 1 && p.kit.ink_submerged > 0.0)
-            || (champ == 1 && slot == 1
+            || (champ == 1 && slot == 1 && !p.kit.shadow_w_swapped
                 && self.zones.iter().any(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow))
             || (champ == 1 && slot == 2 && p.kit.shadow_e_recast > 0.0
                 && self.zones.iter().any(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow))
@@ -3997,13 +3997,6 @@ impl PetArena {
                     self.players[index].kit.dig_cd = 0.25;
                     self.face_action(index, (at.0 - from.0).atan2(at.1 - from.1));
                     self.hit_circle(index, 0, at, blast_r, dig_dmg, stun, events);
-                    if self.time < DRAFT {
-                        let spar = &self.spar[team as usize];
-                        if (spar.x - at.0).hypot(spar.z - at.1) < blast_r + 0.55 {
-                            self.damage_spar_bot(team as usize, dig_dmg);
-                            self.stun_spar(index, 1.0, events);
-                        }
-                    }
                     events.push(json!({"kind":"pet_arena_blast","seat":seat,"champ":RUMBLEHORN,
                         "slot":0,"zone":"dig_up","x":at.0,"z":at.1,"radius":blast_r}));
                 }
@@ -4095,9 +4088,10 @@ impl PetArena {
                 self.detonate_snowball(index, events);
                 return true;
             }
-            (1, 1) if self.zones.iter().any(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow) => {
-                // Zed-style Living Shadow swap: swap positions with your active shadow (shadow stays alive at your old spot!),
-                // slicing every enemy along the path for scaling physical damage!
+            (1, 1) if !self.players[index].kit.shadow_w_swapped
+                && self.zones.iter().any(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow) => {
+                // Zed-style Living Shadow one-time swap: swap positions with your active shadow once
+                // (shadow stays alive at your old spot for Q/E/R!), slicing enemies along the path!
                 if let Some(pos) = self.zones.iter().position(|z| z.owner == index && z.kind == ZoneKind::ShadeShadow) {
                     let sx = self.zones[pos].x;
                     let sz = self.zones[pos].z;
@@ -4110,7 +4104,7 @@ impl PetArena {
                     self.players[index].kit.travel = None;
                     self.players[index].kit.claw_primed = true;
                     self.players[index].kit.shadow_w_cd = 0.35;
-                    self.players[index].kit.shadow_e_recast = 0.0;
+                    self.players[index].kit.shadow_w_swapped = true;
                     events.push(json!({"kind":"crownfall_shadow_swap","seat":seat,
                         "from_x":from.0,"from_z":from.1,"to_x":dest.0,"to_z":dest.1}));
                 }
@@ -7142,7 +7136,7 @@ impl PetArena {
                 for step in 1..=(spec.range / 0.25).ceil() as usize {
                     let gone = (step as f32 * 0.25).min(spec.range);
                     let next = (from.0 + dx * gone, from.1 + dz * gone);
-                    if self.time >= DRAFT && !self.layout().line_clear(from, next) { break; }
+                    if self.time >= DRAFT && !self.layout().sight_clear(from, next) { break; }
                     end = next;
                 }
                 let along = |x: f32, z: f32| (x - from.0) * dx + (z - from.1) * dz;
@@ -7216,7 +7210,7 @@ impl PetArena {
                     for step in 1..=(spec.range / 0.25).ceil() as usize {
                         let gone = (step as f32 * 0.25).min(spec.range);
                         let next = (spos.0 + sdx * gone, spos.1 + sdz * gone);
-                        if self.time >= DRAFT && !self.layout().line_clear(spos, next) { break; }
+                        if self.time >= DRAFT && !self.layout().sight_clear(spos, next) { break; }
                         send = next;
                     }
                     let shadow_dmg = dmg * 0.60;
@@ -7282,7 +7276,8 @@ impl PetArena {
                     spec.untouchable, 0.0));
                 p.effects.apply(Effect::new(EffectKind::Haste, Some(seat), 1, 2.2, 0.38));
                 p.kit.claw_primed = true;
-                self.cancel_attack(index);
+                p.kit.shadow_w_cd = 0.0;
+                p.kit.shadow_w_swapped = false;
             }
             (1, 2) => {
                 // Shadow Slash (builds directly on W Living Shadow!):
@@ -7292,21 +7287,12 @@ impl PetArena {
                 //    (40% Slow, +0.75s Root & convergence burst on double-hit, +1.5s shadow duration).
                 // 3) Launches a separate homing Shadow Kunai from the Shadow (or Shadepaw) at the
                 //    nearest enemy champion (falling back to sparring bot / nearest minion).
-                self.cancel_attack(index);
-                self.players[index].auto_cd = 0.0;
+                if self.players[index].auto_windup <= 0.0 {
+                    self.players[index].auto_cd = 0.0;
+                    self.players[index].auto_backswing = 0.0;
+                }
                 let self_radius = spec.blast.max(3.1);
                 let self_hit = self.hit_circle(index, 2, from, self_radius, damage, None, events);
-                if !self_hit.is_empty() {
-                    let refund = 1.5 * self_hit.len() as f32;
-                    self.players[index].cooldown[1] = (self.players[index].cooldown[1] - refund).max(0.0);
-                }
-                self.blast_pets(index, from, self_radius, damage, None, events);
-                if self.time < DRAFT {
-                    let sp = &self.spar[team as usize];
-                    if (sp.x - from.0).hypot(sp.z - from.1) <= self_radius + 0.55 {
-                        self.damage_spar_bot(team as usize, damage);
-                    }
-                }
                 events.push(json!({
                     "kind": "pet_arena_blast", "seat": seat, "champ": 1, "slot": 2,
                     "zone": "shadow_slash", "x": from.0, "z": from.1, "radius": self_radius
@@ -8269,13 +8255,13 @@ impl PetArena {
                 if let Some(ally) = swallow_ally {
                     self.support_shield(index, ally, shield, spec.shield_seconds, 3);
                     // 35% self-slow while carrying an ally so enemies have clear counterplay
-                    self.players[index].effects.apply(Effect::new(EffectKind::Slow, Some(seat), 3, 2.2, 0.35));
-                    self.players[ally].effects.apply(Effect::new(EffectKind::Stasis, Some(seat), 3, 2.2, 0.0));
+                    self.players[index].effects.apply(Effect::new(EffectKind::Slow, Some(seat), 3, 3.0, 0.35));
+                    self.players[ally].effects.apply(Effect::new(EffectKind::Stasis, Some(seat), 3, 3.0, 0.0));
                     self.players[ally].kit.swallowed_by = Some(seat);
                     self.players[ally].runner.x = from.0;
                     self.players[ally].runner.z = from.1;
                     self.players[ally].orders.clear();
-                    self.players[index].kit.swallow_victim = Some((ally, true, 2.2, 0.0, false));
+                    self.players[index].kit.swallow_victim = Some((ally, true, 3.0, 0.0, false));
                     events.push(json!({"kind":"pet_arena_blast","seat":seat,"champ":MIRETOAD,
                         "slot":3,"zone":"swallow_ally","x":from.0,"z":from.1,"radius":2.0}));
                 } else if let Some(victim) = enemy {
@@ -8285,22 +8271,22 @@ impl PetArena {
                     if soggy_bite {
                         self.trigger_thick_mucus(index, events);
                     }
-                    self.players[index].effects.apply(Effect::new(EffectKind::Slow, Some(seat), 3, 1.4, 0.25));
-                    self.players[victim].effects.apply(Effect::new(EffectKind::Stasis, Some(seat), 3, 1.4, 0.0));
+                    self.players[index].effects.apply(Effect::new(EffectKind::Slow, Some(seat), 3, 2.2, 0.25));
+                    self.players[victim].effects.apply(Effect::new(EffectKind::Stasis, Some(seat), 3, 2.2, 0.0));
                     self.players[victim].kit.swallowed_by = Some(seat);
                     self.players[victim].runner.x = from.0;
                     self.players[victim].runner.z = from.1;
                     self.players[victim].orders.clear();
-                    self.players[index].kit.swallow_victim = Some((victim, false, 1.4, damage, soggy_bite));
+                    self.players[index].kit.swallow_victim = Some((victim, false, 2.2, damage, soggy_bite));
                     events.push(json!({"kind":"pet_arena_blast","seat":seat,"champ":MIRETOAD,
                         "slot":3,"zone":"swallow_enemy","x":from.0,"z":from.1,"radius":2.0}));
                 } else if enemy_spar {
                     let t = team as usize;
                     self.support_shield(index, index, shield, spec.shield_seconds, 3);
                     self.players[index].effects.apply(Effect::new(
-                        EffectKind::Slow, Some(seat), 3, 1.4, 0.25,
+                        EffectKind::Slow, Some(seat), 3, 2.2, 0.25,
                     ));
-                    self.players[index].kit.swallow_spar = Some((t, 1.4, damage));
+                    self.players[index].kit.swallow_spar = Some((t, 2.2, damage));
                     self.spar[t].x = from.0;
                     self.spar[t].z = from.1;
                     self.spar[t].knock_left = 0.0;
@@ -8418,13 +8404,6 @@ impl PetArena {
                 ));
                 let stun = spec.control;
                 self.hit_circle(index, 3, from, 3.8, damage * 0.65, stun, events);
-                if self.time < DRAFT {
-                    let spar = &self.spar[team as usize];
-                    if (spar.x - from.0).hypot(spar.z - from.1) < 3.8 + 0.55 {
-                        self.damage_spar_bot(team as usize, damage * 0.65);
-                        self.stun_spar(index, spec.stun_seconds(), events);
-                    }
-                }
                 events.push(json!({"kind":"pet_arena_blast","seat":seat,"champ":RUMBLEHORN,
                     "slot":3,"zone":"bone_territory","x":from.0,"z":from.1,"radius":spec.blast}));
             }

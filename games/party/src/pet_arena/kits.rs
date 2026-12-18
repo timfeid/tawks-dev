@@ -546,7 +546,7 @@ pub const SHADE_SHADOW_AUTO_RATIO: f32 = 0.45;
 
 fn shadepaw(slot: usize) -> AbilitySpec {
     match slot {
-        0 => AbilitySpec { shape: Shape::Strike { width: 1.0 }, cast_time: 0.0,
+        0 => AbilitySpec { shape: Shape::Strike { width: 1.35 }, cast_time: 0.0,
             damage: steps(86.0, 32.0), attack_ratio: 0.82, cooldown: steps(6.0, -0.45),
             mana: 30.0, range: 7.6, ..PHYSICAL },
         1 => AbilitySpec { shape: Shape::Zone { radius: 1.35, seconds: 5.0 }, cast_time: 0.0,
@@ -2288,7 +2288,7 @@ pub fn ability_card(champion: usize, slot: usize, rank: u8, stats: &Stats) -> Ab
             seconds(TONGUE_PULL), 25.0 + 0.025 * stats.health, seconds(SOGGY_SECONDS))),
         (MIRETOAD, 1) => facts.push("Fortifies nearby allies within 5 by 22 for 3.5 s; on Soggy foes +0.4 s silence and -2.5 s E".to_string()),
         (MIRETOAD, 2) => facts.push("Stuns Soggy enemies for 1 s and triggers Thick Mucus".to_string()),
-        (MIRETOAD, 3) => facts.push("Swallows an ally (2.2 s untargetable + shield + +15% Movement Speed) or enemy (1.4 s suppressed in belly); recast R to spit them out with 60% bile splash".to_string()),
+        (MIRETOAD, 3) => facts.push("Swallows an ally (3.0 s untargetable + shield) or enemy (2.2 s suppressed in belly); recast R to spit them out with 60% bile splash".to_string()),
         (STARWEAVER, 0) => facts.push("Deals 65%–160% damage based on distance traveled along its path (max at 12 u), slowing enemies; stays put until you walk >15 u away and pulses 35% damage".to_string()),
         (STARWEAVER, 1) => facts.push("Whips your Jelly Orb along a wide curved arc (or slingshots past you if aimed on the orb), damaging, shredding 14 Armor and Magic Resist for 3.5 s, and sweeping enemies 1.65 u toward landing; +22% Movement Speed for 2.2 s".to_string()),
         (STARWEAVER, 2) => facts.push("Pulls enemies within 4.2 into the center".to_string()),

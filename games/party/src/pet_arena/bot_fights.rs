@@ -52,6 +52,13 @@ impl PetArena {
             let spec = active_ability_spec(p.champ, p.kit.feral, slot);
             if p.mana < spec.mana_at(p.ranks[slot]) { continue; }
             let raw = match (p.champ, slot) {
+                // Account for multi-hit / echo / execute kits so bots respect real burst!
+                (1, 0 | 2) => {
+                    let has_shadow = p.cooldown[1] <= 0.6
+                        || self.zones.iter().any(|z| z.owner == who && z.kind == ZoneKind::ShadeShadow);
+                    spec.damage_at(slot, p.ranks[slot], &stats) * if has_shadow { 1.55 } else { 1.0 }
+                }
+                (1, 3) => spec.damage_at(slot, p.ranks[slot], &stats) * 1.35,
                 // Pluck is worth the quills a combo leaves before it.
                 (DUSKQUILL, 1) => quill_damage(p.ranks[slot], &stats) * f32::from(QUILL_MAX - 1),
                 (SLEETJAW, 3) => {
@@ -190,17 +197,17 @@ impl PetArena {
                 let ally_on = engaged_by_ally(enemy.seat, other);
                 let stunned = enemy.effects.cannot_move();
                 let foe_share = enemy.hp / enemy.stats().health.max(1.0);
-                // Steady bots only initiate via `bot_engage` to follow up on a CC'd target or
-                // an ally-engaged low-HP foe (preserving Steady's overall match pacing).
-                if tier == 1 && !(stunned || (ally_on && foe_share < 0.55)) {
-                    return None;
-                }
                 let read = self.bot_read_fight(index, other);
                 let alone = !self.players.iter().any(|friend| friend.team == enemy.team
                     && friend.seat != enemy.seat && friend.in_play()
                     && distance(friend, enemy) < FIGHT_REACH);
                 let overreached = alone && self.layout().team_progress(p.team,
                     (enemy.runner.x, enemy.runner.z)) < -6.0;
+                // Steady bots initiate on CC'd targets, ally follow-ups, or overextended foes
+                // deep on our side of the map (preserving the Steady vs Sharp duel reading split).
+                if tier == 1 && !(stunned || (ally_on && foe_share < 0.72) || (overreached && read.odds >= 1.35)) {
+                    return None;
+                }
                 let gank_caution = if self.bot_gank_exposed(index) { 1.35 } else { 1.0 };
                 let wanted = BOT_ENGAGE_ODDS
                     * gank_caution
@@ -244,9 +251,12 @@ impl PetArena {
         let read = self.bot_read_fight(index, foe);
         if read.finishes { return false; }
         // Nobody runs from an enemy that is not coming: one in reach of the
-        // bot, or one that has just hurt it.
-        let on_it = distance(p, enemy) < enemy.stats().range.max(aimed_range(enemy.champ, 0)) + 1.5
+        // bot, or one that has just hurt it. Respect fed/higher-level foes early!
+        let fed_threat = enemy.level >= p.level + 2 || enemy.streak >= 3;
+        let reach_pad = if fed_threat { 3.0 } else { 1.5 };
+        let on_it = distance(p, enemy) < enemy.stats().range.max(aimed_range(enemy.champ, 0)) + reach_pad
             || self.time - p.hurt_at < 2.0;
-        on_it && read.odds * p.mind.misread < BOT_BAIL_ODDS[tier]
+        let bail = BOT_BAIL_ODDS[tier] * if fed_threat { 1.18 } else { 1.0 };
+        on_it && read.odds * p.mind.misread < bail
     }
 }

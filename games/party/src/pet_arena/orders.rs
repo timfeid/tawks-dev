@@ -301,7 +301,7 @@ impl PetArena {
         let layout = self.layout();
         let near = |tx: f32, tz: f32| {
             let distance = (tx - x).hypot(tz - z);
-            (distance <= reach && layout.line_clear((x, z), (tx, tz))).then_some(distance)
+            (distance <= reach && layout.sight_clear((x, z), (tx, tz))).then_some(distance)
         };
         if self.time < DRAFT {
             let spar = &self.spar[team as usize];
@@ -357,7 +357,7 @@ impl PetArena {
         let from = (p.runner.x, p.runner.z);
         let range = self.attack_range(index);
         let distance = (at.0 - from.0).hypot(at.1 - from.1);
-        let clear = self.layout().line_clear(from, at);
+        let clear = self.layout().sight_clear(from, at);
         let reached = clear && distance < range * if p.orders.in_range { 1.0 } else { APPROACH };
         // A swing already begun still lands on a target a step out of range.
         let swinging = clear && p.auto_windup > 0.0 && distance < range + AUTO_RELEASE_LEASH;

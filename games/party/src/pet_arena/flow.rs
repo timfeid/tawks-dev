@@ -279,6 +279,7 @@ impl PetArena {
         p.kit.fling_arc_left = 0.0;
         p.kit.shadow_e_recast = 0.0;
         p.kit.shadow_w_cd = 0.0;
+        p.kit.shadow_w_swapped = false;
         p.kit.echo_replay_left = 0.0;
         p.kit.prism_mirror_left = 0.0;
         p.kit.scale_left = 0.0;

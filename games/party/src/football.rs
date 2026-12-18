@@ -19,7 +19,7 @@ pub const BALL_RADIUS: f32 = 0.30;
 
 const PLAYER_RADIUS: f32 = 0.48;
 const MAX_SPEED: f32 = 7.4;
-const CARRY_SPEED_MULT: f32 = 1.0;
+const CARRY_SPEED_MULT: f32 = 0.93;
 const ACCEL: f32 = 30.0;
 const DRAG: f32 = 5.4;
 const GRAVITY: f32 = 16.0;
@@ -28,10 +28,10 @@ const JUMP_VY: f32 = 7.6;
 const PRESNAP_SECS: f32 = 0.32;
 const PLAY_DEAD_SECS: f32 = 0.55;
 const CELEBRATE_SECS: f32 = 1.25;
-const JUKE_DURATION: f32 = 0.50;
-const JUKE_COOLDOWN: f32 = 0.90;
-const TACKLE_DURATION: f32 = 0.28;
-const TACKLE_COOLDOWN: f32 = 1.55;
+const JUKE_DURATION: f32 = 0.34;
+const JUKE_COOLDOWN: f32 = 1.40;
+const TACKLE_DURATION: f32 = 0.30;
+const TACKLE_COOLDOWN: f32 = 1.35;
 const TACKLE_STUN: f32 = 0.65;
 const DRIVE_START_X: f32 = -3.0;
 
@@ -193,7 +193,7 @@ fn offense_lineup(scrimmage_x: f32, dir: f32, slot: usize, count: usize) -> (f32
 }
 
 fn defense_lineup(scrimmage_x: f32, dir: f32, slot: usize, count: usize) -> (f32, f32) {
-    let rush_x = (scrimmage_x + dir * if count <= 1 { 5.1 } else { 3.5 })
+    let rush_x = (scrimmage_x + dir * if count <= 1 { 5.1 } else { 4.2 })
         .clamp(-ENDZONE_X + 0.8, ENDZONE_X - 0.8);
     let cb_x = (scrimmage_x + dir * 4.8).clamp(-ENDZONE_X + 0.6, ENDZONE_X - 0.6);
     let deep_x = (scrimmage_x + dir * 7.6).clamp(-ENDZONE_X + 0.4, ENDZONE_X - 0.4);
@@ -670,10 +670,10 @@ impl Bout for ArcadeFootball {
             p.juke = (p.juke - dt).max(0.0);
             p.dash_cd = (p.dash_cd - dt).max(0.0);
             p.pickup_cd = (p.pickup_cd - dt).max(0.0);
-            // Whiffing a dive tackle leaves the defender on the turf briefly so
-            // clean jukes break ankles for open-field touchdowns!
+            // Whiffing a dive tackle leaves the defender briefly recovering so
+            // well-timed jukes reward open-field separation without freezing pursuit.
             if was_dashing && !was_juke && p.dash <= 0.0 {
-                p.stun = p.stun.max(0.42);
+                p.stun = p.stun.max(0.36);
             }
 
             let is_carrier = carrier_seat == Some(p.seat);
@@ -713,8 +713,8 @@ impl Bout for ArcadeFootball {
                     p.dash = JUKE_DURATION;
                     p.juke = JUKE_DURATION;
                     p.dash_cd = JUKE_COOLDOWN;
-                    p.vx = p.fx * 12.6 * body.speed;
-                    p.vz = p.fz * 12.6 * body.speed;
+                    p.vx = p.fx * 11.0 * body.speed;
+                    p.vz = p.fz * 11.0 * body.speed;
                     p.action = p.action.wrapping_add(1);
                     events.push(json!({
                         "kind": "fball_juke",
@@ -748,8 +748,8 @@ impl Bout for ArcadeFootball {
                     p.fz = dz;
                     p.dash = TACKLE_DURATION;
                     p.dash_cd = TACKLE_COOLDOWN;
-                    p.vx = dx * 12.0 * body.speed;
-                    p.vz = dz * 12.0 * body.speed;
+                    p.vx = dx * 12.4 * body.speed;
+                    p.vz = dz * 12.4 * body.speed;
                     p.action = p.action.wrapping_add(1);
                 }
 
@@ -814,18 +814,18 @@ impl Bout for ArcadeFootball {
                 }
 
                 if tackled.is_none() && p.team != q.team {
-                    let wrap_d = min_d * 0.84;
+                    let wrap_d = min_d * 0.94;
                     let p_tackles_q = self.ball.carrier == Some(q.seat)
                         && p.stun <= 0.0
                         && q.juke <= 0.0
                         && q.y < 0.78
-                        && ((p.dash > 0.0 && dist < 1.50 * pa.reach)
+                        && ((p.dash > 0.0 && dist < 1.54 * pa.reach)
                             || (play_elapsed > 0.25 && dist < wrap_d));
                     let q_tackles_p = self.ball.carrier == Some(p.seat)
                         && q.stun <= 0.0
                         && p.juke <= 0.0
                         && p.y < 0.78
-                        && ((q.dash > 0.0 && dist < 1.50 * pb.reach)
+                        && ((q.dash > 0.0 && dist < 1.54 * pb.reach)
                             || (play_elapsed > 0.25 && dist < wrap_d));
 
                     if p_tackles_q {
@@ -902,7 +902,7 @@ impl Bout for ArcadeFootball {
                     let dot = (rx / dist) * ax + (rz / dist) * az;
                     let downfield = rx * dir;
                     if dot > -0.15 || downfield > 1.2 {
-                        let score = dot * 6.0 + downfield * 0.45 - dist * 0.08;
+                        let score = dot * 6.0 + downfield * 0.65 - dist * 0.06;
                         if best_target.is_none_or(|(_, _, bs)| score > bs) {
                             let est_t = (0.30 + dist * 0.030).clamp(0.30, 0.74);
                             let lx = (tm.x + tm.vx * est_t).clamp(-HALF_X + 1.0, HALF_X - 1.0);
@@ -1022,10 +1022,10 @@ impl Bout for ArcadeFootball {
                 let picked_off = was_pass && team != self.offense;
                 if was_pass {
                     p.action = p.action.wrapping_add(1);
-                    // Brief catch-and-run momentum so receivers can turn upfield before a wrap tackle.
-                    p.juke = p.juke.max(0.55);
-                    p.dash = p.dash.max(0.30);
-                    p.vx = attack_dir(team) * MAX_SPEED * 1.18;
+                    // Brief catch-and-run turn so receivers can pivot upfield without being untouchable.
+                    p.juke = p.juke.max(0.40);
+                    p.dash = p.dash.max(0.24);
+                    p.vx = attack_dir(team) * MAX_SPEED * 1.12;
                     if picked_off {
                         p.score += 2;
                     }
@@ -1112,41 +1112,42 @@ impl Bout for ArcadeFootball {
                         .total_cmp(&(b.x - me.x).hypot(b.z - me.z))
                 });
 
-            // QB reads routes and throws to an open receiver!
-            if !pass_thrown && !intercepted && me.team == self.offense && play_elapsed > 0.35 {
-                let open_tm = self
-                    .players
-                    .iter()
-                    .filter(|tm| tm.team == me.team && tm.seat != me.seat && tm.stun <= 0.0)
-                    .filter(|tm| (tm.x - me.x) * dir > 2.2)
-                    .max_by(|a, b| {
-                        let sep = |tm: &&GridironPlayer| {
-                            self.players
-                                .iter()
-                                .filter(|e| e.team != me.team)
-                                .map(|e| (e.x - tm.x).hypot(e.z - tm.z))
-                                .fold(f32::INFINITY, f32::min)
-                                + (tm.x - me.x) * dir * 0.25
-                        };
-                        sep(a).total_cmp(&sep(b))
-                    });
+            // QB drops back in the pocket right after hike while routes develop, then throws to an open receiver!
+            if !pass_thrown && !intercepted && me.team == self.offense && self.team_counts[me.team as usize] > 1 {
                 let pressure = nearest_def
                     .map(|d| (d.x - me.x).hypot(d.z - me.z))
                     .unwrap_or(99.0);
-                if let Some(tm) = open_tm
-                    && (play_elapsed > 0.78 || pressure < 3.4)
-                {
-                    let dx = tm.x - me.x;
-                    let dz = tm.z - me.z;
-                    let d = dx.hypot(dz).max(0.001);
-                    return Input {
-                        stick: Stick { x: dx / d, z: dz / d },
-                        fire: true,
-                        ..Default::default()
-                    };
+                if play_elapsed > 0.35 {
+                    let open_tm = self
+                        .players
+                        .iter()
+                        .filter(|tm| tm.team == me.team && tm.seat != me.seat && tm.stun <= 0.0)
+                        .filter(|tm| (tm.x - me.x) * dir > 2.2)
+                        .max_by(|a, b| {
+                            let sep = |tm: &&GridironPlayer| {
+                                self.players
+                                    .iter()
+                                    .filter(|e| e.team != me.team)
+                                    .map(|e| (e.x - tm.x).hypot(e.z - tm.z))
+                                    .fold(f32::INFINITY, f32::min)
+                                    + (tm.x - me.x) * dir * 0.25
+                            };
+                            sep(a).total_cmp(&sep(b))
+                        });
+                    if let Some(tm) = open_tm
+                        && (play_elapsed > 0.72 || pressure < 3.8)
+                    {
+                        let dx = tm.x - me.x;
+                        let dz = tm.z - me.z;
+                        let d = dx.hypot(dz).max(0.001);
+                        return Input {
+                            stick: Stick { x: dx / d, z: dz / d },
+                            fire: true,
+                            ..Default::default()
+                        };
+                    }
                 }
-                // Drop back slightly while waiting for routes to develop in multi-player.
-                if play_elapsed < 0.72 && pressure > 4.2 && self.team_counts[me.team as usize] > 1 {
+                if play_elapsed < 0.72 && pressure > 3.8 {
                     return Input::from_stick(Stick {
                         x: -dir * 0.45,
                         z: me.bot_bias * 0.35,
@@ -1265,8 +1266,8 @@ impl Bout for ArcadeFootball {
                 }
             }
 
-            let tx = c.x + c.vx * 0.20;
-            let tz = c.z + c.vz * 0.20;
+            let tx = c.x + c.vx * 0.24;
+            let tz = c.z + c.vz * 0.24;
             let dx = tx - me.x;
             let dz = tz - me.z;
             let d = dx.hypot(dz).max(0.001);
@@ -1276,7 +1277,7 @@ impl Bout for ArcadeFootball {
                     x: dx / d * pace,
                     z: dz / d * pace,
                 },
-                crouch: dist < 3.4 && me.dash_cd <= 0.0,
+                crouch: dist < 3.2 && me.dash_cd <= 0.0,
                 ..Default::default()
             };
         }
