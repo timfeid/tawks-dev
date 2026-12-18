@@ -312,3 +312,144 @@ export function scheduleClicks(count: number, everyMs: number, leadMs = 600) {
   }
   return times;
 }
+
+/**
+ * Streams a short preview from the middle of a song while browsing the lobby.
+ * Uses the song's dedicated `preview` stem if one exists, otherwise mixes the
+ * playable stems and jumps to the authored `preview_ms` or ~45% into the track.
+ */
+export class SongPreview {
+  private abort: AbortController | null = null;
+  private sources: AudioBufferSourceNode[] = [];
+  private gain: GainNode | null = null;
+  private fadeTimer: ReturnType<typeof setTimeout> | null = null;
+  private songId: string | null = null;
+
+  get currentSongId() {
+    return this.songId;
+  }
+
+  async play(
+    url: (stem: string) => string,
+    song: SongInfo,
+    volume: number,
+    onState?: (state: 'loading' | 'playing' | 'idle') => void,
+  ) {
+    this.stop();
+    const ac = new AbortController();
+    this.abort = ac;
+    this.songId = song.id;
+    onState?.('loading');
+
+    const hasPreviewStem = song.stems.includes('preview');
+    const stems = hasPreviewStem
+      ? ['preview']
+      : song.stems.filter((s) => s !== 'preview' && s !== 'crowd');
+    if (!stems.length) {
+      onState?.('idle');
+      return;
+    }
+
+    try {
+      const ctx = audioContext();
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      let mixed: AudioBuffer | null = null;
+      const queue = stems.slice();
+      const worker = async () => {
+        for (let stem = queue.shift(); stem; stem = queue.shift()) {
+          if (ac.signal.aborted) return;
+          const res = await fetch(url(stem), { signal: ac.signal });
+          if (!res.ok) continue;
+          const raw = await res.arrayBuffer();
+          if (ac.signal.aborted) return;
+          const decoded = await ctx.decodeAudioData(raw);
+          if (ac.signal.aborted) return;
+          mixed = mixInto(ctx, mixed, decoded);
+        }
+      };
+      await Promise.all(Array.from({ length: FETCH_AT_ONCE }, worker));
+      if (ac.signal.aborted || !mixed) {
+        if (!ac.signal.aborted) onState?.('idle');
+        return;
+      }
+
+      const buf: AudioBuffer = mixed;
+      const durationSec = buf.duration;
+      const previewLenSec = Math.min(25, Math.max(8, durationSec));
+      let startSec = 0;
+      if (!hasPreviewStem) {
+        if (song.preview_ms > 5_000 && song.preview_ms / 1000 < durationSec - 10) {
+          startSec = song.preview_ms / 1000;
+        } else {
+          // Jump to the middle (~45%) of the song so players hear the meat of the track.
+          startSec = Math.max(0, Math.min(durationSec * 0.45, durationSec - previewLenSec));
+        }
+      }
+
+      const gain = ctx.createGain();
+      const targetVol = Math.max(0.05, Math.min(1, volume * 0.65));
+      const now = ctx.currentTime;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(targetVol, now + 0.7);
+      const playableSec = Math.max(2, Math.min(previewLenSec, durationSec - startSec));
+      const fadeOutStart = now + Math.max(1, playableSec - 1.5);
+      gain.gain.setValueAtTime(targetVol, fadeOutStart);
+      gain.gain.linearRampToValueAtTime(0.0001, now + playableSec);
+      gain.connect(ctx.destination);
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(gain);
+      src.start(now, startSec, playableSec);
+      this.gain = gain;
+      this.sources = [src];
+      onState?.('playing');
+
+      this.fadeTimer = setTimeout(() => {
+        if (this.abort === ac) {
+          this.stop();
+          onState?.('idle');
+        }
+      }, playableSec * 1000 + 100);
+    } catch {
+      if (!ac.signal.aborted) onState?.('idle');
+    }
+  }
+
+  setVolume(volume: number) {
+    if (!this.gain) return;
+    const ctx = audioContext();
+    const targetVol = Math.max(0.05, Math.min(1, volume * 0.65));
+    this.gain.gain.setTargetAtTime(targetVol, ctx.currentTime, 0.05);
+  }
+
+  stop() {
+    if (this.abort) {
+      this.abort.abort();
+      this.abort = null;
+    }
+    if (this.fadeTimer) {
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    for (const src of this.sources) {
+      try {
+        src.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    this.sources = [];
+    if (this.gain) {
+      try {
+        this.gain.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+      this.gain = null;
+    }
+    this.songId = null;
+  }
+}

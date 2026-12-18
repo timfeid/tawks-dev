@@ -9,10 +9,51 @@
   let { conn }: { conn: RoomConnection } = $props();
 
   const room = $derived(conn.room!);
-  const band = $derived(
-    room.players.filter((p) => p.playing).sort((a, b) => b.progress.score - a.progress.score),
-  );
-  const total = $derived(band.reduce((sum, p) => sum + p.progress.score, 0));
+  const localExtras = $derived((conn.localResults ?? []).filter((r) => !r.primary));
+  type ResultRow = {
+    key: string;
+    name: string;
+    instrument: string;
+    difficulty: string;
+    score: number;
+    hit: number;
+    total: number;
+    bestStreak: number;
+    autoKick: boolean;
+    isMePrimary: boolean;
+  };
+  const band = $derived.by(() => {
+    const rows: ResultRow[] = room.players
+      .filter((p) => p.playing)
+      .map((p) => ({
+        key: `net:${p.conn}`,
+        name: p.name,
+        instrument: p.part ? INSTRUMENT_LABELS[p.part.instrument] : '',
+        difficulty: p.part?.difficulty ?? '',
+        score: p.progress.score,
+        hit: p.progress.hit,
+        total: p.progress.total,
+        bestStreak: p.progress.best_streak,
+        autoKick: !!p.progress.auto_kick,
+        isMePrimary: p.conn === conn.conn,
+      }));
+    for (const local of localExtras) {
+      rows.push({
+        key: `local:${local.id}`,
+        name: local.name,
+        instrument: INSTRUMENT_LABELS[local.instrument],
+        difficulty: local.difficulty,
+        score: local.progress.score,
+        hit: local.progress.hit,
+        total: local.progress.total,
+        bestStreak: local.progress.best_streak,
+        autoKick: !!local.progress.auto_kick,
+        isMePrimary: false,
+      });
+    }
+    return rows.sort((a, b) => b.score - a.score);
+  });
+  const total = $derived(band.reduce((sum, p) => sum + p.score, 0));
   const accuracy = (hit: number, all: number) => (all ? Math.round((hit / all) * 100) : 0);
 
   const kept = $derived(conn.lastRun);
@@ -90,23 +131,23 @@
   {/if}
 
   <div class="w-full max-w-xl space-y-2">
-    {#each band as player, i (player.conn)}
+    {#each band as player, i (player.key)}
       <div class="flex items-center gap-3 rounded-xl bg-white/[0.05] px-4 py-3">
         {#if i === 0}<Trophy class="size-5 text-amber-300" />{:else}<span class="w-5 text-center font-mono text-neutral-500">{i + 1}</span>{/if}
         <div class="min-w-0 flex-1">
           <div class="truncate font-semibold">{player.name}</div>
           <div class="text-xs text-neutral-400">
-            {player.part ? INSTRUMENT_LABELS[player.part.instrument] : ''}, <span class="capitalize">{player.part?.difficulty}</span>
-            {#if player.progress.auto_kick}<span class="ml-1 rounded bg-orange-400/15 px-1.5 py-0.5 text-[11px] text-orange-300">Auto kick</span>{/if}
+            {player.instrument}, <span class="capitalize">{player.difficulty}</span>
+            {#if player.autoKick}<span class="ml-1 rounded bg-orange-400/15 px-1.5 py-0.5 text-[11px] text-orange-300">Auto kick</span>{/if}
           </div>
         </div>
         <div class="text-right font-mono text-xs text-neutral-400">
-          <div>{accuracy(player.progress.hit, player.progress.total)}% hit</div>
-          <div>best streak {player.progress.best_streak}</div>
+          <div>{accuracy(player.hit, player.total)}% hit</div>
+          <div>best streak {player.bestStreak}</div>
         </div>
         <div class="w-28 text-right">
-          <div class="font-mono text-lg font-bold">{player.progress.score.toLocaleString()}</div>
-          {#if player.conn === conn.conn && newBest}
+          <div class="font-mono text-lg font-bold">{player.score.toLocaleString()}</div>
+          {#if player.isMePrimary && newBest}
             <div class="text-[11px] font-semibold text-primary">New best</div>
           {/if}
         </div>

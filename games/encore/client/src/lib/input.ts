@@ -1,6 +1,18 @@
 export type Control = 'lane0' | 'lane1' | 'lane2' | 'lane3' | 'lane4' | 'strum_up' | 'strum_down' | 'star';
 export type Layout = 'guitar' | 'drums';
 
+/** Which physical input device drives one local player lane. */
+export type InputSource =
+  | { kind: 'any' }
+  | { kind: 'keyboard' }
+  | { kind: 'pad'; id: string; occurrence?: number };
+
+export type ConnectedPadInfo = {
+  id: string;
+  occurrence: number;
+  label: string;
+};
+
 export type Binding =
   | { kind: 'key'; code: string }
   | { kind: 'button'; index: number }
@@ -141,6 +153,36 @@ export function connectedPads() {
   return pads().map((p) => padName(p.id));
 }
 
+/** Connected controllers with occurrence disambiguation for identical devices. */
+export function listConnectedPads(): ConnectedPadInfo[] {
+  const seen = new Map<string, number>();
+  const all = pads();
+  const totals = new Map<string, number>();
+  for (const p of all) totals.set(p.id, (totals.get(p.id) ?? 0) + 1);
+  return all.map((p) => {
+    const occurrence = seen.get(p.id) ?? 0;
+    seen.set(p.id, occurrence + 1);
+    const base = padName(p.id);
+    const label = (totals.get(p.id) ?? 1) > 1 ? `${base} #${occurrence + 1}` : base;
+    return { id: p.id, occurrence, label };
+  });
+}
+
+function padsForSource(source: InputSource): Gamepad[] {
+  if (source.kind === 'keyboard') return [];
+  const all = pads();
+  if (source.kind === 'any') return all;
+  let seen = 0;
+  const want = source.occurrence ?? 0;
+  for (const p of all) {
+    if (p.id === source.id) {
+      if (seen === want) return [p];
+      seen++;
+    }
+  }
+  return [];
+}
+
 /** The current reading of an axis binding along its direction, from the controller it was bound on, or null if none is connected. */
 export function readAxis(binding: AxisBinding): number | null {
   for (const pad of pads()) {
@@ -166,19 +208,24 @@ export class Controls {
   constructor(
     private bindings: Bindings,
     private emit: (control: Control, down: boolean, at: number) => void,
+    private source: InputSource = { kind: 'any' },
   ) {}
 
   start() {
-    window.addEventListener('keydown', this.onKey, { capture: true });
-    window.addEventListener('keyup', this.onKey, { capture: true });
-    window.addEventListener('blur', this.onBlur);
+    if (this.source.kind !== 'pad') {
+      window.addEventListener('keydown', this.onKey, { capture: true });
+      window.addEventListener('keyup', this.onKey, { capture: true });
+      window.addEventListener('blur', this.onBlur);
+    }
     this.timer = setInterval(() => this.poll(), POLL_MS);
   }
 
   stop() {
-    window.removeEventListener('keydown', this.onKey, { capture: true });
-    window.removeEventListener('keyup', this.onKey, { capture: true });
-    window.removeEventListener('blur', this.onBlur);
+    if (this.source.kind !== 'pad') {
+      window.removeEventListener('keydown', this.onKey, { capture: true });
+      window.removeEventListener('keyup', this.onKey, { capture: true });
+      window.removeEventListener('blur', this.onBlur);
+    }
     if (this.timer) clearInterval(this.timer);
   }
 
@@ -200,7 +247,7 @@ export class Controls {
   };
 
   private poll() {
-    const connected = pads();
+    const connected = padsForSource(this.source);
     if (!connected.length && !this.keys.size && ![...this.down.values()].some(Boolean)) return;
     const now = performance.now();
     const at = connected.reduce((latest, p) => Math.max(latest, p.timestamp), 0);
@@ -218,7 +265,7 @@ export class Controls {
     return engaged;
   }
 
-  private refresh(at: number, connected = pads()) {
+  private refresh(at: number, connected = padsForSource(this.source)) {
     for (const control of Object.keys(this.bindings) as Control[]) {
       let now = false;
       this.bindings[control].forEach((binding, slot) => {

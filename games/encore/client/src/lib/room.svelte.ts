@@ -1,3 +1,4 @@
+import { defaultLocalBand, type LocalBandConfig, type LocalRunResult } from './local-band';
 import { fetchBests } from './songs';
 import { bestKey, type Best, type ClientMsg, type KeptRun, type Pass, type RoomView, type ServerMsg } from './types';
 
@@ -25,6 +26,10 @@ export class RoomConnection {
   library = $state(false);
   uploads = $state(false);
   rtt = $state<number | null>(null);
+  /** Local couch-band configuration (up to 4 instruments + 1 vocalist on this machine). */
+  localBand = $state<LocalBandConfig>(defaultLocalBand());
+  /** Local band results from the most recently finished song, for Results screen display. */
+  localResults = $state<LocalRunResult[] | null>(null);
 
   private socket: WebSocket | null = null;
   private samples: Sample[] = [];
@@ -136,7 +141,10 @@ export class RoomConnection {
         this.status = 'online';
         break;
       case 'room':
-        if (message.room.phase === 'loading' && this.room?.phase !== 'loading') this.lastRun = null;
+        if (message.room.phase === 'loading' && this.room?.phase !== 'loading') {
+          this.lastRun = null;
+          this.localResults = null;
+        }
         this.room = message.room;
         break;
       case 'run': {

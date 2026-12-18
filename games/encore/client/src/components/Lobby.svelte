@@ -1,6 +1,19 @@
 <script lang="ts">
-  import { BadgeCheck, Check, Drum, Flag, Gamepad2, Guitar, Mic, Music, Piano, Search, Trash2, Trophy, Upload as UploadIcon, X } from '@lucide/svelte';
-  import { unlockAudio } from '../lib/audio';
+  import { onDestroy, onMount } from 'svelte';
+  import { BadgeCheck, Check, Drum, Flag, Gamepad2, Guitar, Mic, Music, Piano, Plus, Search, Trash2, Trophy, Upload as UploadIcon, Users, Volume2, VolumeX, X } from '@lucide/svelte';
+  import { SongPreview, unlockAudio } from '../lib/audio';
+  import { listConnectedPads, type ConnectedPadInfo } from '../lib/input';
+  import {
+    MAX_LOCAL_INSTRUMENTS,
+    nonVocalInstruments,
+    parseSourceKey,
+    resolveLocalSlots,
+    songHasVocals,
+    sourceKey,
+    suggestNextInstrument,
+    suggestNextSource,
+    type BandInstrument,
+  } from '../lib/local-band';
   import { deleteSong } from '../lib/songs';
   import type { RoomConnection } from '../lib/room.svelte';
   import type { Settings } from '../lib/settings';
@@ -43,6 +56,10 @@
   let reporting = $state<SongInfo | null>(null);
   let confirmDelete = $state<string | null>(null);
   let bestsOpen = $state(false);
+  let previewMuted = $state(false);
+  let previewState = $state<'idle' | 'loading' | 'playing'>('idle');
+  let detectedPads = $state<ConnectedPadInfo[]>([]);
+  const preview = new SongPreview();
 
   const mine = (entry: SongInfo) => !!conn.userId && entry.uploaded_by === conn.userId;
   const reportable = (entry: SongInfo) => entry.source === 'upload' && !mine(entry);
@@ -153,6 +170,168 @@
   const myBest = $derived(song && me?.part ? conn.bests[bestKey(song.id, me.part)] : undefined);
   const layoutHint = $derived(me?.part?.instrument === 'drums' ? 'drums' : 'guitar');
   const firstBinding = $derived(settings.bindings[layoutHint].lane0[0]);
+
+  const songBandInsts = $derived(nonVocalInstruments(song));
+  const songCanSing = $derived(songHasVocals(song));
+  const localSlots = $derived(
+    song ? resolveLocalSlots(me?.name ?? 'You', me?.part ?? null, song, conn.localBand, detectedPads) : { instruments: [], vocalist: null },
+  );
+  const canAddLocalInstrument = $derived(
+    !!song && songBandInsts.length > 0 && localSlots.instruments.length < MAX_LOCAL_INSTRUMENTS,
+  );
+  const showPrimarySourcePicker = $derived(
+    !!me?.part && me.part.instrument !== 'vocals' && conn.localBand.extras.length > 0,
+  );
+
+  function refreshPads() {
+    detectedPads = listConnectedPads();
+  }
+
+  onMount(() => {
+    refreshPads();
+    window.addEventListener('gamepadconnected', refreshPads);
+    window.addEventListener('gamepaddisconnected', refreshPads);
+    const timer = setInterval(refreshPads, 1000);
+    return () => {
+      window.removeEventListener('gamepadconnected', refreshPads);
+      window.removeEventListener('gamepaddisconnected', refreshPads);
+      clearInterval(timer);
+    };
+  });
+
+  onDestroy(() => preview.stop());
+
+  function startPreview(target: SongInfo) {
+    const pass = conn.current;
+    const q = `token=${encodeURIComponent(pass.token)}`;
+    void preview.play(
+      (stem) => `${pass.api_url}/songs/${target.id}/files/${stem}?${q}`,
+      target,
+      settings.volume,
+      (st) => (previewState = st),
+    );
+  }
+
+  $effect(() => {
+    const currentSong = song;
+    const isBusy = busy;
+    const muted = previewMuted;
+    if (!currentSong || isBusy || muted) {
+      preview.stop();
+      previewState = 'idle';
+      return;
+    }
+    if (preview.currentSongId !== currentSong.id) {
+      startPreview(currentSong);
+    }
+  });
+
+  $effect(() => {
+    preview.setVolume(settings.volume);
+  });
+
+  function togglePreview() {
+    unlockAudio();
+    previewMuted = !previewMuted;
+    if (previewMuted) {
+      preview.stop();
+      previewState = 'idle';
+    } else if (song && !busy) {
+      startPreview(song);
+    }
+  }
+
+  function addLocalPlayer() {
+    if (!song || !canAddLocalInstrument) return;
+    unlockAudio();
+    refreshPads();
+    const takenInsts: Instrument[] = [
+      ...(me?.part ? [me.part.instrument] : []),
+      ...conn.localBand.extras.map((e) => e.instrument),
+    ];
+    const nextInst = suggestNextInstrument(song, takenInsts);
+    if (!nextInst) return;
+
+    // Auto-pin primary player to controller 1 / keyboard when expanding from solo to local band.
+    let primarySource = conn.localBand.primarySource;
+    if (me?.part && me.part.instrument !== 'vocals' && primarySource.kind === 'any') {
+      primarySource =
+        detectedPads.length > 0
+          ? { kind: 'pad', id: detectedPads[0].id, occurrence: detectedPads[0].occurrence }
+          : { kind: 'keyboard' };
+    }
+    const usedSources = [
+      ...(me?.part && me.part.instrument !== 'vocals' ? [primarySource] : []),
+      ...conn.localBand.extras.map((e) => e.source),
+    ];
+    const nextSource = suggestNextSource(usedSources, detectedPads);
+    const num = (me?.part && me.part.instrument !== 'vocals' ? 2 : 1) + conn.localBand.extras.length;
+    conn.localBand = {
+      ...conn.localBand,
+      primarySource,
+      extras: [
+        ...conn.localBand.extras,
+        {
+          id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: `Player ${num}`,
+          instrument: nextInst,
+          difficulty: me?.part?.difficulty ?? 'medium',
+          source: nextSource,
+        },
+      ],
+    };
+  }
+
+  function removeLocalPlayer(id: string) {
+    const extras = conn.localBand.extras.filter((e) => e.id !== id);
+    conn.localBand = {
+      ...conn.localBand,
+      primarySource: extras.length === 0 ? { kind: 'any' } : conn.localBand.primarySource,
+      extras,
+    };
+  }
+
+  function updateLocalPlayer(
+    id: string,
+    patch: Partial<{ instrument: BandInstrument; difficulty: Difficulty; sourceKeyVal: string; name: string }>,
+  ) {
+    conn.localBand = {
+      ...conn.localBand,
+      extras: conn.localBand.extras.map((e) =>
+        e.id === id
+          ? {
+              ...e,
+              ...(patch.instrument !== undefined ? { instrument: patch.instrument } : {}),
+              ...(patch.difficulty !== undefined ? { difficulty: patch.difficulty } : {}),
+              ...(patch.sourceKeyVal !== undefined ? { source: parseSourceKey(patch.sourceKeyVal) } : {}),
+              ...(patch.name !== undefined ? { name: patch.name } : {}),
+            }
+          : e,
+      ),
+    };
+  }
+
+  function toggleLocalVocals() {
+    if (!songCanSing) return;
+    unlockAudio();
+    conn.localBand = {
+      ...conn.localBand,
+      vocalist: {
+        ...conn.localBand.vocalist,
+        enabled: !conn.localBand.vocalist.enabled,
+      },
+    };
+  }
+
+  function setLocalVocalDifficulty(difficulty: Difficulty) {
+    conn.localBand = {
+      ...conn.localBand,
+      vocalist: {
+        ...conn.localBand.vocalist,
+        difficulty,
+      },
+    };
+  }
 </script>
 
 <div class="grid h-full grid-cols-1 md:grid-cols-[minmax(0,1fr)_380px]">
@@ -296,6 +475,23 @@
               {uploader(song)}
             </div>
           {/if}
+          {#if !busy}
+            <button
+              type="button"
+              class="mt-2 inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+              onclick={togglePreview}
+            >
+              {#if previewMuted}
+                <VolumeX class="size-3 text-neutral-500" /> Preview muted
+              {:else if previewState === 'loading'}
+                <Volume2 class="size-3 animate-pulse text-primary" /> Loading preview...
+              {:else if previewState === 'playing'}
+                <Volume2 class="size-3 text-primary" /> Previewing middle
+              {:else}
+                <Volume2 class="size-3 text-neutral-400" /> Preview song
+              {/if}
+            </button>
+          {/if}
         </div>
       </div>
 
@@ -359,21 +555,160 @@
                 </button>
               {/each}
             </div>
-            {#if myBest}
-              <div class="flex items-center gap-1.5 text-xs text-neutral-400">
-                Your best on this part: <span class="font-mono text-white">{myBest.score.toLocaleString()}</span>
-                <Stars stars={myBest.stars} />
-                {#if myBest.full_combo}<FullCombo />{/if}
+              {#if myBest}
+                <div class="flex items-center gap-1.5 text-xs text-neutral-400">
+                  Your best on this part: <span class="font-mono text-white">{myBest.score.toLocaleString()}</span>
+                  <Stars stars={myBest.stars} />
+                  {#if myBest.full_combo}<FullCombo />{/if}
+                </div>
+              {/if}
+              {#if showPrimarySourcePicker}
+                <label class="flex items-center justify-between gap-2 text-xs text-neutral-400">
+                  <span>Your input</span>
+                  <select
+                    class="max-w-[200px] rounded-md border border-white/10 bg-black/60 px-2 py-1 text-xs text-white outline-none"
+                    value={sourceKey(conn.localBand.primarySource)}
+                    onchange={(e) => {
+                      conn.localBand = {
+                        ...conn.localBand,
+                        primarySource: parseSourceKey((e.currentTarget as HTMLSelectElement).value),
+                      };
+                    }}
+                  >
+                    <option value="any">Any input</option>
+                    <option value="keyboard">Keyboard</option>
+                    {#each detectedPads as pad (`${pad.occurrence}:${pad.id}`)}
+                      <option value={`pad:${pad.occurrence}:${pad.id}`}>{pad.label}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
+
+              <div class="space-y-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-neutral-400 uppercase">
+                    <Users class="size-3.5 text-primary" />
+                    Local band ({localSlots.instruments.length}/4{localSlots.vocalist ? ' + mic' : ''})
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    {#if canAddLocalInstrument}
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-md border border-white/15 px-2 py-0.5 text-[11px] font-medium text-neutral-200 hover:border-primary/60 hover:text-primary"
+                        onclick={addLocalPlayer}
+                      >
+                        <Plus class="size-3" /> Player
+                      </button>
+                    {/if}
+                    {#if songCanSing && me.part.instrument !== 'vocals'}
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors {conn.localBand.vocalist.enabled
+                          ? 'border-primary/60 bg-primary/15 text-primary'
+                          : 'border-white/15 text-neutral-200 hover:border-primary/60 hover:text-primary'}"
+                        onclick={toggleLocalVocals}
+                      >
+                        <Mic class="size-3" /> {conn.localBand.vocalist.enabled ? 'Vocals on' : '+ Vocals'}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+
+                {#if conn.localBand.extras.length === 0 && !conn.localBand.vocalist.enabled}
+                  <p class="text-[11px] leading-relaxed text-neutral-500">
+                    Play solo or add up to 4 local instruments and 1 vocalist on this screen.
+                  </p>
+                {/if}
+
+                {#each conn.localBand.extras as member (member.id)}
+                  {@const supported = songBandInsts.includes(member.instrument)}
+                  <div class="space-y-1.5 rounded-lg border border-white/10 bg-black/35 p-2 text-xs">
+                    <div class="flex items-center gap-1.5">
+                      <span class="font-semibold text-white">{member.name}</span>
+                      {#if !supported}
+                        <span class="text-[10px] text-amber-400">(no {INSTRUMENT_LABELS[member.instrument]} on this song)</span>
+                      {/if}
+                      <button
+                        type="button"
+                        class="ml-auto rounded p-0.5 text-neutral-500 hover:bg-white/10 hover:text-white"
+                        aria-label="Remove {member.name}"
+                        onclick={() => removeLocalPlayer(member.id)}
+                      >
+                        <X class="size-3.5" />
+                      </button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <select
+                        class="rounded-md border border-white/10 bg-black/60 px-2 py-1 text-xs text-white outline-none"
+                        value={member.instrument}
+                        onchange={(e) =>
+                          updateLocalPlayer(member.id, {
+                            instrument: (e.currentTarget as HTMLSelectElement).value as BandInstrument,
+                          })}
+                      >
+                        {#each songBandInsts as inst (inst)}
+                          <option value={inst}>{INSTRUMENT_LABELS[inst]}</option>
+                        {/each}
+                      </select>
+                      <select
+                        class="rounded-md border border-white/10 bg-black/60 px-2 py-1 text-xs capitalize text-white outline-none"
+                        value={member.difficulty}
+                        onchange={(e) =>
+                          updateLocalPlayer(member.id, {
+                            difficulty: (e.currentTarget as HTMLSelectElement).value as Difficulty,
+                          })}
+                      >
+                        {#each DIFFICULTIES as diff (diff)}
+                          <option value={diff}>{diff}</option>
+                        {/each}
+                      </select>
+                    </div>
+                    <select
+                      class="w-full rounded-md border border-white/10 bg-black/60 px-2 py-1 text-xs text-neutral-200 outline-none"
+                      value={sourceKey(member.source)}
+                      onchange={(e) =>
+                        updateLocalPlayer(member.id, {
+                          sourceKeyVal: (e.currentTarget as HTMLSelectElement).value,
+                        })}
+                    >
+                      <option value="keyboard">Keyboard</option>
+                      {#each detectedPads as pad (`${pad.occurrence}:${pad.id}`)}
+                        <option value={`pad:${pad.occurrence}:${pad.id}`}>{pad.label}</option>
+                      {/each}
+                      {#if member.source.kind === 'pad' && !detectedPads.some((p) => p.id === member.source.id && p.occurrence === (member.source.occurrence ?? 0))}
+                        <option value={sourceKey(member.source)}>{member.source.id} (disconnected)</option>
+                      {/if}
+                      <option value="any">Any input</option>
+                    </select>
+                  </div>
+                {/each}
+
+                {#if conn.localBand.vocalist.enabled && songCanSing && me.part.instrument !== 'vocals'}
+                  <div class="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs">
+                    <div class="flex items-center gap-1.5 font-semibold text-white">
+                      <Mic class="size-3.5 text-primary" /> Vocals (Mic)
+                    </div>
+                    <select
+                      class="rounded-md border border-white/10 bg-black/60 px-2 py-0.5 text-xs capitalize text-white outline-none"
+                      value={conn.localBand.vocalist.difficulty}
+                      onchange={(e) => setLocalVocalDifficulty((e.currentTarget as HTMLSelectElement).value as Difficulty)}
+                    >
+                      {#each DIFFICULTIES as diff (diff)}
+                        <option value={diff}>{diff}</option>
+                      {/each}
+                    </select>
+                  </div>
+                {/if}
               </div>
-            {/if}
-            <button
-              class="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition-colors {me.ready
-                ? 'bg-secondary text-primary hover:bg-secondary/80'
-                : 'bg-primary text-primary-foreground hover:bg-primary/90'}"
-              onclick={toggleReady}
-            >
-              {#if me.ready}<Check class="size-4" /> Ready{:else}I'm ready{/if}
-            </button>
+
+              <button
+                class="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold transition-colors {me.ready
+                  ? 'bg-secondary text-primary hover:bg-secondary/80'
+                  : 'bg-primary text-primary-foreground hover:bg-primary/90'}"
+                onclick={toggleReady}
+              >
+                {#if me.ready}<Check class="size-4" /> Ready{:else}I'm ready{/if}
+              </button>
           {/if}
         </div>
       {/if}

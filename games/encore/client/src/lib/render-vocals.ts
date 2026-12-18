@@ -25,9 +25,10 @@ export function drawVocals(
   time: number,
   range: { low: number; high: number },
   primary: string,
+  compact = false,
 ): VocalLane {
-  const top = h * 0.16;
-  const height = h * 0.34;
+  const top = compact ? h * 0.12 : h * 0.16;
+  const height = compact ? h * 0.56 : h * 0.34;
   const nowX = w * NOW_X;
   const x = (t: number) => nowX + ((t - time) / AHEAD_MS) * (w - nowX);
   const span = Math.max(6, range.high - range.low);
