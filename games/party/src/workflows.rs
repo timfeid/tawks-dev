@@ -134,9 +134,13 @@ pub async fn register(
                 )
                 .await?;
                 for legacy in crate::pet_arena::champion_legacy_slugs(skin.champion_index) {
+                    let legacy_pid = format!("tawkathon-skin-{legacy}-{}", skin.slug);
+                    if legacy_pid == skin.product_id {
+                        continue;
+                    }
                     bot.register_product(
                         &tawks_bot::store::Product::new(
-                            format!("tawkathon-skin-{legacy}-{}", skin.slug),
+                            legacy_pid,
                             &skin.name,
                             skin.price as i32,
                             &workflow_id,
