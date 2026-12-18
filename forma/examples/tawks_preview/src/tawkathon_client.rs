@@ -5,7 +5,7 @@
 //! Cops & Robbers, Tawkathon board night, and Arcade (with minigame practice).
 //!
 //! Forma Tawks handles downloading, SHA-256 verification, auto-updating from
-//! `https://cdn.tawks.app/downloads/snowdrift/latest.json`, and launching the native client
+//! `https://cdn.tawks.app/downloads/tawkathon/latest.json`, and launching the native client
 //! directly — no voice lobby required.
 
 use forma_core::{
@@ -1404,15 +1404,40 @@ impl TawkathonPane {
 
             let run_launch = {
                 let check_c = check_updates_fx.clone();
+                let do_upd = run_install_or_update.clone();
+                let alive_bg = alive_fx.clone();
                 move || {
                     notice_sig.set(String::new());
-                    match tawkathon_native::launch_standalone_window() {
-                        Ok(()) => {
-                            notice_sig.set("Snowdrift launched in its own window.".into());
-                            check_c(false);
-                        }
-                        Err(e) => notice_sig.set(e),
-                    }
+                    checking_sig.set(true);
+                    let alive_t = alive_bg.clone();
+                    let check_after = check_c.clone();
+                    let update_and_play = do_upd.clone();
+                    spawn_bg(move || {
+                        let fresh = tawkathon_native::tawkathon_root()
+                            .map(|r| tawkathon_native::check_status(&r, true))
+                            .unwrap_or_default();
+                        post_ui_task(move || {
+                            if !alive_t.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            checking_sig.set(false);
+                            let needs_download = fresh.update_available
+                                || (fresh.installed_version.is_none()
+                                    && fresh.available_version.is_some());
+                            status_sig.set(fresh);
+                            if needs_download {
+                                update_and_play(true);
+                                return;
+                            }
+                            match tawkathon_native::launch_standalone_window() {
+                                Ok(()) => {
+                                    notice_sig.set("Snowdrift launched in its own window.".into());
+                                    check_after(false);
+                                }
+                                Err(e) => notice_sig.set(e),
+                            }
+                        });
+                    });
                 }
             };
 

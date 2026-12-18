@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub const MANIFEST_URL: &str = "https://cdn.tawks.app/downloads/snowdrift/latest.json";
+pub const MANIFEST_URL: &str = "https://cdn.tawks.app/downloads/tawkathon/latest.json";
 const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -442,9 +442,14 @@ fn http_agent(read_secs: u64) -> ureq::Agent {
 }
 
 pub fn fetch_manifest() -> Result<Manifest, String> {
-    let response = http_agent(15).get(MANIFEST_URL).call().map_err(|_| {
-        "Could not check for Tawkathon releases. Try again when connected.".to_string()
-    })?;
+    let response = http_agent(15)
+        .get(MANIFEST_URL)
+        .set("Cache-Control", "no-cache")
+        .set("Pragma", "no-cache")
+        .call()
+        .map_err(|_| {
+            "Could not check for Tawkathon releases. Try again when connected.".to_string()
+        })?;
     let mut data = Vec::new();
     response
         .into_reader()
@@ -885,9 +890,10 @@ where
         return Err("The game releases directory is unsafe.".into());
     }
     let destination = releases.join(release_name(&installed));
-    fs::rename(game, destination).map_err(|_| {
+    fs::rename(game, &destination).map_err(|_| {
         "Could not finish installing Tawkathon. Your previous version is still available."
     })?;
+    prune_old_releases(&releases, &destination, 1);
 
     let done = InstallProgress {
         phase: InstallPhase::Done,
@@ -903,6 +909,50 @@ where
     Ok(installed)
 }
 
+pub fn prune_old_releases(releases: &Path, keep_current: &Path, keep_previous: usize) {
+    let Ok(entries) = fs::read_dir(releases) else {
+        return;
+    };
+    let mut others: Vec<(u128, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let dir = entry.path();
+            if dir == keep_current || !directory(&dir) {
+                return None;
+            }
+            let stamp = fs::read(dir.join("installed.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Installed>(&bytes).ok())
+                .map(|info| info.installed_at)
+                .unwrap_or(0);
+            Some((stamp, dir))
+        })
+        .collect();
+    others.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, stale) in others.into_iter().skip(keep_previous) {
+        let _ = fs::remove_dir_all(stale);
+    }
+}
+
+fn latest_installed_any(root: &Path, target: &str) -> Option<(PathBuf, Installed)> {
+    let primary = latest_installed(root, target);
+    let legacy = legacy_tawkathon_root()
+        .filter(|leg| leg != root)
+        .and_then(|leg| latest_installed(&leg, target));
+    match (primary, legacy) {
+        (Some(a), Some(b)) => {
+            if a.1.installed_at >= b.1.installed_at {
+                Some(a)
+            } else {
+                Some(b)
+            }
+        }
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
 pub fn verify_binary(dir: &Path, installed: &Installed) -> Result<PathBuf, String> {
     if !directory(dir) || installed.executable != executable(&installed.target) {
         return Err("The Tawkathon installation is invalid.".into());
@@ -916,15 +966,15 @@ pub fn verify_binary(dir: &Path, installed: &Installed) -> Result<PathBuf, Strin
 
 pub fn check_status(root: &Path, check_releases: bool) -> NativeStatus {
     let tgt = target();
-    let installed = tgt.and_then(|t| {
-        latest_installed(root, t).or_else(|| {
-            legacy_tawkathon_root().and_then(|leg| latest_installed(&leg, t))
-        })
-    });
+    let installed = tgt.and_then(|t| latest_installed_any(root, t));
+    let explicit_local = std::env::var("TAWKATHON_LOCAL_BIN")
+        .ok()
+        .is_some_and(|v| Path::new(v.trim()).is_file());
+    let local_dev = find_local_dev_binary().is_some();
     let installed_version = installed
         .as_ref()
         .map(|(_, i)| i.version.clone())
-        .or_else(|| find_local_dev_binary().map(|_| "dev-local".to_string()));
+        .or_else(|| local_dev.then(|| "dev-local".to_string()));
     let active = running_match_id();
     let mut result = NativeStatus {
         supported: tgt.is_some(),
@@ -944,16 +994,21 @@ pub fn check_status(root: &Path, check_releases: bool) -> NativeStatus {
                     asset.url.clone(),
                     asset.sha256.clone(),
                 );
-                result.update_available = installed.as_ref().is_some_and(|(_, current)| {
-                    current.version != manifest.version || current.sha256 != asset.sha256
-                });
+                result.update_available = match &installed {
+                    Some((_, current)) => {
+                        current.version != manifest.version || current.sha256 != asset.sha256
+                    }
+                    // If only an unversioned local dev binary exists (and no explicit override),
+                    // treat the verified CDN release as an available update so the client pulls latest.
+                    None => local_dev && !explicit_local,
+                };
                 result.available_version = Some(manifest.version);
                 result.download_url = Some(asset.url);
             }
             Err(error) => {
                 // If a verified local build is already installed (e.g. macOS Apple Silicon local build
                 // before CDN manifest adds the target), keep launching cleanly without a red error banner.
-                if installed.is_none() {
+                if installed.is_none() && !local_dev {
                     result.release_error = Some(error);
                 }
             }
@@ -1326,7 +1381,7 @@ pub fn launch_for_workflow(wf: &WorkflowResource) -> Result<NativeStatus, String
     }
     let tgt = target().ok_or("Tawkathon is not supported on this platform yet.")?;
     let (dir, installed) =
-        latest_installed(&root, tgt).ok_or("Install Tawkathon before playing.")?;
+        latest_installed_any(&root, tgt).ok_or("Install Tawkathon before playing.")?;
     let binary = verify_binary(&dir, &installed)?;
 
     let lobby_id = wf
@@ -1417,16 +1472,9 @@ pub fn resolve_launch_binary() -> Result<(PathBuf, PathBuf), String> {
         }
     }
     if let (Ok(root), Some(tgt)) = (tawkathon_root(), target()) {
-        if let Some((dir, installed)) = latest_installed(&root, tgt) {
+        if let Some((dir, installed)) = latest_installed_any(&root, tgt) {
             if let Ok(bin) = verify_binary(&dir, &installed) {
                 return Ok((dir, bin));
-            }
-        }
-        if let Some(leg) = legacy_tawkathon_root() {
-            if let Some((dir, installed)) = latest_installed(&leg, tgt) {
-                if let Ok(bin) = verify_binary(&dir, &installed) {
-                    return Ok((dir, bin));
-                }
             }
         }
     }
@@ -1562,7 +1610,7 @@ fn store_release_cache(version: String, url: String, sha256: String) {
 fn status_from_cache(root: &Path) -> Option<NativeStatus> {
     let rel = cached_release()?;
     let tgt = target()?;
-    let installed = latest_installed(root, tgt);
+    let installed = latest_installed_any(root, tgt);
     let active = running_match_id();
     let update_available = installed.as_ref().is_some_and(|(_, cur)| {
         cur.version != rel.available_version || cur.sha256 != rel.sha256
