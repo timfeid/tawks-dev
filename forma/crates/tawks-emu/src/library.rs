@@ -499,9 +499,14 @@ impl EmuLibrary {
             }
         }
 
-        let tmp = dest_dir.join(format!("{safe_name}.part"));
+        static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dest_dir.join(format!("{safe_name}.{}.{seq}.part", std::process::id()));
         std::fs::write(&tmp, &bytes).map_err(|e| format!("write temp file: {e}"))?;
-        std::fs::rename(&tmp, &target).map_err(|e| format!("commit download: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("commit download: {e}"));
+        }
         Ok((target, actual))
     }
 

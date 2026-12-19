@@ -1411,6 +1411,7 @@ impl EmuPane {
             .unwrap_or(false);
         let alive = Arc::new(AtomicBool::new(true));
         let muted = Arc::new(AtomicBool::new(initial_muted));
+        let user_picked_rom = Arc::new(AtomicBool::new(false));
         let gen_id = NEXT_GEN.fetch_add(1, Ordering::Relaxed).wrapping_add(1).max(1);
         ACTIVE_EMU_GEN.store(gen_id, Ordering::SeqCst);
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<EmuCmd>();
@@ -2588,18 +2589,36 @@ impl EmuPane {
             }
         });
 
-        // Reactive Server ROM browser
+        // Reactive Server ROM browser (prioritize clean retail USA/U dumps ahead of LodgeNet/Beta/JP)
         let cmd_tx_nas = cmd_tx.clone();
+        let picked_nas = user_picked_rom.clone();
         create_effect(move || {
             let cat: RemoteCatalog = nas_catalog_sig.get();
             with_ui(|ui| ui.clear_children(nas_list_box));
             let lib_check = EmuLibrary::default();
-            for item in cat
+            let mut filtered: Vec<&RemoteRomItem> = cat
                 .roms
                 .iter()
                 .filter(|r| !r.filename.starts_with("._") && !r.title.starts_with("._"))
-                .take(30)
-            {
+                .collect();
+            filtered.sort_by_key(|r| {
+                let lower = r.title.to_ascii_lowercase();
+                let penalty: u8 = if lower.contains("lodgenet") {
+                    5
+                } else if lower.contains("beta") || lower.contains("proto") || lower.contains("demo") {
+                    4
+                } else if lower.contains("virtual console") {
+                    3
+                } else if lower.contains("(japan)") || lower.contains("(j)") {
+                    2
+                } else if lower.contains("(usa)") || lower.contains("(u)") {
+                    0
+                } else {
+                    1
+                };
+                (penalty, lower)
+            });
+            for item in filtered.into_iter().take(30) {
                 let cached = lib_check.roms_dir.join(&item.filename).exists();
                 let row = el_col();
                 let title = el_text(format!("{} [{}]", item.title, item.platform_label));
@@ -2620,10 +2639,12 @@ impl EmuPane {
                     let item_c: RemoteRomItem = item.clone();
                     let cores_c = cat.cores.clone();
                     let tx = cmd_tx_nas.clone();
+                    let picked_row = picked_nas.clone();
                     ui.set_on_press(row, move || {
                         let item_bg = item_c.clone();
                         let cores_bg = cores_c.clone();
                         let tx_bg = tx.clone();
+                        picked_row.store(true, Ordering::Relaxed);
                         nas_status_sig.set(format!("Downloading {}...", item_bg.title));
                         std::thread::spawn(move || {
                             let lib = EmuLibrary::default();
@@ -2647,7 +2668,6 @@ impl EmuPane {
                                 &cores_bg,
                                 token.as_deref(),
                             );
-                            let scanned = lib.scan();
                             match (dl_res, core_res) {
                                 (Ok((rom_path, sha)), Ok(core_path)) => {
                                     let title = item_bg.title.clone();
@@ -2659,16 +2679,29 @@ impl EmuPane {
                                             title: title.clone(),
                                         });
                                     }
+                                    post_ui_task({
+                                        let title = title.clone();
+                                        let sha_short = sha[..sha.len().min(12)].to_string();
+                                        move || {
+                                            nas_status_sig.set(format!(
+                                                "Loading {title} (SHA {sha_short}..)..."
+                                            ));
+                                        }
+                                    });
+                                    // Refresh local library cache in the background AFTER sending LoadRom
+                                    // so SHA-256 scanning doesn't delay ROM boot!
+                                    let scanned = lib.scan();
                                     post_ui_task(move || {
                                         local_roms_sig.set(scanned);
-                                        nas_status_sig.set(format!(
-                                            "Playing {title} (SHA {}..)",
-                                            &sha[..sha.len().min(12)]
-                                        ));
                                     });
                                 }
                                 (Ok((_, sha)), Err(core_err)) => {
+                                    eprintln!("[tawks-emu] core resolution failed: {core_err}");
+                                    let scanned = lib.scan();
                                     post_ui_task(move || {
+                                        crate::tawks_runtime::toast_error(&format!(
+                                            "Core error: {core_err}"
+                                        ));
                                         local_roms_sig.set(scanned);
                                         nas_status_sig.set(format!(
                                             "ROM cached (SHA {}..), {core_err}",
@@ -2677,7 +2710,11 @@ impl EmuPane {
                                     });
                                 }
                                 (Err(e), _) => {
+                                    eprintln!("[tawks-emu] ROM download failed: {e}");
                                     post_ui_task(move || {
+                                        crate::tawks_runtime::toast_error(&format!(
+                                            "ROM download failed: {e}"
+                                        ));
                                         nas_status_sig.set(format!("Download failed: {e}"));
                                     });
                                 }
@@ -2691,6 +2728,7 @@ impl EmuPane {
         // Reactive Local Cache list
         let cmd_tx_lib = cmd_tx.clone();
         let api_lib = api_base.clone();
+        let picked_lib = user_picked_rom.clone();
         create_effect(move || {
             let roms: Vec<LocalRomEntry> = local_roms_sig.get();
             with_ui(|ui| ui.clear_children(rom_list_box));
@@ -2729,7 +2767,10 @@ impl EmuPane {
                     {
                         let rom_title = r.title.clone();
                         let tx = cmd_tx_lib.clone();
+                        let picked_row = picked_lib.clone();
                         ui.set_on_press(row, move || {
+                            picked_row.store(true, Ordering::Relaxed);
+                            nas_status_sig.set(format!("Loading {rom_title}..."));
                             if let Ok(g) = tx.lock() {
                                 let _ = g.send(EmuCmd::LoadRom {
                                     core_path: core_path.clone(),
@@ -2744,7 +2785,9 @@ impl EmuPane {
                         let plat = r.platform;
                         let tx = cmd_tx_lib.clone();
                         let api_c = api_lib.clone();
+                        let picked_row = picked_lib.clone();
                         ui.set_on_press(row, move || {
+                            picked_row.store(true, Ordering::Relaxed);
                             nas_status_sig.set(format!("Fetching core {} for {rom_title}...", plat.recommended_core_prefix()));
                             let api_bg = api_c.clone();
                             let tx_bg = tx.clone();
@@ -2798,6 +2841,7 @@ impl EmuPane {
             let alive_follow = alive.clone();
             let api_follow = api_base.clone();
             let tx_follow = cmd_tx.clone();
+            let picked_follow = user_picked_rom.clone();
             std::thread::Builder::new()
                 .name(format!("tawks-emu-follow-{gen_id}"))
                 .spawn(move || {
@@ -2807,11 +2851,17 @@ impl EmuPane {
                     while alive_follow.load(Ordering::Relaxed)
                         && ACTIVE_EMU_GEN.load(Ordering::Relaxed) == gen_id
                     {
+                        if picked_follow.load(Ordering::Relaxed) {
+                            // User manually chose a game locally; do not overwrite it with the lobby's default Hyper Puck room!
+                            break;
+                        }
                         let tok = crate::stack::access_token();
                         if let Ok(rooms) = lib.fetch_remote_rooms(&api_follow, tok.as_deref()) {
                             if let Some(rm) = rooms.into_iter().find(|r| r.id == target_room_id) {
                                 let sig = (rm.rom_sha256.clone(), rm.core_id.clone());
-                                if joined_sig.as_ref() != Some(&sig) {
+                                if joined_sig.as_ref() != Some(&sig)
+                                    && !picked_follow.load(Ordering::Relaxed)
+                                {
                                     if rm.core_id == tawks_emu::builtin_core::BUILTIN_CORE_ID {
                                         if let Ok(g) = tx_follow.lock() {
                                             let _ = g.send(EmuCmd::LoadAndJoinRoom {
@@ -2849,18 +2899,20 @@ impl EmuPane {
                                                 tok.as_deref(),
                                             )
                                         {
-                                            if let Ok(g) = tx_follow.lock() {
-                                                let _ = g.send(EmuCmd::LoadAndJoinRoom {
-                                                    core_path: Some(core_path),
-                                                    rom_path: Some(rom_path),
-                                                    rom_id,
-                                                    title,
-                                                    room_id: rm.id.clone(),
-                                                    host_addr: rm.host_addr.clone(),
-                                                    use_webrtc: rm.webrtc_signaling,
-                                                    spectator: false,
-                                                    input_delay: rm.input_delay,
-                                                });
+                                            if !picked_follow.load(Ordering::Relaxed) {
+                                                if let Ok(g) = tx_follow.lock() {
+                                                    let _ = g.send(EmuCmd::LoadAndJoinRoom {
+                                                        core_path: Some(core_path),
+                                                        rom_path: Some(rom_path),
+                                                        rom_id,
+                                                        title,
+                                                        room_id: rm.id.clone(),
+                                                        host_addr: rm.host_addr.clone(),
+                                                        use_webrtc: rm.webrtc_signaling,
+                                                        spectator: false,
+                                                        input_delay: rm.input_delay,
+                                                    });
+                                                }
                                             }
                                             joined_sig = Some(sig);
                                         }
@@ -3138,8 +3190,20 @@ impl EmuPane {
                                 // singleton C cores (e.g. snes9x) unload cleanly before re-init.
                                 session =
                                     RollbackSession::new_solo(Box::new(HyperPuckCore::new()));
+                                eprintln!(
+                                    "[tawks-emu] Loading '{title}' core={} rom={}",
+                                    core_path.display(),
+                                    rom_path.display()
+                                );
                                 match LibretroCore::load(&core_path, &rom_path, &lib.saves_dir) {
                                     Ok(mut core) => {
+                                        eprintln!(
+                                            "[tawks-emu] Loaded '{title}' ({}x{} @ {:.1}fps, {}Hz)",
+                                            core.width(),
+                                            core.height(),
+                                            core.fps(),
+                                            core.sample_rate()
+                                        );
                                         // Auto-load Friend-Group Drive SRAM (or local cache)
                                         let tok = crate::stack::access_token();
                                         if let Some(sram) = lib.fetch_drive_sram(
@@ -3150,6 +3214,7 @@ impl EmuPane {
                                         ) {
                                             core.sram_load(&sram);
                                         }
+                                        let title_ui = title.clone();
                                         session = RollbackSession::new_solo(Box::new(core));
                                         trophies.reset_ram_history();
                                         current_rom_id = rom_id;
@@ -3170,8 +3235,23 @@ impl EmuPane {
                                                 "Loaded {title} (Drive: {active_drive_name})"
                                             );
                                         }
+                                        post_ui_task(move || {
+                                            nas_status_sig.set(format!("Playing {title_ui}"));
+                                        });
                                     }
-                                    Err(err) => status_line = format!("Load error: {err}"),
+                                    Err(err) => {
+                                        eprintln!("[tawks-emu] LoadRom failed for '{title}': {err}");
+                                        status_line = format!("Load error: {err}");
+                                        let err_ui = err.clone();
+                                        let title_ui = title.clone();
+                                        post_ui_task(move || {
+                                            crate::tawks_runtime::toast_error(&format!(
+                                                "Failed to load {title_ui}: {err_ui}"
+                                            ));
+                                            nas_status_sig
+                                                .set(format!("Load error ({title_ui}): {err_ui}"));
+                                        });
+                                    }
                                 }
                             }
                             EmuCmd::LoadAndJoinRoom {
@@ -3200,11 +3280,28 @@ impl EmuPane {
                                 {
                                     match LibretroCore::load(&cp, &rp, &lib.saves_dir) {
                                         Ok(c) => {
+                                            eprintln!(
+                                                "[tawks-emu] Joined room '{title}' ({}x{} @ {:.1}fps)",
+                                                c.width(),
+                                                c.height(),
+                                                c.fps()
+                                            );
                                             session = RollbackSession::new_solo(Box::new(c));
                                             true
                                         }
                                         Err(e) => {
+                                            eprintln!("[tawks-emu] LoadAndJoinRoom failed for '{title}': {e}");
                                             status_line = format!("Load error: {e}");
+                                            let err_ui = e.clone();
+                                            let title_ui = title.clone();
+                                            post_ui_task(move || {
+                                                crate::tawks_runtime::toast_error(&format!(
+                                                    "Failed to load {title_ui}: {err_ui}"
+                                                ));
+                                                nas_status_sig.set(format!(
+                                                    "Load error ({title_ui}): {err_ui}"
+                                                ));
+                                            });
                                             false
                                         }
                                     }

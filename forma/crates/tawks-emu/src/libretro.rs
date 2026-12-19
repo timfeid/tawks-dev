@@ -110,7 +110,15 @@ fn core_option_override(key: &str) -> Option<&'static [u8]> {
         // (skipping Angrylion's heavy CPU VI anti-aliasing pass cuts ~35% CPU & sharpens video).
         "mupen64plus-rdp-plugin" => Some(b"angrylion\0"),
         "mupen64plus-rsp-plugin" => Some(b"parallel\0"),
-        "mupen64plus-cpucore" => Some(b"dynamic_recompiler\0"),
+        // On Apple Silicon (aarch64), `mupen64plus_next` has no arm64 dynarec and falls back to
+        // `cached_interpreter` anyway; select it explicitly so macOS arm64 never probes W^X JIT.
+        "mupen64plus-cpucore" => {
+            if cfg!(target_arch = "aarch64") {
+                Some(b"cached_interpreter\0")
+            } else {
+                Some(b"dynamic_recompiler\0")
+            }
+        }
         "mupen64plus-angrylion-vioverlay" => Some(b"Unfiltered\0"),
         "mupen64plus-angrylion-sync" => Some(b"Low\0"),
         "mupen64plus-angrylion-multithread" => Some(b"all threads\0"),
@@ -876,6 +884,9 @@ impl LibretroCore {
             st.core_path_c = CString::new(core_path.to_string_lossy().as_bytes())
                 .unwrap_or_else(|_| CString::new(".").unwrap());
             st.audio_pcm.clear();
+            st.fb_rgba.clear();
+            st.width = 0;
+            st.height = 0;
             st.aspect_ratio = 0.0;
             st.is_n64 = core_id.to_ascii_lowercase().contains("mupen64");
             st.core_defaults.clear();
@@ -1081,15 +1092,20 @@ impl EmuCore for LibretroCore {
         }
         if render {
             with_cb_state(|st| {
-                self.width = st.width;
-                self.height = st.height;
-                if st.aspect_ratio.is_finite() && st.aspect_ratio > 0.1 {
-                    self.aspect_ratio = st.aspect_ratio;
+                if st.width > 0
+                    && st.height > 0
+                    && st.fb_rgba.len() == (st.width as usize * st.height as usize * 4)
+                {
+                    self.width = st.width;
+                    self.height = st.height;
+                    if st.aspect_ratio.is_finite() && st.aspect_ratio > 0.1 {
+                        self.aspect_ratio = st.aspect_ratio;
+                    }
+                    if self.fb_copy.len() != st.fb_rgba.len() {
+                        self.fb_copy.resize(st.fb_rgba.len(), 255);
+                    }
+                    self.fb_copy.copy_from_slice(&st.fb_rgba);
                 }
-                if self.fb_copy.len() != st.fb_rgba.len() {
-                    self.fb_copy.resize(st.fb_rgba.len(), 255);
-                }
-                self.fb_copy.copy_from_slice(&st.fb_rgba);
             });
             // Refresh system RAM snapshot for Retro Trophy RAM watches (capped at 512 KB)
             unsafe {
@@ -1216,5 +1232,61 @@ impl EmuCore for LibretroCore {
                 reset_fn();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn n64_mario_party_clears_stale_fb_and_renders_frames() {
+        let lib = crate::library::EmuLibrary::default();
+        let Some(core_path) = lib.find_installed_core("mupen64plus_next") else {
+            return;
+        };
+        let rom_candidates = [
+            "Mario Party 2 (U) [!].z64",
+            "Mario Party 3 (USA).zip",
+            "Mario Party (Japan).zip",
+        ];
+        let Some(rom_path) = rom_candidates
+            .iter()
+            .map(|name| lib.roms_dir.join(name))
+            .find(|p| p.exists())
+        else {
+            return;
+        };
+        // Seed CB_STATE with stale non-black pixels from a hypothetical prior core.
+        with_cb_state(|st| {
+            st.width = 256;
+            st.height = 224;
+            st.fb_rgba = vec![200u8; 256 * 224 * 4];
+        });
+        let mut core = LibretroCore::load(&core_path, &rom_path, &lib.saves_dir)
+            .expect("load mupen64plus_next + Mario Party");
+        // Frame 0 must NOT leak stale pixels from the previous core.
+        core.step(&[PadState::default(); 4], true);
+        let frame0_px = core
+            .framebuffer_rgba()
+            .chunks_exact(4)
+            .filter(|px| px[0] > 4 || px[1] > 4 || px[2] > 4)
+            .count();
+        assert_eq!(frame0_px, 0, "stale framebuffer must be cleared on core load");
+
+        let mut max_px = 0usize;
+        for _ in 0..240 {
+            core.step(&[PadState::default(); 4], true);
+            let px = core
+                .framebuffer_rgba()
+                .chunks_exact(4)
+                .filter(|px| px[0] > 4 || px[1] > 4 || px[2] > 4)
+                .count();
+            max_px = max_px.max(px);
+        }
+        assert!(
+            max_px > 1_000,
+            "Mario Party N64 must produce visible frames (got max_px={max_px})"
+        );
     }
 }

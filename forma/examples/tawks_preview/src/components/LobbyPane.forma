@@ -980,7 +980,7 @@ view {
                                     bind active_channel: active_channel,
                                     bind show_userlist: show_userlist,
                                     lobby_id: rtc.joined_lobby_id.clone(),
-                                    is_activity_host: rtc.is_activity_host,
+                                    is_activity_host: rtc.is_activity_host || is_displayed_lobby_owner,
                                 )
                             } else {
                                 LobbyActivityPane(

@@ -503,14 +503,20 @@ fn handle_soundhouse_incoming(v: &Value) {
                 s.watching_lobby_id.clear();
                 s.watch_tv_active = false;
                 s.stage_source = format!("Voice Stage · {preferred_name}");
-                s.active_game_id = game_wf.clone();
-                s.active_game_label = resolve_activity_label(&s.activities, &game_wf);
-                if game_wf.is_empty() {
-                    s.active_game_host_id.clear();
-                    s.is_activity_host = false;
-                } else {
-                    s.active_game_host_id = s.joined_lobby_owner_id.clone();
-                    s.is_activity_host = s.is_lobby_owner;
+                let keep_local_emu =
+                    s.active_game_id == super::ONLINE_EMULATOR_ACTIVITY_ID && game_wf.is_empty();
+                if !keep_local_emu {
+                    s.active_game_id = game_wf.clone();
+                    s.active_game_label = resolve_activity_label(&s.activities, &game_wf);
+                    if game_wf.is_empty() {
+                        s.active_game_host_id.clear();
+                        s.is_activity_host = false;
+                    } else {
+                        s.active_game_host_id = s.joined_lobby_owner_id.clone();
+                        s.is_activity_host = s.is_lobby_owner;
+                    }
+                } else if s.is_lobby_owner {
+                    s.is_activity_host = true;
                 }
             });
             if need_page_name {
